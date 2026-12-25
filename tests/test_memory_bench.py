@@ -77,7 +77,9 @@ def test_sqlite_backend_opts_into_its_explicit_model_download(
             seen["embedder"] = embedder
             seen["provider"] = self
 
-    def fake_on_memory_files(provider: object, root: Path, corpus: object, backend: str) -> object:
+    def fake_on_memory_files(
+        provider: object, root: Path, corpus: object, backend: str
+    ) -> object:
         return provider
 
     monkeypatch.setattr(bench, "MiniLMEmbedder", FakeEmbedder)

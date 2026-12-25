@@ -126,7 +126,9 @@ class TestAuthRequired:
         with pytest.raises(ValueError, match="requires an auth token"):
             create_gateway_app(cp, auth_token=None)
 
-    def test_allow_unauthenticated_is_explicit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_allow_unauthenticated_is_explicit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Tests and OpenAPI export opt in by name. The flag does not apply itself."""
         monkeypatch.delenv("HACHI_GATEWAY_NO_AUTH", raising=False)
         monkeypatch.setenv("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", "1")

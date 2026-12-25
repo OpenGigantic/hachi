@@ -92,27 +92,18 @@ def test_run_and_results_are_rolled_back_together(tmp_path):
 def test_retention_keeps_latest_completed_runs_and_pinned_baseline(tmp_path):
     with QARunStore(tmp_path / "qa.db", retention_limit=2) as store:
         store.record_run({**_run("baseline"), "is_baseline": True})
-        store.record_run(
-            _run(
-                "old",
-                started_at="2026-11-20T09:59:00Z",
-                completed_at="2026-11-20T10:00:00Z",
-            )
-        )
-        store.record_run(
-            _run(
-                "newer",
-                started_at="2026-11-24T09:59:00Z",
-                completed_at="2026-11-24T10:00:00Z",
-            )
-        )
-        store.record_run(
-            _run(
-                "newest",
-                started_at="2026-11-25T09:59:00Z",
-                completed_at="2026-11-25T10:00:00Z",
-            )
-        )
+        store.record_run(_run(
+            "old", started_at="2026-11-20T09:59:00Z",
+            completed_at="2026-11-20T10:00:00Z",
+        ))
+        store.record_run(_run(
+            "newer", started_at="2026-11-24T09:59:00Z",
+            completed_at="2026-11-24T10:00:00Z",
+        ))
+        store.record_run(_run(
+            "newest", started_at="2026-11-25T09:59:00Z",
+            completed_at="2026-11-25T10:00:00Z",
+        ))
         retained = {run["run_id"] for run in store.list_runs(limit=10)}
         assert retained == {"baseline", "newer", "newest"}
         assert store.get_run("old") is None
@@ -127,13 +118,10 @@ def test_incomplete_runs_are_not_listed_as_completed(tmp_path):
 
 def test_pin_baseline_protects_existing_run(tmp_path):
     with QARunStore(tmp_path / "qa.db", retention_limit=1) as store:
-        store.record_run(
-            _run(
-                "to-pin",
-                started_at="2026-11-20T09:59:00Z",
-                completed_at="2026-11-20T10:00:00Z",
-            )
-        )
+        store.record_run(_run(
+            "to-pin", started_at="2026-11-20T09:59:00Z",
+            completed_at="2026-11-20T10:00:00Z",
+        ))
         store.pin_baseline("to-pin")
         store.record_run(_run("latest", completed_at="2026-11-25T10:00:00Z"))
         assert store.get_run("to-pin")["is_baseline"] == 1
@@ -151,7 +139,9 @@ def test_invalid_input_is_rejected(tmp_path):
         with pytest.raises(ValueError, match="run_id"):
             store.record_run({"source": "pytest", "started_at": "now"})
         with pytest.raises(ValueError, match="metadata"):
-            store.record_run({**_run("bad-metadata"), "metadata": ["not", "a", "mapping"]})
+            store.record_run(
+                {**_run("bad-metadata"), "metadata": ["not", "a", "mapping"]}
+            )
 
 
 def test_database_reopens_and_preserves_history(tmp_path):
@@ -284,7 +274,9 @@ def test_completed_summary_counts_must_reconcile(tmp_path):
 def test_timestamps_must_be_timezone_aware_and_ordered(tmp_path):
     with QARunStore(tmp_path / "qa.db") as store:
         with pytest.raises(ValueError, match="timezone"):
-            store.record_run(_run("naive", started_at="2026-11-25T09:00:00"))
+            store.record_run(
+                _run("naive", started_at="2026-11-25T09:00:00")
+            )
         with pytest.raises(ValueError, match="earlier"):
             store.record_run(
                 _run(
@@ -327,7 +319,9 @@ def test_concurrent_connections_can_record_distinct_runs(tmp_path):
 def test_non_standard_json_numbers_are_rejected(tmp_path):
     with QARunStore(tmp_path / "qa.db") as store:
         with pytest.raises(ValueError, match="finite JSON"):
-            store.record_run({**_run("nan-metadata"), "metadata": {"score": float("nan")}})
+            store.record_run(
+                {**_run("nan-metadata"), "metadata": {"score": float("nan")}}
+            )
 
 
 def test_foreign_key_cascades_when_run_is_deleted(tmp_path):
@@ -466,16 +460,10 @@ def test_complete_run_persists_extended_summary_and_auxiliary_records(tmp_path):
             skipped=0,
             errors=0,
             xfailed=1,
-            summary={
-                "collected": 3,
-                "deselected": 1,
-                "executed": 2,
-                "collection_duration_ms": 25.0,
-                "execution_duration_ms": 900.0,
-            },
-            phase_results=[
-                {"test_id": "test-1", "phase": "call", "outcome": "passed", "duration_ms": 12.0}
-            ],
+            summary={"collected": 3, "deselected": 1, "executed": 2,
+                     "collection_duration_ms": 25.0, "execution_duration_ms": 900.0},
+            phase_results=[{"test_id": "test-1", "phase": "call",
+                            "outcome": "passed", "duration_ms": 12.0}],
             warnings=[{"category": "RuntimeWarning", "message": "warning"}],
             metrics=[{"metric_name": "suite_mode", "value": "sequential"}],
         )
@@ -530,24 +518,23 @@ def test_old_database_is_migrated_without_losing_run_history(tmp_path):
         assert saved["passed"] == 1
         assert saved["collected"] == 0
         assert saved["schema_version"] == 2
-        assert (
-            store._conn.execute(
-                "SELECT value FROM qa_schema_meta WHERE key = 'schema_version'"
-            ).fetchone()[0]
-            == "2"
-        )
+        assert store._conn.execute(
+            "SELECT value FROM qa_schema_meta WHERE key = 'schema_version'"
+        ).fetchone()[0] == "2"
 
 
 def test_summary_counts_account_for_xfail_and_xpass(tmp_path):
     with QARunStore(tmp_path / "qa.db") as store:
         run = _run("xfail-counts")
-        run.update(total=3, passed=1, failed=0, skipped=0, errors=0, xfailed=1, xpassed=1)
+        run.update(total=3, passed=1, failed=0, skipped=0, errors=0,
+                   xfailed=1, xpassed=1)
         store.record_run(run)
         saved = store.get_run("xfail-counts")
         assert saved is not None
         assert saved["total"] == 3
         assert saved["xfailed"] == 1
         assert saved["xpassed"] == 1
+
 
 
 def test_warning_count_defaults_to_number_of_persisted_warnings(tmp_path):

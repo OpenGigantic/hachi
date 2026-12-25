@@ -33,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     corpus = load_corpus()
     if "sqlite" in backends:
         print(
-            "sqlite: uses all-MiniLM-L6-v2; downloads about 90 MB from Hugging Face if not cached",
+            "sqlite: uses all-MiniLM-L6-v2; downloads about 90 MB from Hugging Face "
+            "if not cached",
             file=sys.stderr,
             flush=True,
         )

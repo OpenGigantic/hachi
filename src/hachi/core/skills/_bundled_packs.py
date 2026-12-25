@@ -32,7 +32,9 @@ def list_bundled_pack_dirs() -> list[Path]:
     root = _bundled_packs_root()
     if not root.exists():
         return []
-    return sorted(p for p in root.iterdir() if p.is_dir() and (p / "pack.toml").exists())
+    return sorted(
+        p for p in root.iterdir() if p.is_dir() and (p / "pack.toml").exists()
+    )
 
 
 def list_bundled_manifests() -> list[OgPackManifest]:

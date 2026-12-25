@@ -68,7 +68,9 @@ def detect_upgrade(
         return UpgradePlan(command=("uv", "tool", "upgrade", PACKAGE_NAME))
     if has_pipx:
         return UpgradePlan(command=("pipx", "upgrade", PACKAGE_NAME))
-    return UpgradePlan(command=(sys.executable, "-m", "pip", "install", "--upgrade", PACKAGE_NAME))
+    return UpgradePlan(
+        command=(sys.executable, "-m", "pip", "install", "--upgrade", PACKAGE_NAME)
+    )
 
 
 def subprocess_run(command: list[str]) -> int:

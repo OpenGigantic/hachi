@@ -178,7 +178,9 @@ def _json_object(value: Any, field_name: str) -> str:
     try:
         return json.dumps(dict(value), sort_keys=True, allow_nan=False)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field_name} must contain finite JSON-serializable values") from exc
+        raise ValueError(
+            f"{field_name} must contain finite JSON-serializable values"
+        ) from exc
 
 
 def _timestamp_utc(value: Any, field_name: str) -> str:
@@ -186,12 +188,18 @@ def _timestamp_utc(value: Any, field_name: str) -> str:
         raise ValueError(f"{field_name} must be a non-empty ISO-8601 timestamp")
     raw = value.strip()
     try:
-        parsed = datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith("Z") else raw)
+        parsed = datetime.fromisoformat(
+            raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        )
     except ValueError as exc:
         raise ValueError(f"{field_name} must be a valid ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"{field_name} must include a timezone")
-    return parsed.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return (
+        parsed.astimezone(UTC)
+        .isoformat(timespec="microseconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def _duration_ms(value: Any, field_name: str) -> float | None:
@@ -393,7 +401,9 @@ class QARunStore:
                     phase,
                     _normalize_status(phase_result.get("outcome")),
                     _duration_ms(phase_result.get("duration_ms"), "phase duration_ms"),
-                    _optional_text(phase_result.get("failure_message"), "failure_message"),
+                    _optional_text(
+                        phase_result.get("failure_message"), "failure_message"
+                    ),
                     _json_object(phase_result.get("metadata"), "phase metadata"),
                 )
             )
@@ -484,27 +494,22 @@ class QARunStore:
     @staticmethod
     def _extended_run_values(run: Mapping[str, Any]) -> tuple[Any, ...]:
         integer_fields = (
-            "collected",
-            "deselected",
-            "executed",
-            "xfailed",
-            "xpassed",
-            "other_outcomes",
-            "collection_errors",
+            "collected", "deselected", "executed", "xfailed", "xpassed",
+            "other_outcomes", "collection_errors",
         )
-        integers = tuple(_non_negative_int(run.get(field), field) for field in integer_fields)
+        integers = tuple(
+            _non_negative_int(run.get(field), field) for field in integer_fields
+        )
         duration_fields = (
-            "collection_duration_ms",
-            "execution_duration_ms",
-            "test_duration_sum_ms",
-            "avg_test_duration_ms",
-            "median_test_duration_ms",
-            "p95_test_duration_ms",
-            "min_test_duration_ms",
-            "max_test_duration_ms",
+            "collection_duration_ms", "execution_duration_ms",
+            "test_duration_sum_ms", "avg_test_duration_ms",
+            "median_test_duration_ms", "p95_test_duration_ms",
+            "min_test_duration_ms", "max_test_duration_ms",
             "process_cpu_time_ms",
         )
-        durations = tuple(_duration_ms(run.get(field), field) for field in duration_fields)
+        durations = tuple(
+            _duration_ms(run.get(field), field) for field in duration_fields
+        )
         peak_memory = run.get("peak_memory_bytes")
         if peak_memory is not None:
             peak_memory = _non_negative_int(peak_memory, "peak_memory_bytes")
@@ -537,7 +542,9 @@ class QARunStore:
         started_at = _timestamp_utc(run.get("started_at"), "started_at")
         completed_raw = run.get("completed_at")
         completed_at = (
-            _timestamp_utc(completed_raw, "completed_at") if completed_raw is not None else None
+            _timestamp_utc(completed_raw, "completed_at")
+            if completed_raw is not None
+            else None
         )
         if completed_at is not None and completed_at < started_at:
             raise ValueError("completed_at cannot be earlier than started_at")
@@ -663,14 +670,8 @@ class QARunStore:
         xpassed_count = _non_negative_int(xpassed, "xpassed")
         other_count = _non_negative_int(other_outcomes, "other_outcomes")
         _validate_summary_counts(
-            total_count,
-            passed_count,
-            failed_count,
-            skipped_count,
-            error_count,
-            xfailed_count,
-            xpassed_count,
-            other_count,
+            total_count, passed_count, failed_count, skipped_count, error_count,
+            xfailed_count, xpassed_count, other_count,
         )
         code = _exit_code(exit_code)
         if summary is not None and not isinstance(summary, Mapping):
@@ -722,23 +723,12 @@ class QARunStore:
                         peak_memory_bytes = ?, schema_version = 2, exit_code = ?
                     WHERE run_id = ?""",
                     (
-                        completed,
-                        duration,
-                        total_count,
-                        passed_count,
-                        failed_count,
-                        skipped_count,
-                        error_count,
-                        xfailed_count,
-                        xpassed_count,
-                        other_count,
-                        *summary_values[:3],
-                        summary_values[6],
-                        *summary_values[7:16],
-                        summary_values[16],
-                        summary_values[17],
-                        code,
-                        run_id,
+                        completed, duration, total_count, passed_count,
+                        failed_count, skipped_count, error_count, xfailed_count,
+                        xpassed_count, other_count,
+                        *summary_values[:3], summary_values[6],
+                        *summary_values[7:16], summary_values[16],
+                        summary_values[17], code, run_id,
                     ),
                 )
                 self._insert_results_locked(result_rows)
@@ -780,11 +770,15 @@ class QARunStore:
                 self._conn.execute("BEGIN IMMEDIATE")
                 placeholders = ",".join("?" for _ in requested)
                 rows = self._conn.execute(
-                    f"SELECT run_id, is_baseline FROM qa_runs WHERE run_id IN ({placeholders})",
+                    f"SELECT run_id, is_baseline FROM qa_runs "
+                    f"WHERE run_id IN ({placeholders})",
                     tuple(sorted(requested)),
                 ).fetchall()
 
-                deletable = [row["run_id"] for row in rows if not row["is_baseline"]]
+                deletable = [
+                    row["run_id"] for row in rows
+                    if not row["is_baseline"]
+                ]
                 if deletable:
                     self._conn.executemany(
                         "DELETE FROM qa_runs WHERE run_id = ?",
@@ -842,7 +836,9 @@ class QARunStore:
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM qa_runs WHERE run_id = ?", (run_id,)).fetchone()
+            row = self._conn.execute(
+                "SELECT * FROM qa_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
         return dict(row) if row is not None else None
 
     def list_test_results(
@@ -912,7 +908,9 @@ class QARunStore:
             "other_outcomes": sum(
                 count
                 for status, count in actual.items()
-                if status not in {"passed", "failed", "skipped", "error", "xfailed", "xpassed"}
+                if status not in {
+                    "passed", "failed", "skipped", "error", "xfailed", "xpassed"
+                }
             ),
         }
         expected = {
@@ -941,16 +939,16 @@ class QARunStore:
             "summary_counts": expected,
         }
 
-    def list_test_phases(self, run_id: str, test_id: str | None = None) -> list[dict[str, Any]]:
+    def list_test_phases(
+        self, run_id: str, test_id: str | None = None
+    ) -> list[dict[str, Any]]:
         query = "SELECT * FROM qa_test_phases WHERE run_id = ?"
         params: list[Any] = [run_id]
         if test_id is not None:
             query += " AND test_id = ?"
             params.append(test_id)
-        query += (
-            " ORDER BY test_id, attempt, CASE phase "
+        query += " ORDER BY test_id, attempt, CASE phase " \
             "WHEN 'setup' THEN 1 WHEN 'call' THEN 2 ELSE 3 END"
-        )
         with self._lock:
             rows = self._conn.execute(query, params).fetchall()
         return [dict(row) for row in rows]
