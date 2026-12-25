@@ -26,6 +26,11 @@ _PART_IS_TEXT = (
     "{function} gives a text, and a text is never the same as a number. Compare "
     "CAST({function}(...) AS INTEGER) instead, or AS REAL for decimals."
 )
+_NO_TYPE = (
+    "SQLite has no type for dates, so CAST(... AS {kind}) gives only the number in front, such as "
+    "2026. Use {better} instead."
+)
+_IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _PART = (
     r"\b(split_part|substr|substring|strftime|to_date|date|time|datetime|l?trim|rtrim|replace|lower|upper)"
@@ -35,6 +40,12 @@ _COMPARES_A_PART = re.compile(
     rf"(?<![-+*/%])(?<![-+*/%] ){_PART}(?:[<>=!]+|(?:not\s+)?(?:in\s*\(|between))\s*[-+]?[0-9]"
     rf"|(?<![\w.])[0-9]+(?:\.[0-9]+)?\s*[<>=!]+\s*{_PART}(?![-+*/%])"
     rf"|\bcase\s+{_PART}when\s*[-+]?[0-9]",
+    re.IGNORECASE,
+)
+
+
+_CAST_TO_A_DATE = re.compile(
+    r"\bcast\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\bas\s+(date|datetime|timestamp|time)\b",
     re.IGNORECASE,
 )
 
@@ -55,6 +66,10 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     code = _NOT_NAMES.sub("''", finding.sql)
     if part := _COMPARES_A_PART.search(code):
         return _PART_IS_TEXT.replace("{function}", part[1] or part[2] or part[3])
+    if cast := _CAST_TO_A_DATE.search(code):
+        kind = cast[1].upper()
+        better = _IN_PLACE_OF_A_CAST.get(kind, "to_date(...)")
+        return _NO_TYPE.replace("{kind}", kind).replace("{better}", better)
     if mistake := find_number_in_quotes(finding.sql, finding.amounts):
         return mistake
     for compound in finding.compounds:

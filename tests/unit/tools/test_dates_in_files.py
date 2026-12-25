@@ -276,3 +276,30 @@ def test_days_with_as_many_payments_can_be_in_any_order(ask: Ask, order: str) ->
 
     assert "28.1.2026 | 2" in ask(payments, f"{per_day} {order} DESC")
     assert _LETTERS in ask(payments, f"{per_day} n DESC, date")
+
+
+_VISITS = "id,at\n1,2026-02-28 09:00\n2,2026-02-28 10:30\n3,2026-03-01 14:00\n"
+
+
+@pytest.mark.parametrize(
+    ("cast", "advice", "better", "rows"),
+    [
+        ("CAST(at AS DATE)", "Use date(to_date(...))", "date(to_date(at))", "2026-02-28 | 2"),
+        ("cast(to_date(at) as timestamp)", "Use to_date(...)", "to_date(at)", "09:00 | 1"),
+        ("CAST(trim(at) AS TIME)", "Use time(to_date(...))", "time(to_date(at))", "09:00:00 | 1"),
+    ],
+)
+def test_a_cast_to_a_date_is_refused(
+    ask: Ask, cast: str, advice: str, better: str, rows: str
+) -> None:
+    """BB-923: all visits of a year were one group, which was called 2026."""
+    per_day = "SELECT {0} AS day, COUNT(*) FROM data GROUP BY {0}"
+
+    assert f"{advice} instead." in ask(_VISITS, per_day.format(cast))
+    assert rows in ask(_VISITS, per_day.format(better))
+
+
+def test_a_column_that_is_called_date_is_no_cast(ask: Ask) -> None:
+    codes = "SELECT CAST((SELECT MAX(id) AS date FROM data) AS TEXT) AS date"
+
+    assert ask(_VISITS, codes) == "3"

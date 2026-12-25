@@ -9710,3 +9710,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: What is only counted in an `ORDER BY` is no order by the column.
 - Avoid: A name inside of a function says nothing about what the function gives.
 - Locked by: `test_days_with_as_many_payments_can_be_in_any_order` in `tests/unit/tools/test_dates_in_files.py`.
+
+### BB-923: A cast to a date gave only the year
+
+- Symptom: `SELECT CAST(at AS DATE) AS day, COUNT(*) FROM data GROUP BY day` gave one row, "2026 | 3", for the visits of two days.
+- Root cause: SQLite has no type for dates.
+  It takes any unknown type in a cast for a number, and the number at the front of 2026-02-28 is 2026.
+- Fix: The question is refused with what to write instead, such as `date(to_date(...))`.
+- Avoid: A model writes the SQL of other databases, too.
+  Look for what SQLite accepts and reads in another way.
+- Locked by: `test_a_cast_to_a_date_is_refused` in `tests/unit/tools/test_dates_in_files.py`.
