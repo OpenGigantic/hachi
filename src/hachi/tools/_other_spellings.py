@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 _IS_ANOTHER = (
     "No cell of {name} is {text}, but there is {others}, and SQLite only finds the same letters. "
-    "Use {name} {listed}."
+    "Use {name} {listed}. If none of them is meant, keep {text} and write COLLATE BINARY behind it."
 )
 _ARE_MORE = (
     "{name} also has {others}, which SQLite doesn't count as {text}, and that changes the answer "
@@ -35,8 +35,15 @@ _ARE_MORE = (
 _NEVER = "{function}(...) never gives {text}, because of its {letters} letters. Write {better}."
 _LETTERS = {"lower": "capital", "upper": "small"}
 _IS_EQUAL = re.compile(r"(?:(?P<is_not><>|!=|\bis\s+not)|==?|\bis)\s*$", re.IGNORECASE)
+_IN_A_LONGER_TEXT = re.compile(
+    r"\|\|\s*(?:lower|upper)\s*\(|\b(?:lower|upper)\s*\((?:[^()]|\([^()]*\))*\)\s*\|\|",
+    re.IGNORECASE,
+)
 _IS_EXACT = re.compile(r"\s*collate\b", re.IGNORECASE)
 _MOST_SHOWN = 6
+_HAS_A_MEANING = "+#*"  # In O+, C#, and C++.
+_MANY_DIGITS = 7
+_WITH_ACCENTS = ("LATIN", "GREEK", "CYRILLIC", "ARABIC", "HEBREW")  # Others have vowels there.
 
 
 def find_other_spellings(
@@ -58,7 +65,8 @@ def find_other_spellings(
     limit()
     known: dict[str, _Cells] = {}
     for each in texts:
-        if each.function in _LETTERS and (mistake := _find_never(each)):
+        is_whole = each.function in _LETTERS and not _IN_A_LONGER_TEXT.search(finding.sql)
+        if is_whole and (mistake := _find_never(each)):
             return mistake
         columns = [
             (quote(table.name), column)
@@ -138,7 +146,10 @@ def _find_others(db: sqlite3.Connection, sql: str, each: QuotedText, cells: _Cel
         return ""
     shown = ", ".join(map(_write, others[:_MOST_SHOWN]))
     if not is_there:
-        listed = f"= {shown}" if len(others) == 1 else f"IN ({shown})"
+        sign = _IS_EQUAL.search(sql[: each.found.start()])
+        is_not = bool(sign and sign["is_not"]) or each.after == "!"
+        one, several = ("<>", "NOT IN") if is_not else ("=", "IN")
+        listed = f"{one} {shown}" if len(others) == 1 else f"{several} ({shown})"
         return _IS_ANOTHER.format(
             name=cells.name, text=_write(each.text), others=shown, listed=listed
         )
@@ -172,9 +183,29 @@ def _fold(text: str) -> str:
 
 
 def _fold_loosely(text: str) -> str:
-    """Return only the letters and digits of a text, without accents."""
-    letters = unicodedata.normalize("NFKD", text).casefold()
-    return "".join(letter for letter in letters if letter.isalnum())
+    """Return a text without accents, and without signs that don't change what it means.
+
+    So ``Kredit-Karte`` is ``Kreditkarte``, but ``O-`` isn't ``O+``, and ``1.12`` isn't ``112``.
+    In long numbers, such as those of phones, spaces and hyphens only help to read them.
+    """
+    is_long = sum(letter.isdigit() for letter in text) >= _MANY_DIGITS
+    letters = unicodedata.normalize("NFKD", text.strip()).casefold()
+    kept, base = [], ""
+    for place, letter in enumerate(letters):
+        before, after = letters[place - 1 : place], letters[place + 1 : place + 2]
+        if letter.isalnum():
+            base = letter
+            kept.append(letter)
+        elif unicodedata.category(letter).startswith("M"):
+            if not unicodedata.name(base or "a", "").startswith(_WITH_ACCENTS):
+                kept.append(letter)
+        elif (
+            letter in _HAS_A_MEANING
+            or (letter == "-" and not (before.isalnum() and after.isalnum()))
+            or (before.isdigit() and after.isdigit() and not is_long)
+        ):
+            kept.append(letter)
+    return "".join(kept)
 
 
 def _write(text: str) -> str:

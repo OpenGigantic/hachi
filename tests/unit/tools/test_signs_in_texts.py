@@ -1,0 +1,78 @@
+"""BB-962: texts in which a sign has a meaning."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    Ask = Callable[..., str]
+
+
+def _write(name: str, cells: str) -> str:
+    return f"id;{name}\n" + "".join(f"{n};{cell}\n" for n, cell in enumerate(cells.split("|"), 1))
+
+
+@pytest.mark.parametrize(
+    ("name", "cells", "asked"),
+    [
+        ("Blood", "O+|A-|B+", "O-"),
+        ("Grade", "A|A-|B+", "A+"),
+        ("Language", "C|C#|Go", "C++"),
+        ("Rating", "AA|AA-|BBB", "AA+"),
+        ("Level", "1|2|B|EG", "-1"),
+        ("Room", "1.12|11.2|B-3", "112"),
+        ("Batch", "2-12|1-12|x", "21-2"),
+        ("नाम", "रमा|राम", "रोमी"),
+        ("商品", "かき|ハム", "かぎ"),
+    ],
+)
+def test_a_sign_is_not_left_out_of_a_text(ask: Ask, name: str, cells: str, asked: str) -> None:
+    """The blood group O- was refused with the advice to use O+."""
+    table = _write(name, cells)
+
+    assert ask(table, f"SELECT COUNT(*) FROM data WHERE \"{name}\" = '{asked}'") == "0"
+
+
+@pytest.mark.parametrize(
+    ("cells", "asked", "meant"),
+    [
+        ("Kredit-Karte|Bar", "Kreditkarte", "Kredit-Karte"),
+        ("Genève|Bern", "Geneve", "Genève"),
+        ("030 1234567|0171 5551234", "0301234567", "030 1234567"),
+        ("DE44 5001 0517|DE12 5001 0000", "DE4450010517", "DE44 5001 0517"),
+        ("B-12|A-1", "B12", "B-12"),
+    ],
+)
+def test_a_text_without_its_hyphen_is_found(ask: Ask, cells: str, asked: str, meant: str) -> None:
+    table = _write("name", cells)
+    count = f"SELECT COUNT(*) FROM data WHERE name = '{asked}'"
+
+    assert f"Use name = '{meant}'" in ask(table, count)
+    assert ask(table, count.replace(asked, meant)) == "1"
+    assert ask(table, f"{count} COLLATE BINARY") == "0"
+
+
+def test_the_advice_for_all_but_one_says_so(ask: Ask) -> None:
+    """It was to use city = 'Rome', which is the opposite."""
+    refused = ask(_write("city", "Rome|Bern"), "SELECT COUNT(*) FROM data WHERE city <> 'rome'")
+
+    assert "Use city <> 'Rome'." in refused
+
+
+@pytest.mark.parametrize(
+    ("condition", "count"),
+    [
+        ("UPPER(SUBSTR(name, 1, 1)) || LOWER(SUBSTR(name, 2)) = 'Open'", "3"),
+        ("UPPER(SUBSTR(name, 1, 1)) || LOWER(SUBSTR(name, 2)) IN ('Open', 'Done')", "4"),
+        ("'A-' || LOWER(name) = 'A-open'", "3"),
+    ],
+)
+def test_a_text_that_is_put_together_has_both_sizes(ask: Ask, condition: str, count: str) -> None:
+    """The check said that LOWER never gives 'Open', which is only true for LOWER alone."""
+    table = _write("name", "open|OPEN|Open|done")
+
+    assert ask(table, f"SELECT COUNT(*) FROM data WHERE {condition}") == count

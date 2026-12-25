@@ -10141,3 +10141,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   A list that shows the row with its name stays.
 - Avoid: Test with files as programs export them, with totals, titles, and notes around the rows.
 - Locked by: `test_a_total_is_not_counted_again`, `test_an_answer_that_shows_the_total_stays`, `test_other_rows_are_no_totals`, and `test_a_label_that_is_also_a_value_needs_the_place` in `tests/unit/tools/test_total_rows.py`.
+
+### BB-962: Blood group O- was taken for O+
+
+- Symptom: `WHERE blood = 'O-'` was refused, with the advice to use `blood = 'O+'`, if no cell had `O-`.
+  The same happened with the grades `A+` and `A-`, with `C++` and `C#`, the level `-1` and `1`, room `112` and `1.12`, and with words in Hindi and Japanese.
+  `UPPER(SUBSTR(s, 1, 1)) || LOWER(SUBSTR(s, 2)) = 'Open'` was refused, too, because `LOWER` alone never gives a capital letter.
+- Root cause: To find `Kredit-Karte` for `Kreditkarte`, the check for other spellings left out each sign that isn't a letter or a digit.
+  In many scripts, that includes the signs for vowels.
+- Fix: Signs that can have a meaning stay: a plus, a number sign, a hyphen at the beginning or the end, separators in short numbers, and vowel signs.
+  The message also says how to keep the text of the question, and names `<>` and `NOT IN` where the question has them.
+- Avoid: Advice that changes what a question asks for must name the way to keep it.
+  Try a rule about texts with those in which a single sign makes the difference.
+- Locked by: `test_a_sign_is_not_left_out_of_a_text`, `test_a_text_without_its_hyphen_is_found`, `test_the_advice_for_all_but_one_says_so`, and `test_a_text_that_is_put_together_has_both_sizes` in `tests/unit/tools/test_signs_in_texts.py`.
