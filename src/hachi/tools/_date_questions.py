@@ -8,23 +8,25 @@ harm, and the question is answered.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
-from hachi.tools._column_uses import find_meanings, find_uses
+from hachi.tools._column_uses import KEEPS_THE_VALUE, find_meanings, find_uses
 from hachi.tools._date_forms import DAY_FIRST, MONTH_FIRST
 from hachi.tools._file_table import choose_kind, quote, show_name
+from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import COMPARES_ALL, are_same, copy_the_rest
 from hachi.tools._select_items import WORD
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterator, Sequence
 
     from hachi.tools._amounts import Value
-    from hachi.tools._column_uses import Uses
+    from hachi.tools._column_uses import Meanings, Uses
     from hachi.tools._date_forms import Order
     from hachi.tools._dates import DateReader
     from hachi.tools._file_table import Column, Table
+    from hachi.tools._quoted_texts import QuotedText
     from hachi.tools._table_questions import Finding
 
 _BY_LETTERS = (
@@ -41,9 +43,22 @@ _NO_DATE_FIRST = (
 _OR = " or "
 _READS_DATES = frozenset({"to_date", "strftime", "date", "time", "datetime", "julianday"})
 _TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
-_CALLS_TO_DATE = re.compile(r"\bto_date\s*\(", re.IGNORECASE)
 _IS_RANDOM = re.compile(r"\brandom(?:blob)?\s*\(", re.IGNORECASE)
-_READ_BY_FORM = re.compile(r"\bto_date\s*\(\s*(?:[^(),]|\"[^\"]*\")+,\s*'([^']*)'", re.IGNORECASE)
+_READ_BY_FORM = re.compile(r"\bto_date\s*\(\s*(?:[^(),\"]|\"[^\"]*\")+,\s*'([^']*)'", re.IGNORECASE)
+
+
+class _OtherForm(NamedTuple):
+    """A date in a question that isn't written like ``2026-02-28``.
+
+    Attributes:
+        text: The date.
+        day: What to write instead, in quotes. That is one of two if it can be two days.
+        columns: What it is compared with, unless a function reads that as a date.
+    """
+
+    text: str
+    day: str
+    columns: frozenset[str]
 
 
 def find_misread_dates(
@@ -61,8 +76,9 @@ def find_misread_dates(
         sqlite3.Error: If one of the answers takes too long.
     """
     dates = finding.dates
-    texts = _find_other_forms(finding.sql, dates)
-    columns, uses = _find_date_columns(finding, is_open=bool(texts))
+    dated = _find_date_columns(finding)
+    texts = _find_other_forms(finding.sql, dates, find_meanings(finding, dated))
+    columns, uses = _find_used_columns(finding, dated, is_open=bool(texts))
     if not columns or _IS_RANDOM.search(finding.sql):
         return ""
     copy_the_rest(db, other, finding)
@@ -74,54 +90,92 @@ def find_misread_dates(
         limit()
         return check.is_same(db, other)
 
-    is_open = any(column.dates.is_open for column in columns) or _OR in " ".join(texts.values())
+    # What the question looks at as a text, such as LIKE '%2026', stays as it is.
+    places = {place for place, text in texts.items() if text.columns.isdisjoint(uses.as_texts)}
+    is_open = any(column.dates.is_open for column in columns)
+    is_open = is_open or any(_OR in text.day for text in texts.values())
     orders = _find_orders(finding.sql) if is_open else (None,)
-    if not all(_is_same(_Check(finding, uses, order)) for order in orders):
-        return _explain(finding.sql, columns, next(iter(texts.items()), None))
+    is_same = all(_is_same(_Check(finding, uses, order, places=places)) for order in orders)
+    if not is_same or any(_is_unreadable(db, column, finding.sql) for column in columns):
+        return _explain(finding.sql, columns, next(iter(texts.values()), None))
     column = next((each for each in columns if each.dates.other), None)
     has_last_first = uses.is_sorted_by_them and _TAKES_THE_LAST.search(finding.sql)
-    if column and has_last_first and not _is_same(_Check(finding, uses, orders[0], other="")):
+    if (
+        column
+        and has_last_first
+        and not _is_same(_Check(finding, uses, orders[0], places=places, other=""))
+    ):
         return _NO_DATE_FIRST.format(text=column.dates.other, name=show_name(column.name))
     return ""
 
 
-def _find_date_columns(finding: Finding, *, is_open: bool) -> tuple[list[Column], Uses]:
+def _find_date_columns(finding: Finding) -> list[Column]:
+    """Return the columns of dates in the tables of a question.
+
+    A question that calls ``to_date`` for a column says itself that there are dates in it, even if
+    most of its cells have none.
+    """
+    tables = finding.tables if COMPARES_ALL.search(finding.sql) else finding.used_tables
+    return [
+        column
+        for table in tables
+        for column in table.columns
+        if column.is_date or (not column.dates.is_empty and _is_read(column, finding.sql))
+    ]
+
+
+def _find_used_columns(
+    finding: Finding, dated: Sequence[Column], *, is_open: bool
+) -> tuple[list[Column], Uses]:
     """Return the columns of dates that a question may compare, and what it does with them.
 
     Args:
         finding: The question.
+        dated: The columns of dates.
         is_open: Whether it has a date in another form. Then dates like ``2026-02-28`` matter too.
     """
     compares_all = bool(COMPARES_ALL.search(finding.sql))
-    tables = finding.tables if compares_all else finding.used_tables
-    # A question that calls to_date says itself that there are dates, even if most cells have none.
-    says_so = is_open and bool(_CALLS_TO_DATE.search(finding.sql))
-    dated = [
-        column
-        for table in tables
-        for column in table.columns
-        if column.is_date or (says_so and not column.dates.is_empty)
-    ]
+    dated = [column for column in dated if column.is_date or is_open]
     is_open = is_open or bool(_TAKES_THE_LAST.search(finding.sql))
     dated = [column for column in dated if column.dates.example or is_open]
     uses = find_uses(finding.sql, find_meanings(finding, dated), _READS_DATES)
     return [each for each in dated if compares_all or each.name.lower() in uses.read], uses
 
 
-def _find_other_forms(sql: str, dates: DateReader) -> dict[str, str]:
+def _find_other_forms(sql: str, dates: DateReader, meanings: Meanings) -> dict[int, _OtherForm]:
     """Return the dates in the quotes of a question that aren't written like ``2026-02-28``.
 
     Returns:
-        What to write instead of each, in quotes. That is one of two if it can be two days.
+        Each such text, by its place.
     """
-    inside = [each[0][1:-1] for each in WORD.finditer(sql) if each[0][0] == "'"]
     found = {}
-    for text in inside:
+    for each in read_quoted_texts(sql):
+        text = each.text
         orders = (None,) if dates.find_date(text) else (DAY_FIRST, MONTH_FIRST)
         days = [dates.find_date(text, order) for order in orders]
-        if days[0] and text not in days:
-            found[text] = _OR.join(f"'{day}'" for day in days)
+        if days[0] and text not in days and _is_beside_a_date(each, meanings):
+            is_text = each.function not in _READS_DATES and each.inside not in _READS_DATES
+            columns = meanings.get(each.name, frozenset()) if is_text else frozenset()
+            day = _OR.join(f"'{day}'" for day in days)
+            found[each.found.start()] = _OtherForm(text, day, columns)
     return found
+
+
+def _is_beside_a_date(each: QuotedText, meanings: Meanings) -> bool:
+    """Return whether a text such as ``'2.4.10'`` can be compared with a date.
+
+    It can't beside a column of versions, a function that writes the date in its own way, or in a
+    label. If nothing tells, it can.
+    """
+    if each.inside in _READS_DATES:
+        return True
+    if "|" in (each.before, each.after):
+        return False
+    if each.function in _READS_DATES:
+        return each.function != "strftime" or each.form.lower().startswith("%y-%m")
+    if each.function and each.function not in KEEPS_THE_VALUE:
+        return False
+    return bool(meanings.get(each.name, True))
 
 
 def _find_orders(sql: str) -> Sequence[Order]:
@@ -135,7 +189,13 @@ class _Check:
     """Compares the answer of a question with that on a copy whose dates can be sorted."""
 
     def __init__(
-        self, finding: Finding, uses: Uses, order: Order | None, other: str | None = None
+        self,
+        finding: Finding,
+        uses: Uses,
+        order: Order | None,
+        *,
+        places: Collection[int],
+        other: str | None = None,
     ) -> None:
         """Take the question, and how to read its dates.
 
@@ -143,16 +203,15 @@ class _Check:
             finding: The question.
             uses: What it does with the columns of dates.
             order: What comes first in dates that can be two days.
+            places: Where the question has dates in another form.
             other: What to write for a text that is no date, or None to keep it.
         """
         self._sql = finding.sql
         self._dates = finding.dates
         self._other = other
+        self._places = places
         self._uses = uses
         self._order = order
-        # A question that takes the texts apart needs them as they are. Then only the order in the
-        # copy goes by the dates.
-        self._keeps_texts = bool(uses.as_texts)
 
     def copy(
         self,
@@ -163,6 +222,12 @@ class _Check:
     ) -> None:
         """Copy a table from *db* to *other*, with dates that can be sorted in some *columns*."""
         are_dates = [any(column is each for each in columns) for column in table.columns]
+        # A question that takes the texts of a column apart needs them as they are. Then only
+        # their order goes by the dates.
+        are_written = [
+            is_date and column.name.lower() not in self._uses.as_texts
+            for column, is_date in zip(table.columns, are_dates, strict=True)
+        ]
         other.create_collation("day", self._compare)
         kinds = ", ".join(
             f"{quote(column.name)} {'TEXT COLLATE day' if is_date else choose_kind(column)}"
@@ -171,16 +236,17 @@ class _Check:
         other.execute(f"DROP TABLE IF EXISTS {quote(table.name)}")
         other.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
         rows = db.execute(f"SELECT * FROM {quote(table.name)}")  # noqa: S608 (quoted)
-        if not self._keeps_texts:
-            rows = (  # type: ignore[assignment]
+        places = ", ".join("?" * len(table.columns))
+        other.executemany(
+            f"INSERT INTO {quote(table.name)} VALUES ({places})",  # noqa: S608 (quoted)
+            (
                 [
-                    self._write(cell) if is_date else cell
-                    for cell, is_date in zip(row, are_dates, strict=True)
+                    self._write(cell) if is_written else cell
+                    for cell, is_written in zip(row, are_written, strict=True)
                 ]
                 for row in rows
-            )
-        places = ", ".join("?" * len(table.columns))
-        other.executemany(f"INSERT INTO {quote(table.name)} VALUES ({places})", rows)  # noqa: S608 (quoted)
+            ),
+        )
 
     def is_same(self, db: sqlite3.Connection, other: sqlite3.Connection) -> bool:
         """Return whether both answers have the same rows, apart from ties at a limit."""
@@ -211,11 +277,9 @@ class _Check:
 
     def _rewrite(self, sql: str) -> str:
         """Return a question with ``'2026-02-28'`` for the dates that it has in quotes."""
-        if self._keeps_texts:
-            return sql
         parts, done = [], 0
         for found in WORD.finditer(sql):
-            if found[0][0] == "'":
+            if found.start() in self._places:
                 parts += [sql[done : found.start()], f"'{self._write_text(found[0][1:-1])}'"]
                 done = found.end()
         return "".join([*parts, sql[done:]])
@@ -228,20 +292,48 @@ class _Check:
             )
 
 
-def _explain(sql: str, columns: Sequence[Column], text: tuple[str, str] | None) -> str:
+def _explain(sql: str, columns: Sequence[Column], text: _OtherForm | None) -> str:
     """Return what to change, or nothing if the question reads all dates with ``to_date``."""
     bare = [column for column in columns if column.dates.example and _is_used_bare(column, sql)]
     if not bare:
-        return _OTHER_FORM.format(text=text[0], day=text[1]) if text else ""
+        return _OTHER_FORM.format(text=text.text, day=text.day) if text else ""
     advice = " and ".join(
         dict.fromkeys(column.dates.advise(show_name(column.name)) for column in bare)
     )
-    other = f", and write {text[1]} instead of {text[0]!r}." if text else "."
+    other = f", and write {text.day} instead of {text.text!r}." if text else "."
     return _BY_LETTERS.format(example=bare[0].dates.example, advice=advice) + other
+
+
+def _is_read(column: Column, sql: str) -> bool:
+    """Return whether a question calls ``to_date`` for a column."""
+    return _drop_reading(column, sql) != sql
+
+
+def _drop_reading(column: Column, sql: str) -> str:
+    """Return a question without the calls of ``to_date`` for a column."""
+    pattern = rf"\bto_date\s*\(\s*{_write_name(column)}\s*[,)]"
+    return re.sub(pattern, "", sql, flags=re.IGNORECASE)
+
+
+def _is_unreadable(db: sqlite3.Connection, column: Column, sql: str) -> bool:
+    """Return whether a question gives SQLite's own functions dates that they can't read."""
+    if not column.dates.example or not re.search(
+        rf"\b(?:strftime\s*\(\s*'[^']*'\s*,|(?:date|time|datetime|julianday)\s*\()"
+        rf"\s*{_write_name(column)}\s*[,)]",
+        sql,
+        re.IGNORECASE,
+    ):
+        return False
+    (day,) = db.execute("SELECT date(?)", (column.dates.example,)).fetchone()
+    return day is None
+
+
+def _write_name(column: Column) -> str:
+    """Return a pattern for a column, also with its table in front."""
+    return rf"(?:\w+\s*\.\s*)?[\"`\[]?{re.escape(column.name)}[\"`\]]?"
 
 
 def _is_used_bare(column: Column, sql: str) -> bool:
     """Return whether a question names a column outside of ``to_date``."""
-    name = rf"(?:\w+\s*\.\s*)?[\"`\[]?{re.escape(column.name)}[\"`\]]?"
-    rest = re.sub(rf"\bto_date\s*\(\s*{name}\s*[,)]", "", sql, flags=re.IGNORECASE)
+    rest = _drop_reading(column, sql)
     return bool(re.search(rf"(?<!\w){re.escape(column.name)}(?!\w)", rest, re.IGNORECASE))

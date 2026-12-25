@@ -31,7 +31,7 @@ _PASSES_ON = frozenset(
     {"coalesce", "ifnull", "nullif", "iif", "lag", "lead", "nth_value", "first_value", "last_value"}
 )
 # What these give for an amount is the same for its number. Any other function gets the text.
-_KEEPS_THE_VALUE = _GOES_BY_SIZE | _PASSES_ON | {"", "count", "to_number", "cast"}
+KEEPS_THE_VALUE = _GOES_BY_SIZE | _PASSES_ON | {"", "count", "to_number", "cast"}
 _KEYWORDS_BEFORE_A_BRACKET = frozenset(
     {"select", "by", "where", "and", "or", "on", "having", "when", "then", "else", "case", "in"}
     | {"between", "not", "from", "join", "as", "over", "with", "distinct", "all", "using"}
@@ -104,7 +104,7 @@ class _Reader:
 
     def __init__(self, sql: str, meanings: Meanings, keeping: Collection[str]) -> None:
         self._sql = sql
-        self._keep_the_value = _KEEPS_THE_VALUE.union(keeping)
+        self._keep_the_value = KEEPS_THE_VALUE.union(keeping)
         self._meanings = meanings
         self._found = [each for each in WORD.finditer(sql) if not each[0].startswith(("--", "/*"))]
         self._words = ["", *(each[0].lower() for each in self._found), "", "", ""]

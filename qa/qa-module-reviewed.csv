@@ -681,3 +681,4 @@ tests/unit/tools/test_hours_or_minutes.py,Files & Workspace
 tests/unit/tools/test_dates_in_files.py,Files & Workspace
 tests/unit/core/memory/test_known_facts.py,Memory & Context
 tests/unit/tools/test_ways_to_write_a_date.py,Files & Workspace
+tests/unit/tools/test_dates_beside_versions.py,Files & Workspace

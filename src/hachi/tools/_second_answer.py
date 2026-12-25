@@ -24,7 +24,7 @@ from hachi.tools._amounts import is_amount
 from hachi.tools._column_uses import find_meanings, find_uses
 from hachi.tools._file_table import choose_kind, quote, show_name
 from hachi.tools._parts_of_amounts import read_whole
-from hachi.tools._select_items import WORD, unquote
+from hachi.tools._quoted_texts import read_quoted_texts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from hachi.tools._amounts import AmountReader, Value
     from hachi.tools._column_uses import Meanings, Uses
     from hachi.tools._file_table import Column, Table
+    from hachi.tools._quoted_texts import QuotedText
     from hachi.tools._table_questions import Finding
 
 _LOST = (
@@ -50,7 +51,6 @@ _CHANGES_EACH_TIME = re.compile(
     r"|\b(?:date|time|datetime|julianday|unixepoch)\s*\(\s*\)",
     re.IGNORECASE,
 )
-_BETWEEN_VALUES = frozenset({"not", "in", "between", "and", "is", "distinct", "from"})
 _NAMES_A_UNIT = re.compile(r"\bunit_of\s*\(|\bto_number\s*\([^()]*,\s*'[^.,']", re.IGNORECASE)
 _MOST_COLUMNS_NAMED = 3
 _READ = "read_amount"  # Written as digits, the number for 0:20 wouldn't be exactly the same.
@@ -158,35 +158,22 @@ def _write_numbers(sql: str, meanings: Meanings, amounts: AmountReader) -> str:
 
     That is 1200 for ``'1,200.00'``, and what is below all numbers for the empty text.
     """
-    parts, done, last, before = [], 0, "", ""
-    cases: list[str] = []  # What each open CASE compares with the texts behind WHEN.
-    for found in WORD.finditer(sql):
-        word = found[0].lower()
-        if word[0] == "'":
-            if meanings.get(last):
-                number = _find_limit(found[0], before, amounts)
-                if number:
-                    parts += [sql[done : found.start()], number]
-                    done = found.end()
-        elif before == "case":
-            cases.append("" if word == "when" else unquote(word))
-        elif word == "end" and cases:
-            cases.pop()
-        elif word == "when" and cases:
-            last = cases[-1]
-        elif (word[0].isalpha() or word[0] in '"`[_') and word not in _BETWEEN_VALUES:
-            last = unquote(word)
-        before = word
+    parts, done = [], 0
+    for each in read_quoted_texts(sql):
+        number = _find_limit(each, amounts) if meanings.get(each.name) else ""
+        if number:
+            parts += [sql[done : each.found.start()], number]
+            done = each.found.end()
     return "".join([*parts, sql[done:]])
 
 
-def _find_limit(text: str, before: str, amounts: AmountReader) -> str:
+def _find_limit(each: QuotedText, amounts: AmountReader) -> str:
     """Return the number for a text in quotes beside a column of amounts, or an empty text."""
-    inside = text[1:-1].replace("''", "'")
-    if not inside and before in ("<", ">", "="):
+    inside = each.text
+    if not inside and each.before in ("<", ">", "="):
         return "-9e999"
     is_number = is_amount(inside) and not isinstance(_find_number(inside, amounts), str)
-    return f"{_READ}({text})" if is_number else ""
+    return f"{_READ}({each.found[0]})" if is_number else ""
 
 
 def _lists_words(sql: str, columns: Sequence[Column], meanings: Meanings) -> bool:

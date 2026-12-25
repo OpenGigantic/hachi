@@ -9663,3 +9663,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test forms that somebody else wrote.
   Of 1,802 that a model listed for 24 countries and programs, the list made here had missed a third.
 - Locked by: `tests/unit/tools/test_ways_to_write_a_date.py`.
+
+### BB-919: A version number in a question about dates was taken for a date
+
+- Symptom: `WHERE version = '2.4.10' AND due <> ''` was refused with the advice to write '2010-04-02', and then no row was found.
+  A label such as 'since 01.03.2026' and `strftime('%d.%m.%Y', to_date(due)) = '28.02.2026'` were refused in the same way.
+  If a question searched one column with `LIKE`, a date in another form beside `to_date(due)` was compared letter by letter, without a word.
+  A question with ten conditions on names in quotes took 16 seconds.
+- Root cause: The check took each text in quotes that can be read as a date for one.
+  It decided for the whole question, not for each column, whether texts stay as they are.
+  Its pattern for the second value of `to_date` could read a quote in two ways, so the time grew sevenfold with each name.
+- Fix: `_quoted_texts.py` finds out what each text is compared with, for amounts and for dates.
+  Only a text beside a column of dates, or one of which nothing is known, is taken for a date, and texts stay as they are for each column alone.
+- Avoid: Ask what a value is compared with before you say what it is.
+  In a pattern that repeats, each character must fit only one branch.
+- Locked by: `tests/unit/tools/test_dates_beside_versions.py`.
