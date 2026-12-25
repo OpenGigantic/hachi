@@ -22,6 +22,7 @@ _CALL = re.compile(
 )
 _NEW_NAME = re.compile(r"\s+(?:as\s+)?(\w+|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])", re.IGNORECASE)
 _TEXTS = re.compile(r"'(?:[^']|'')*'")
+_A_YEAR = r"(?:19|20)[0-9]{2}"  # In 01.02.0030, there is none.
 _PARTS = {  # What each letter in a form stands for: its place in the order, and its digits.
     **dict.fromkeys("YG", (0, r"[0-9]{4}")),
     **dict.fromkeys("yg", (0, r"[0-9]{2}")),
@@ -37,6 +38,9 @@ _PARTS = {  # What each letter in a form stands for: its place in the order, and
     "f": (7, r"[0-9]{2}\.[0-9]{3}"),
 }
 _SHORT_FORMS = {"%F": "%Y-%m-%d", "%T": "%H:%M:%S", "%R": "%H:%M"}
+_IN_ORDER = ("", "-", "-", "-", None, " ", ":", ":")  # What stands before each part.
+_WITHOUT_NOON = {"I": "H", "l": "H", "k": "H", "e": "d"}
+_SHORT_CALLS = {"%Y-%m-%d": "date({})", "%Y-%m-%d %H:%M:%S": "datetime({})"}
 _NOON = {"I": "12", "l": "12"}  # Twelve is the first hour of each half of a day.
 _MONTHS = 12
 
@@ -69,7 +73,8 @@ class DateForm:
                 pattern += "[-./]" if is_guessed else re.escape(part)
             elif part[1] in _PARTS:
                 letters += part[1]
-                pattern += f"({_PARTS[part[1]][1]})"
+                is_year = is_guessed and part[1] == "Y"
+                pattern += f"({_A_YEAR if is_year else _PARTS[part[1]][1]})"
             else:
                 return cls(form, "", re.compile("(?!)"))
         return cls(form, letters, re.compile(rf"{pattern}(?![./-]?[0-9])"), is_guessed)
@@ -100,6 +105,16 @@ class DateForm:
         found = (self.pattern.match(text) for text in texts)
         place = self.letters.index("m") + 1
         return all(int(each[place]) <= _MONTHS for each in found if each)
+
+    def sort_parts(self) -> str:
+        """Return a form with the same parts, from the year on, whose letters have their order."""
+        letters = {_PARTS[letter][0]: _WITHOUT_NOON.get(letter, letter) for letter in self.letters}
+        form = ""
+        for place, letter in sorted(letters.items()):
+            sign = _IN_ORDER[place]
+            if sign is not None:
+                form += f"{sign if form else ''}%{letter}"
+        return form
 
     def show_examples(self) -> tuple[str, str]:
         """Return two days in this form, of which the first is earlier, but has later letters."""
@@ -138,6 +153,17 @@ class WrittenDate:
             if depth < 0:
                 return True
         return False
+
+
+def write_in_order(value: str, form: str) -> tuple[str, str]:
+    """Return a call that gives a date in a form, and what it gives for a day.
+
+    Args:
+        value: What the question makes a date of, such as ``to_date(due)``.
+        form: A form whose letters have the order of the days.
+    """
+    call = _SHORT_CALLS.get(form, f"strftime('{form}', {{}})").format(value)
+    return call, _LATER.strftime(form)
 
 
 def read_written_dates(sql: str) -> list[WrittenDate]:

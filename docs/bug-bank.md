@@ -10444,3 +10444,19 @@ The agent pays far more attention to a comment beside the function than to a doc
   In `_find_separator`, a name that holds an earlier separator doesn't count.
 - Avoid: Before you leave out rows of a file, look for a sign in both parts, the one that goes and the one that stays.
 - Locked by: `test_one_wide_row_gives_no_names` and `test_an_empty_last_cell_counts_below_the_names` in `tests/unit/tools/test_lines_above_the_names.py`.
+
+### BB-988: The advice for a date in another form named the wrong date, or lost its time
+
+- Symptom: For the latest login in the form `%d.%m.%Y %H:%M`, the advice was to sort by `date(created_at)`, which gave the first login of that day.
+  With two dates in one question, it named the first one, also where the question sorted by the second.
+  For a comparison of `%m.%Y` with `'02.2026'`, it gave all rows, and `date(birthday)` led to `date(date(birthday))`.
+  Positions such as `01.02.0030` and versions beside a date counted as dates that the question writes, and `REPLACE(version, 'v', '') COLLATE parts` was refused.
+  A name such as `"Date (UTC)"`, or a minus sign behind `>=`, broke the check of BB-981 with an SQL error.
+- Root cause: The advice was one text for all forms, and nobody followed it on random questions.
+  Whether a text is a date was decided by its look alone, also for cells of the file.
+- Fix: The advice has the same parts as the form of the question, from the year on, such as `strftime('%Y-%m', created_at)`, and shows what that gives.
+  It names the date that the question uses at that place, or none if two can be meant.
+  Texts that are all cells of a column without dates aren't written by the question.
+- Avoid: Advice is an answer, too.
+  Follow it literally on random questions, and compare the result with an independent calculation.
+- Locked by: `tests/unit/tools/test_advice_for_written_dates.py`.

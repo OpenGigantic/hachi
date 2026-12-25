@@ -32,7 +32,8 @@ _IN_ORDER = "4 / 1 / 2 / 3"
         (f"SELECT id FROM data ORDER BY {_DAY}", "SELECT id FROM data ORDER BY date(due)"),
         (
             "SELECT strftime('%m/%Y', due) AS m, SUM(n) FROM data GROUP BY m ORDER BY m",
-            "SELECT MAX(id) FROM data GROUP BY strftime('%m/%Y', due) ORDER BY date(due)",
+            "SELECT MAX(id) FROM data GROUP BY strftime('%m/%Y', due) "
+            "ORDER BY strftime('%Y-%m', due)",
         ),
     ],
 )
@@ -40,7 +41,8 @@ def test_written_dates_are_not_sorted(ask: Ask, sql: str, better: str) -> None:
     """The 24th of December 2024 was the last day, behind the 2nd of April 2025."""
     refused = ask(_ORDERS, sql)
 
-    assert "sort and compare by date(due)" in refused
+    advice = "strftime('%Y-%m', due)" if "%m/%Y" in sql else "date(due)"
+    assert f"sort and compare by {advice}, which gives texts such as '2025-04" in refused
     assert ask(_ORDERS, better) in (_IN_ORDER, "4 / 2 / 3")
 
 

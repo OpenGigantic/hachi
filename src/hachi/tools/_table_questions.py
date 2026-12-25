@@ -439,6 +439,8 @@ class _Desk:
             try:
                 return find(self.db, other, finding, _begin)
             except sqlite3.OperationalError as exc:
+                if "user-defined function" in str(exc):
+                    raise  # Such as to_date, which can't tell what a date of the file means.
                 if "interrupted" not in str(exc):
                     logger.warning("%s couldn't check a question: %s", find.__name__, exc)
                 return ""  # Too much work for a check. The question itself can be a quick one.

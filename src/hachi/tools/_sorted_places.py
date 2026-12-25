@@ -29,6 +29,7 @@ _BELONGS_TO_A_CALL = frozenset({"over", "filter"})
 _OPENS, _CLOSES = frozenset({"(", "case"}), frozenset({")", "end"})
 _BELONGS_TO_A_VALUE = _BELONGS_TO_A_CALL | {"(", "."}
 _SIGNS = frozenset("<>=-")
+_BEFORE_A_VALUE = frozenset({"-", "+", "~", "not"})
 _COMPARES = frozenset({"<", "<=", ">", ">="})
 
 
@@ -101,6 +102,8 @@ class _Reader:
     def _read_sign(self, number: int) -> None:
         """Note what stands before ``<``, ``>``, or ``BETWEEN``."""
         before, last = number - (self._look_back(number) == "not"), number
+        if before > 1 and self.texts[before - 2] == "collate":
+            return
         if self.texts[number] in _SIGNS:
             if self._is_beside(number - 1):
                 return
@@ -169,6 +172,10 @@ class _Reader:
 
     def _find_end(self, first: int) -> int:
         """Return the number of the word behind a value that begins with the *first* one."""
+        while self.texts[first : first + 1] and self.texts[first] in _BEFORE_A_VALUE:
+            first += 1
+        if self.texts[first : first + 1] == ["x"] and self.texts[first + 1 : first + 2]:
+            first += self.texts[first + 1][0] == "'"  # The bytes x'41'.
         depth = 0
         for number in range(first, len(self.texts)):
             text = self.texts[number]

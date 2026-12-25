@@ -18,9 +18,14 @@ from hachi.tools._dotted_numbers import split_code
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
-from hachi.tools._select_items import unquote
-from hachi.tools._sorted_places import find_sorted_places, write_orders
-from hachi.tools._written_dates import DateForm, find_select, read_written_dates
+from hachi.tools._select_items import WORD, unquote
+from hachi.tools._sorted_places import Place, find_sorted_places, write_orders
+from hachi.tools._written_dates import (
+    DateForm,
+    find_select,
+    read_written_dates,
+    write_in_order,
+)
 
 if TYPE_CHECKING:
     import sqlite3
@@ -28,8 +33,8 @@ if TYPE_CHECKING:
 
     from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column
-    from hachi.tools._sorted_places import Place
     from hachi.tools._table_questions import Finding
+    from hachi.tools._written_dates import WrittenDate
 
 _LOSES_ITS_ORDER = (
     "Behind a function or under another name, SQLite compares {name} letter by letter, so {higher} "
@@ -38,15 +43,19 @@ _LOSES_ITS_ORDER = (
 )
 _IS_OUT_OF_ORDER = (
     "{writer} gives texts, and SQLite sorts and compares them letter by letter, so {earlier!r} "
-    "comes after {later!r}. Show them, but sort and compare by {better}."
+    "comes after {later!r}. Show them, but sort and compare by {better}, which gives texts such as "
+    "{example!r}."
 )
 _HAS_NO_VALUE = (
     "{function}(...) has no value for {text!r}, because SQLite's own functions only read dates "
-    "such as '2026-02-28'. Use {better}."
+    "such as '2026-02-28'. Give it {better}."
 )
 _BESIDE_IT = "sorted_day, after adding {day} AS sorted_day to the SELECT that writes them"
+_ANY_DATE = "the date from which the question makes them"
 _ORDER, _READ = "seen_order", "seen_"
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_IN_QUOTES = re.compile(r"\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]")
+_IS_A_TABLE = re.compile(r"\s*\([^()]*\)\s*as\s*(?:not\s+)?(?:materialized\s*)?\(", re.IGNORECASE)
 _READS_A_DATE = re.compile(
     r"\b(strftime|date|time|datetime|julianday|unixepoch)(?=\s*\()", re.IGNORECASE
 )
@@ -124,10 +133,12 @@ class _Look:
         return self.keys[text]
 
     def _read_key(self, text: str) -> tuple[_Key, DateForm | None] | None:
+        if text in self.codes:
+            return ("code", split_code(text), text), None
         for form in self.forms:
             if day := form.find_order(text):
                 return ("date", *day), form
-        if text in self.codes or (self.codes and _A_CODE.fullmatch(text)):
+        if self.codes and _A_CODE.fullmatch(text):
             return ("code", split_code(text), text), None
         return None
 
@@ -245,7 +256,20 @@ def _read_dates_with(look: _Look, db: sqlite3.Connection, sql: str) -> str:
 
 
 def _find_calls(sql: str) -> Iterator[re.Match[str]]:
-    return _READS_A_DATE.finditer(_NOT_NAMES.sub(lambda text: "_" * len(text[0]), sql))
+    code = _NOT_NAMES.sub(lambda text: "_" * len(text[0]), sql)
+    code = _IN_QUOTES.sub(lambda name: "_" * len(name[0]), code)
+    calls = _READS_A_DATE.finditer(code)
+    return (call for call in calls if not _IS_A_TABLE.match(code, call.end()))
+
+
+def _find_end(sql: str, start: int) -> int:
+    """Return where the brackets of a call end that begins at a place."""
+    depth = 0
+    for word in WORD.finditer(sql, start):
+        depth += (word[0] == "(") - (word[0] == ")")
+        if word[0] == ")" and not depth:
+            return word.end()
+    return len(sql)
 
 
 def _explain(
@@ -255,15 +279,24 @@ def _explain(
     sql = finding.sql
     if look.unread:
         function, text = look.unread
-        calls = (call for call in _find_calls(sql) if call[1].lower() == function)
-        better = _find_better(finding, [call.start() for call in calls])
+        calls = [
+            Place(call.start(), _find_end(sql, call.start()))
+            for call in _find_calls(sql)
+            if call[1].lower() == function
+        ]
+        dates = [each for each in _find_dates(sql) if each.order.find_order(text)]
+        better, _ = _find_better(finding, dates, calls)
         return _HAS_NO_VALUE.format(function=function, text=text, better=better)
 
     def _changes(places: dict[Place, str]) -> bool:
         rows, others = (show_rows(db.execute(each)) for each in (sql, write_orders(sql, places)))
         return not are_same(rows, others, is_ordered="order by" in sql.lower())
 
-    mistakes = look.find_mistakes()
+    mistakes = {
+        number: lost
+        for number, lost in look.find_mistakes().items()
+        if not lost.form or not _is_in_the_file(db, finding, lost.form, look.arrived[number])
+    }
     pairs = {place: mistakes[number] for number, place in enumerate(places) if number in mistakes}
     lost = {place: places[place] for place in pairs}
     if not lost or not _changes(lost):
@@ -278,8 +311,14 @@ def _explain(
     if form:
         writer = "The question" if form.is_guessed else f"strftime({form.form!r}, ...)"
         earlier, later = (higher, lower) if form.is_guessed else form.show_examples()
-        better = _find_better(finding, [place.start])
-        return _IS_OUT_OF_ORDER.format(writer=writer, earlier=earlier, later=later, better=better)
+        if form.is_guessed:
+            better, example = _find_day(db, finding, form, (lower, higher))
+        else:
+            dates = [each for each in _find_dates(sql) if each.order == form]
+            better, example = _find_better(finding, dates, [place])
+        return _IS_OUT_OF_ORDER.format(
+            writer=writer, earlier=earlier, later=later, better=better, example=example
+        )
     codes = [column for column in columns if column.is_code]
     fits = (each for each in codes if _are_in(_read_cells(db, finding, [each]), {lower, higher}))
     return _LOSES_ITS_ORDER.format(
@@ -290,24 +329,74 @@ def _explain(
     )
 
 
-def _find_better(finding: Finding, starts: Sequence[int]) -> str:
-    """Return what to sort and compare by instead of the dates that a question writes.
+def _is_in_the_file(
+    db: sqlite3.Connection, finding: Finding, form: DateForm, texts: set[str]
+) -> bool:
+    """Return whether the texts that look like dates are cells of a column that has none."""
+    like_dates = {text for text in texts if form.find_order(text)}
+    return any(
+        like_dates <= _read_cells(db, finding, [column])
+        for table in finding.used_tables
+        for column in table.columns
+        if not column.is_date
+    )
+
+
+def _find_dates(sql: str) -> list[WrittenDate]:
+    return [date for date in read_written_dates(sql) if date.order.is_out_of_order]
+
+
+def _find_better(
+    finding: Finding, dates: Sequence[WrittenDate], places: Sequence[Place]
+) -> tuple[str, str]:
+    """Return what to use in place of a date that the question writes, and what that gives.
 
     Args:
         finding: The question.
-        starts: Where it can sort or compare them.
+        dates: The dates that can be meant.
+        places: Where the question uses one of them.
     """
-    sql, is_inside = finding.sql, False
-    dates = [date for date in read_written_dates(sql) if date.order.is_out_of_order]
-    if dates:
-        day = f"date({dates[0].value})"
-        inside = find_select(sql, dates[0].found.start())
-        is_inside = all(find_select(sql, start) == inside for start in starts)
-        is_inside = is_inside and not _JOINS_ROWS.search(sql)
-    else:
-        columns = (column for table in finding.used_tables for column in table.columns)
-        column = next(column for column in columns if column.is_date)
-        name = show_name(column.name)
-        day = f"to_date({name})" if column.dates.example else f"date({name})"
-        is_inside = len(_SELECTS.findall(sql)) == 1
-    return day if is_inside else _BESIDE_IT.format(day=day)
+    sql = finding.sql
+    words = {unquote(word[0]).lower() for each in places for word in WORD.finditer(sql, *each)}
+    named = [
+        date
+        for date in dates
+        if date.name in words or any(start <= date.found.start() < end for start, end in places)
+    ]
+    if len({date.value for date in named or dates}) != 1:
+        return _ANY_DATE, _AS_IN_SQLITE.show_examples()[1]
+    date = (named or dates)[0]
+    if any(date.found.start() == place.start for place in places):
+        columns = {
+            column.name.lower(): column.dates.example
+            for table in finding.used_tables
+            for column in table.columns
+        }
+        if columns.get(unquote(date.value).lower()):
+            return f"to_date({date.value})", _AS_IN_SQLITE.show_examples()[1]
+    better, example = write_in_order(date.value, date.order.sort_parts())
+    inside = find_select(sql, date.found.start())
+    is_inside = all(find_select(sql, start) == inside for start, _ in places)
+    if is_inside and not _JOINS_ROWS.search(sql):
+        return better, example
+    return _BESIDE_IT.format(day=better), example
+
+
+def _find_day(
+    db: sqlite3.Connection, finding: Finding, form: DateForm, texts: Sequence[str]
+) -> tuple[str, str]:
+    """Return what gives the dates that a question puts together, and one of them."""
+    parts = [found[0] for found in map(form.find_order, texts) if found]
+    days = {f"{year}-{int(month):02}-{int(day):02}" for year, month, day in parts}
+    example = _AS_IN_SQLITE.show_examples()[1]
+    for table in finding.used_tables:
+        for column in table.columns:
+            if not column.is_date:
+                continue
+            name = show_name(column.name)
+            day = f"to_date({name})" if column.dates.example else f"date({name})"
+            query = f"SELECT DISTINCT date({day}) FROM {quote(table.name)}"  # noqa: S608 (quoted)
+            if days <= {cell for (cell,) in db.execute(query)}:
+                is_inside = len(_SELECTS.findall(finding.sql)) == 1
+                return day if is_inside else _BESIDE_IT.format(day=day), example
+    return _ANY_DATE, example
