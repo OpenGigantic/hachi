@@ -340,7 +340,10 @@ class _Times:
         if not mark or ways or not isinstance(number, (int, float)):
             return number
         kind = _HOURS if mark.column.clocks.has_word else _AS_WRITTEN
-        return self._mark(_Mark(mark.column, number, f"{number:.12g}", mark.hours, kind))
+        # As a text, 08.10 is in the table. A 8.1 in the answer looks like a number of hours.
+        is_other = mark.kind == _A_TEXT and round(number * 60) != round(mark.hours * 60)
+        shown = mark.shown if is_other else f"{number:.12g}"
+        return self._mark(_Mark(mark.column, number, shown, mark.hours, kind))
 
     def unit_of(self, value: Value) -> Value:
         """Return the unit of a cell."""
