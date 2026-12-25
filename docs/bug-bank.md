@@ -10185,3 +10185,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   A dollar sign can only be another dollar if it is the only currency of the file, and a yen sign only a yen or a yuan.
 - Avoid: Before a check calls a part of a question wrong, look at what stands beside it.
 - Locked by: `test_a_second_name_of_a_currency_does_no_harm`, `test_a_unit_in_two_ways_does_no_harm`, and `test_a_sign_alone_can_be_another_dollar` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-966: A tax counted as an exchange rate
+
+- Symptom: `SUM(CASE WHEN country = 'DE' THEN to_number(price) * 1.19 ELSE to_number(price) END)` added up dollars and euros without a word, if `WHERE` named both currencies.
+- Root cause: A sum over two currencies is answered if the question gives each its own factor.
+  Whether it does was read from the factors and from any place in the question that names a currency.
+- Fix: The currency must be named where the factor is chosen: in a `CASE`, an `IIF`, or a join with a table of rates.
+- Avoid: If a check trusts a question because of a word, the word has to stand where it matters.
+- Locked by: `test_a_tax_is_no_exchange_rate` and `test_a_rate_by_currency_is_a_conversion` in `tests/unit/tools/test_units_in_questions.py`.

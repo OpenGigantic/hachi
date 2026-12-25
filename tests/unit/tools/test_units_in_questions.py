@@ -164,3 +164,36 @@ def test_a_sign_alone_can_be_another_dollar(ask: Ask) -> None:
 
     refused = ask(table, "SELECT COUNT(*) FROM data WHERE unit_of(fare) = 'CAD'")
     assert "gives '$' for these amounts" in refused
+
+
+_ORDERS = "country,cur,price\nDE,EUR,€100\nUS,USD,$100\nDE,EUR,€3.80\n"
+_NUMBER = "to_number(price)"
+
+
+@pytest.mark.parametrize(
+    "total",
+    [
+        f"SUM(CASE WHEN country = 'DE' THEN {_NUMBER} * 1.19 ELSE {_NUMBER} END)",
+        f"SUM({_NUMBER} * IIF(country = 'DE', 1.19, 1))",
+        f"SUM({_NUMBER} * CASE country WHEN 'DE' THEN 1.19 ELSE 1 END)",
+    ],
+)
+def test_a_tax_is_no_exchange_rate(ask: Ask, total: str) -> None:
+    """BB-966: a factor for each country counted as one for each currency."""
+    for where in ("", "WHERE unit_of(price) IN ('€', '$')", "WHERE cur IN ('EUR', 'USD')"):
+        assert "amounts in $ and €" in ask(_ORDERS, f"SELECT {total} FROM data {where}")
+
+
+@pytest.mark.parametrize(
+    "total",
+    [
+        f"SUM(CASE WHEN cur = 'EUR' THEN {_NUMBER} * 1.1 ELSE {_NUMBER} END)",
+        f"SUM({_NUMBER} * IIF(unit_of(price) = '€', 1.1, 1))",
+        f"SUM({_NUMBER} * CASE WHEN price LIKE '€%' THEN 1.1 ELSE 1 END)",
+        f"SUM({_NUMBER} * CASE WHEN SUBSTR(price, 1, 1) = '€' THEN 1.1 ELSE 1 END)",
+    ],
+)
+def test_a_rate_by_currency_is_a_conversion(ask: Ask, total: str) -> None:
+    where = "WHERE unit_of(price) IN ('€', '$')"
+
+    assert ask(_ORDERS, f"SELECT {total} FROM data {where}") == "214.18"

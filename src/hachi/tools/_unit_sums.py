@@ -16,9 +16,8 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from hachi.tools._amounts import is_amount
-from hachi.tools._misread_amounts import tells_units_apart
 from hachi.tools._select_items import WORD
-from hachi.tools._units import describe_mix
+from hachi.tools._units import describe_mix, find_unit
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -28,7 +27,12 @@ if TYPE_CHECKING:
 
 _SUMS = frozenset({"sum", "avg", "total", "min", "max"})
 _DECIMAL_SIGNS = frozenset({"'.'", "','"})
-_GIVES_A_FACTOR = re.compile(r"\b(?:case|iif|join)\b", re.IGNORECASE)
+_JOINS = re.compile(r"\bjoin\b", re.IGNORECASE)  # With a table of rates.
+_CHOOSES = re.compile(
+    r"\bcase\b.*?\bend\b|\biif\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)",
+    re.IGNORECASE | re.DOTALL,
+)
+_QUOTED = re.compile(r"'([^']*)'")
 _MOST_ROUNDED = 1.01  # ROUND(price * 1.1, 2) isn't exactly 1.1 times as much.
 _ASKS_IF_MISSING = re.compile(r"(?:is (?:not )?null|isnull|notnull|not null)\b")
 
@@ -89,7 +93,7 @@ def find_mixed_sum(db: sqlite3.Connection, sql: str, reader: AmountReader) -> st
         return ""
     mistakes: list[str] = []
     sign = next((read.sign for read in reads if read.sign), None)
-    make = partial(_Sum, reader, mistakes, sign, sql if _GIVES_A_FACTOR.search(sql) else "")
+    make = partial(_Sum, reader, mistakes, sign, _read_conditions(sql))
     db.create_window_function("sum_of_one_unit", 3, make)  # type: ignore[arg-type]
     try:
         for _row in db.execute("".join([*parts, sql[done:]])):
@@ -107,7 +111,7 @@ class _Sum:
     ) -> None:
         self._reader = reader
         self._sign = sign
-        self._conversion = conversion  # The question, if it can give each unit a factor.
+        self._conversion = conversion  # Where the question can give each unit a factor.
         self._mistakes = mistakes
         self._function = ""
         self._units: Counter[Unit] = Counter()
@@ -144,7 +148,9 @@ class _Sum:
 
     def _is_converted(self, units: Sequence[Unit]) -> bool:
         """Return whether the question gives each unit its own factor, such as 1.1 for ``€``."""
-        if "unit_of" not in self._conversion and not tells_units_apart(self._conversion, units):
+        texts = _QUOTED.findall(self._conversion)
+        names_one = any(find_unit(text.strip("%* ")) in units for text in texts)
+        if not names_one and "unit_of" not in self._conversion:
             return False
         spans = sorted(self._factors.get(unit, (0.0, 0.0)) for unit in units)
         is_constant = all(0 < most <= least * _MOST_ROUNDED for least, most in spans)
@@ -160,6 +166,14 @@ class _Sum:
         return sum(values) / (len(values) if self._function == "avg" else 1)
 
     finalize = value
+
+
+def _read_conditions(sql: str) -> str:
+    """Return the parts of a question that can give each unit its own factor, in small letters.
+
+    A tax for each country is in a ``CASE``, too, so what is in ``WHERE`` doesn't count.
+    """
+    return (sql if _JOINS.search(sql) else " ".join(_CHOOSES.findall(sql))).lower()
 
 
 def _read_words(sql: str) -> list[re.Match[str]]:
