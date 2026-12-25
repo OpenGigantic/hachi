@@ -15,7 +15,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from hachi.core.memory import FactSource, build_episode_summary, save_session_episode
+from hachi.core.memory import (
+    FactHistory,
+    FactSource,
+    build_episode_summary,
+    save_session_episode,
+)
 from hachi.core.runtime.store import RunStateStore
 from hachi.core.storage import find_words, read_words
 
@@ -23,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
     from datetime import datetime
 
-    from hachi.core.memory import FactHistory, MemoryProvider
+    from hachi.core.memory import MemoryProvider
     from hachi.core.sessions import SessionStore, Turn
     from hachi.jobs.queue import JobQueue
 
@@ -132,17 +137,12 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
     found = {turn.id: turn for text in fact.texts for turn in turns.find_repeats(text)}
     repeats = [found[message_id] for message_id in sorted(found.keys() - taught)]
     learned = _forget_notes(stores, messages) if erase else []
-    for turn in [*messages, *repeats]:
-        turns.forget(turn.session_id, turn.id, erase=erase and turn.id in taught)
-        stores.jobs.forget_session(turn.session_id, turn.id)
-    for session_id in dict.fromkeys(turn.session_id for turn in [*messages, *repeats]):
-        _renew_digest(stores, session_id)
+    _take_back(stores, [*messages, *repeats], erased=taught if erase else ())
     others = _find_others(stores, fact_id, [*messages, *repeats])
     copies = [other_id for other_id, other in others.items() if _is_copy(other, fact)]
     copied = [text for other_id in copies for text in others[other_id].texts]
     for each in [*copies, fact_id]:
-        if stores.memory.forget_fact(each) is None:
-            return None
+        stores.memory.forget_fact(each)  # Another call can have removed a copy meanwhile.
     turns.drop_recalled([*fact.texts, *copied, *learned, *_with_digests(stores, messages)])
     turns.overwrite_deleted()
     left = {name: other.texts[0] for name, other in others.items() if name not in copies}
@@ -156,6 +156,55 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
         similar=frozenset(name for name, text in left.items() if _shares_a_word(text, fact)),
         same=_find_same(stores, fact),
     )
+
+
+def find_messages_about(stores: Stores, words: str) -> list[Turn]:
+    """Return the past messages that say what some words say, or whose answers do.
+
+    One word alone finds none, because messages about something else have it too.
+    """
+    says_enough = len(set(read_words(words)) - _SAY_NOTHING) > 1
+    return stores.sessions.turns.find_repeats(words) if says_enough else []
+
+
+def forget_messages(stores: Stores, words: str) -> Forgotten | None:
+    """Stop using the messages that say something that no saved fact says.
+
+    Args:
+        stores: Where to look.
+        words: What to forget, such as "locker code".
+
+    Returns:
+        What changed, or None if no message says it.
+    """
+    messages = find_messages_about(stores, words)
+    if not messages:
+        return None
+    _take_back(stores, messages)
+    stores.sessions.turns.drop_recalled(_with_digests(stores, messages))
+    stores.sessions.turns.overwrite_deleted()
+    others = _find_others(stores, "", messages)
+    left = {name: other.texts[0] for name, other in others.items()}
+    wanted = FactHistory(texts=(words,), sources=())
+    return Forgotten(
+        text=words,
+        messages=_as_sources(messages),
+        repeats=(),
+        kept=len(messages),
+        copies=(),
+        left=left,
+        similar=frozenset(name for name, text in left.items() if _shares_a_word(text, wanted)),
+        same={},
+    )
+
+
+def _take_back(stores: Stores, said: Collection[Turn], *, erased: Collection[int] = ()) -> None:
+    """Stop using some messages, and erase the text of those whose ids are in *erased*."""
+    for turn in said:
+        stores.sessions.turns.forget(turn.session_id, turn.id, erase=turn.id in erased)
+        stores.jobs.forget_session(turn.session_id, turn.id)
+    for session_id in dict.fromkeys(turn.session_id for turn in said):
+        _renew_digest(stores, session_id)
 
 
 def _find_others(stores: Stores, fact_id: str, said: Collection[Turn]) -> dict[str, FactHistory]:

@@ -9156,3 +9156,24 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The answer says what the third value of `split_part` is, and names `REPLACE`.
 - Avoid: Read the refusals of live chats, and not only their last answers.
 - Locked by: `test_a_wrong_use_of_the_own_functions_is_explained`.
+
+### BB-871: Two copies of a fact that were deleted at once counted as not deleted
+
+- Symptom: In 5 of 40 live chats, the model deleted two facts that said the same at the same time.
+  Both answers said that nothing was removed, although both facts were gone.
+  The model tried up to 50 times, and in the next chat Hachi said what it had been told to forget.
+- Root cause: Forgetting a fact also removes its copies, so each call removed the fact of the other one, and then took a missing fact for a failure.
+  The turn wasn't marked as one that forgot something, so its own message, which names the fact, was recalled later.
+- Fix: A fact that is gone by then counts as forgotten, and a later call for it says that it went with the other one.
+- Avoid: When tools run at the same time, treat "already done" as done.
+- Locked by: `test_two_copies_that_are_deleted_at_once_are_both_forgotten`.
+
+### BB-872: What no fact said couldn't be forgotten
+
+- Symptom: Hachi promised to forget a code, and named it in the next chat.
+- Root cause: The model had saved no fact about it, and it can only delete facts by their ids.
+  The messages that said the code were still recalled.
+- Fix: If no fact has the ID, `core_delete_memory` takes it for words, and stops using up to ten messages that say them.
+  A search that finds no fact names this way if there are such messages.
+- Avoid: Whatever recall can bring back needs a way to be forgotten.
+- Locked by: `test_what_only_messages_say_can_be_forgotten_too` and `test_messages_are_not_forgotten_for_a_vague_reason`.

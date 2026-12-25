@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from hachi.core.agent import ToolRegistry
     from hachi.core.memory import MemoryProvider
-    from hachi.core.runtime.forgetting import Forgotten
+    from hachi.core.runtime.forgetting import Forgotten, Stores
 
 
 _PROFILE_GROUPS: dict[str, Profile] = {"user_profile": "user", "agent_profile": "agent"}
@@ -42,6 +42,10 @@ _REMINDERS_ELSEWHERE = (
     "Reminders aren't in the memory. To see them, call use_tools with the group 'schedule', and "
     "then list_schedules."
 )
+
+
+_MOST_MESSAGES = 10  # More than that seldom say the same.
+_CHARS_SHOWN = 100
 
 
 def _is_reminder(fact: Mapping[str, object]) -> bool:
@@ -206,7 +210,8 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
 
     Args:
         provider: The keyword-only memory provider.
-        fact_id: The fact's id, as search results show it.
+        fact_id: The fact's id, as search results show it. If no fact has it, these are words
+            that past messages say, which then aren't used any more.
 
     Returns:
         A message for the model that says whether the fact was removed.
@@ -215,17 +220,14 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
 
     with open_stores(provider) as stores:
         forgotten = forget_fact(stores, fact_id)
-    if forgotten is None:
-        return f"Could not find memory fact {fact_id} in the memory files; nothing was removed."
+        if forgotten is None:
+            return _forget_words(stores, fact_id)
     note_forgotten_fact()
     result = f"Memory fact {fact_id} has been removed. It will not appear in future searches."
     if forgotten.kept:
-        said = [*forgotten.messages, *forgotten.repeats]
-        days = {f"{message.said_at.astimezone():%Y-%m-%d}" for message in said}
         result += (
-            f" The {forgotten.kept} message(s) that say it aren't used any more either, but the"
-            f" user can still read them in the conversations from {', '.join(sorted(days))}."
-            " Tell the user that, and that `hachi memory erase-forgotten` erases their text."
+            f" The {forgotten.kept} message(s) that say it aren't used any more either, but"
+            f" {_say_where(forgotten)}"
         )
     result += (
         f"\nIt said: {redact_text(forgotten.text)} If the user wants only a part of that "
@@ -234,6 +236,43 @@ def delete_fact(provider: MemoryProvider, fact_id: str) -> str:
     for text in forgotten.copies:
         result += f"\nThis fact said the same and is gone too: {redact_text(text)}"
     return result + _list_what_is_left(forgotten)
+
+
+def _forget_words(stores: Stores, words: str) -> str:
+    """Forget the messages that say something that no fact says (BB-872)."""
+    from hachi.core.runtime.forgetting import find_messages_about, forget_messages
+
+    count = len(find_messages_about(stores, words))
+    if count > _MOST_MESSAGES:
+        return (
+            f"Error: Nothing was changed. No memory fact has the ID {words}, and {count} messages "
+            f"say {words!r}. Name it with more of the user's words."
+        )
+    forgotten = forget_messages(stores, words)
+    if forgotten is None:
+        return (
+            f"No memory fact has the ID {words}, so nothing was changed. If you have just deleted "
+            "one that said the same, this one went with it. Otherwise, use a whole ID from a "
+            "search."
+        )
+    note_forgotten_fact()
+    said = "\n".join(
+        f"- {redact_text(message.text[:_CHARS_SHOWN])}" for message in forgotten.messages
+    )
+    return (
+        f"No saved fact says {words!r}, but {forgotten.kept} message(s) did. They aren't used any "
+        f"more, but {_say_where(forgotten)}\n{said}{_list_what_is_left(forgotten)}"
+    )
+
+
+def _say_where(forgotten: Forgotten) -> str:
+    """Return where the user can still read the messages, which has to follow "but"."""
+    said = [*forgotten.messages, *forgotten.repeats]
+    days = {f"{message.said_at.astimezone():%Y-%m-%d}" for message in said}
+    return (
+        f"the user can still read them in the conversations from {', '.join(sorted(days))}. "
+        "Tell the user that, and that `hachi memory erase-forgotten` erases their text."
+    )
 
 
 def _list_what_is_left(forgotten: Forgotten) -> str:
@@ -275,12 +314,27 @@ def search_facts(provider: MemoryProvider, query: str, top_k: int = 5) -> str:
     """
     results = provider.search(query, top_k)
     if not results:
-        return f"No relevant memories found for query: '{query}'. {_REMINDERS_ELSEWHERE}"
+        nothing = f"No relevant memories found for query: '{query}'. {_REMINDERS_ELSEWHERE}"
+        return nothing + _mention_messages(provider, query)
     lines = ["Found the following relevant memories:"]
     lines += [f"- [{r['category']}] (ID: {r['id']}) {r['content']}" for r in results]
     if "remind" in query.lower() or "schedule" in query.lower():
         lines.append(_REMINDERS_ELSEWHERE)
     return "\n".join(lines)
+
+
+def _mention_messages(provider: MemoryProvider, words: str) -> str:
+    """Return how to forget what only messages say, or an empty text if none says it."""
+    from hachi.core.runtime.forgetting import find_messages_about, open_stores
+
+    with open_stores(provider) as stores:
+        count = len(find_messages_about(stores, words))
+    if not count:
+        return ""
+    return (
+        f" {count} past message(s) say it, though. If the user wants it forgotten, call "
+        f"core_delete_memory with the fact_id {words!r}."
+    )
 
 
 def use_keyword_memory(registry: ToolRegistry, provider: MemoryProvider | None) -> None:

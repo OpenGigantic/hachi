@@ -23,6 +23,7 @@ from hachi.core.memory import (
     MemoryWriter,
     build_episode_summary,
     delegation_fact,
+    watch_memory,
 )
 from hachi.core.runtime.forgetting import (
     Stores,
@@ -36,7 +37,7 @@ from hachi.core.runtime.job_handlers import handle_extract_fact
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.core.runtime.store import RunStateStore
 from hachi.jobs import Job, JobStatus
-from hachi.tools.keyword_memory_tools import delete_fact
+from hachi.tools.keyword_memory_tools import delete_fact, search_facts
 
 SECRET = "quixobalt"
 
@@ -482,6 +483,65 @@ def test_the_same_fact_from_another_message_is_named(stores: Stores) -> None:
     _learn(first, "locker", "User's locker code is 7781.")
     answer = delete_fact(stores.memory, "locker")
     assert "another message: - (ID: profile:code)" in answer.replace("\n", " ")
+
+
+def test_two_copies_that_are_deleted_at_once_are_both_forgotten(
+    stores: Stores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-871: each call removed the other's fact first, and both said that nothing was removed."""
+    said = _say(stores, f"I am allergic to {SECRET}.")
+    _learn(said, "allergy", f"The user is allergic to {SECRET}.")
+    _learn(said, "health", f"User is allergic to {SECRET}.")
+    forget, answers = stores.memory.forget_fact, []
+
+    def _forget(fact_id: str) -> object:
+        monkeypatch.setattr(stores.memory, "forget_fact", forget)
+        answers.append(delete_fact(stores.memory, "profile:health"))
+        return forget(fact_id)
+
+    monkeypatch.setattr(stores.memory, "forget_fact", _forget)
+    with watch_memory() as changes:
+        answers.append(delete_fact(stores.memory, "profile:allergy"))
+
+    assert ["has been removed" in answer for answer in answers] == [True, True]
+    assert changes.has_forgotten
+    assert SECRET not in _profile()
+    late = delete_fact(stores.memory, "profile:health")
+    assert "If you have just deleted one that said the same, this one went with it" in late
+
+
+def test_what_only_messages_say_can_be_forgotten_too(stores: Stores) -> None:
+    """BB-872: no fact held the code, so nothing could be deleted, and the next chat named it."""
+    _say(stores, "My locker code is 7781.", "I'll remember the locker code 7781.")
+    _say(stores, "The code of my locker is 7781. I also bought a red bike.")
+    _say(stores, "The code review is on Monday.")
+    searched = search_facts(stores.memory, "locker code")
+
+    with watch_memory() as changes:
+        answer = delete_fact(stores.memory, "locker code")
+
+    assert "2 past message(s) say it" in searched
+    assert "core_delete_memory with the fact_id 'locker code'" in searched
+    assert "No saved fact says 'locker code', but 2 message(s) did" in answer
+    assert "My locker code is 7781." in answer
+    assert "hachi memory erase-forgotten" in answer
+    assert changes.has_forgotten
+    left = stores.sessions.turns.search("locker code 7781", limit=9)
+    assert [turn.text for turn in left] == ["The code review is on Monday."]
+    assert "past message" not in search_facts(stores.memory, "locker code")
+
+
+def test_messages_are_not_forgotten_for_a_vague_reason(stores: Stores) -> None:
+    for number in range(11):
+        _say(stores, f"The code review number {number} is done.")
+
+    one_word = delete_fact(stores.memory, "code")
+    too_many = delete_fact(stores.memory, "code review")
+
+    assert "No memory fact has the ID code" in one_word
+    assert "11 messages say 'code review'" in too_many
+    assert "Nothing was changed" in too_many
+    assert len(stores.sessions.turns.search("code review", limit=20)) == 11
 
 
 def test_a_fact_is_found_by_its_name_alone(stores: Stores) -> None:
