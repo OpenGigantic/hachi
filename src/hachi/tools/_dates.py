@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 _WHOLE_NUMBER = re.compile(r"((?:19|20)[0-9]{2})([01][0-9])([0-3][0-9])")  # 20260228
 _MOST_WORDS = 20  # Different ones among the dates of a column, such as TBD, open, and n/a.
+_CLEARLY_MORE = 10
 _WRONG_FORM = (
     "The second value of to_date says which comes first: 'DMY' for the day, or 'MDY' for the "
     "month. Without it, to_date(date) is mostly enough."
@@ -71,11 +72,15 @@ class DateFinder:
 
     @property
     def order(self) -> Order | None:
-        """What comes first, or None if no date tells."""
-        if self._month_first:
-            return MONTH_FIRST
-        has_points_only = bool(self.opened) and not self._has_slashes
-        return DAY_FIRST if self._day_first or has_points_only else None
+        """What comes first, or None if no date tells.
+
+        One date that is written in another way than all others is a mistake and tells nothing.
+        """
+        if not self._day_first and not self._month_first:
+            return DAY_FIRST if self.opened and not self._has_slashes else None
+        if self._day_first >= _CLEARLY_MORE * self._month_first:
+            return DAY_FIRST
+        return MONTH_FIRST if self._month_first >= _CLEARLY_MORE * self._day_first else None
 
     @property
     def is_open(self) -> bool:
@@ -89,13 +94,15 @@ class DateFinder:
             values: How many values it has, with those that are no dates.
             is_named_version: Whether its name speaks of versions, such as ``13.2.24``.
         """
-        is_mixed = self._day_first and self._month_first
-        is_unclear = is_named_version or not self._day_first
+        is_unclear = is_named_version or not self._day_first or bool(self._month_first)
         is_version = self._versions == self._dates and is_unclear
+        # In 14/27/2019 and 27/14/2019 beside 27/27/2019, nothing is a date.
+        has_both = bool(self._day_first and self._month_first)
+        is_code = has_both and any(any(map(str.isdigit, other)) for other in self._others)
         # TBD in most cells changes nothing, but as many different texts as dates do.
         has_few_words = len(self._others) <= min(self._dates - 1, _MOST_WORDS)
         has_dates = 0 < values <= 2 * self._dates or has_few_words
-        return has_dates and not is_mixed and not is_version
+        return has_dates and not is_version and not is_code
 
     def advise(self, name: str) -> str:
         """Return how a question gets dates that SQLite can compare.

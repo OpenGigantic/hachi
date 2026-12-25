@@ -137,3 +137,35 @@ def test_a_date_in_a_number_is_read() -> None:
     answer = ask(Source(text, "csv", ("data",)), "SELECT to_date(at) FROM data ORDER BY at")
 
     assert "2026-02-28\n2027-12-31" in answer
+
+
+_MOSTLY_GERMAN = (
+    *("28.02.2026", "15.01.2026", "20.03.2026", "02.28.2026", "30.11.2025", "17.05.2026"),
+    *("25.12.2025", "19.04.2026", "22.07.2026", "13.08.2026", "31.01.2026", "14.06.2026"),
+    "03.09.2026",
+)
+
+
+def test_one_date_in_another_order_changes_no_other() -> None:
+    """BB-924: with 02.28.2026 among them, no date was one, and 31.01.2026 was the last."""
+    last = "SELECT at FROM data ORDER BY {} DESC LIMIT 1"
+
+    with pytest.raises(QueryError, match=r"Use to_date\(at\)"):
+        _ask(_MOSTLY_GERMAN, last.format("at"))
+    assert _ask(_MOSTLY_GERMAN, last.format("to_date(at)")) == ["03.09.2026"]
+
+
+def test_dates_in_both_orders_are_asked_about() -> None:
+    both = ("02/28/2026", "03/04/2026", "28/01/2026", "13/02/2026", "01/31/2026")
+    first = "SELECT at FROM data ORDER BY {} LIMIT 1"
+
+    for column in ("at", "to_date(at)"):
+        with pytest.raises(QueryError, match="'DMY'.* if .*03/04/2026' is 2026-04-03"):
+            _ask(both, first.format(column))
+    assert _ask(both, first.format("to_date(at, 'DMY')")) == ["28/01/2026"]
+
+
+def test_numbers_with_slashes_are_no_dates_in_both_orders() -> None:
+    parts = ("14/27/2019", "3/19/2021", "27/30/2024", "22/7/2018", "9/28/2020")
+
+    assert _ask(parts, "SELECT MAX(at) FROM data") == ["9/28/2020"]

@@ -9720,3 +9720,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A model writes the SQL of other databases, too.
   Look for what SQLite accepts and reads in another way.
 - Locked by: `test_a_cast_to_a_date_is_refused` in `tests/unit/tools/test_dates_in_files.py`.
+
+### BB-924: One date in another order switched the check for dates off
+
+- Symptom: Among dates such as 28.02.2026, somebody had written 02.28.2026 once.
+  After that, `ORDER BY due DESC LIMIT 1` gave 31.01.2026 as the last date, without a remark.
+- Root cause: If some dates had the day first and others the month, the column counted as one of texts.
+  That was meant for numbers such as 14/27/2019, and it is what a typing mistake looks like, too.
+- Fix: If one order is ten times as frequent as the other, it counts for the dates that can be two days.
+  Otherwise the model is asked which one it is, as for any date that can be two days.
+  Columns with other numbers of that form stay texts.
+- Avoid: One cell must not decide what a column is.
+- Locked by: `test_one_date_in_another_order_changes_no_other` and `test_dates_in_both_orders_are_asked_about` in `tests/unit/tools/test_ways_to_write_a_date.py`.
