@@ -230,6 +230,26 @@ export HACHI_PIPER_MODEL="$HOME/.hachi/voices/jarvis/jarvis-medium.onnx"
 - `src/hachi/cli/commands/desktop.py` and `src/hachi/cli/commands/diagnostics.py`: expose `hachi desktop status`, `hachi desktop run "<goal>"` (with `--app`, `--full-display`, `--orb`, `--jarvis`, `--confirm-risky`), and `desktop_and_voice` TCC checks in `hachi doctor`.
 - `docs/architecture/adr/0013-macos-desktop-vision-helper-packaging.md`: records the separate signed/notarized `.app` bundle packaging decision (DU-05).
 
+## Phase 11: optional companion package, liquid glass HUD, and live steering
+
+### Bundling strategy and storyline
+
+Jarvis is packaged as Hachi's optional macOS Computer Use companion (`hachi-jarvis-macos`) so core Hachi stays pure Python across every OS:
+
+- `src/hachi/core/devices/_jarvis_bundle.py` and `src/hachi/cli/commands/desktop.py`: add `hachi desktop install [--with-voice] [--voice-quality medium|high]` and `hachi desktop uninstall [--remove-voice]`.
+  Installing writes `Hachi Desktop Helper.app` (`LSUIElement=true`, `org.opengigantic.hachi.desktop-vision`) and a SHA-256 `jarvis-bundle-manifest.json` under `<data_dir>/bin/`, and `--with-voice` downloads the `jgkawell/jarvis` Piper model into `<data_dir>/voices/jarvis/` for zero-config auto-discovery by `PiperSpeechConfig.from_env()`.
+
+### Liquid glass toolkit and virtual cursor
+
+- `tests/fixtures/desktop_use/vision/VisionOverlay.swift`: adds a full-display, non-activating, click-through `LiquidGlassCanvasView` (`ignoresMouseEvents = true`, helper PID automatically excluded from `ScreenCaptureKit` and occlusion checks) rendering a state-reactive iridescent screen-edge Liquid Glass perimeter with animated specular sweeps, a floating frosted top status pill, expanding dual-ring click ripples, and Retina inspect scanline frames.
+- `VisionOverlay.swift` and `VisionInput.swift`: render Jarvis's own animated Liquid Glass virtual cursor (smooth glide interpolation, luminous comet trail, press pulse, and `"Jarvis"` badge) while `StatefulQuartzExecutor` snapshots and restores the user's physical OS pointer (`CGWarpMouseCursorPosition` + `noteSyntheticEvent`) on every click, drag, and scroll so the user's own cursor stays parked.
+
+### Inline occasional narration and live wake-word steering
+
+- `VisionSpeech.swift` and `VisionPeer.swift`: add `SpeechWakeConfig.allowSteeringWhileBusy` (`--steering` on `--speech-pipe`) and `"jarvis"` wake aliases so users can say `"Jarvis, ..."` while Hachi is thinking or acting while keeping strict echo gating during `.speaking`.
+- `src/hachi/core/devices/_jarvis_steering.py`: adds `JarvisNarrationPolicy` (throttled occasional milestone speech, default 4.5 s cooldown) and `JarvisSteeringCoordinator` (echo-gating sync to `AppleSpeechListener`, wake barge-in, natural steering acknowledgement, and live steering directive injection into `ExecutionLoop` between turns via `hachi desktop run --jarvis steer`).
+- `--native-checks` now verifies 21 deterministic contract checks, adding Liquid Glass + Virtual Jarvis Cursor + physical user cursor preservation (#20) and live mid-task `"Jarvis"` steering with speaking echo gating (#21).
+
 ## Remaining ship checklist
 
 - Provision Developer ID signing and notarization credentials in CI for `Hachi Desktop Helper.app` releases (ADR-0013).

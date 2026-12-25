@@ -14,9 +14,10 @@ At the same time, Hachi's main Python package (`hachi-og`) must continue to buil
 
 ## Decision
 
-Keep `hachi-og`'s default Python wheel, source distribution, and dependency list independent of Swift and macOS frameworks.
-Ship the native Swift vision and speech helper as a separate opt-in macOS arm64 application bundle (`Hachi Desktop Helper.app`) with a stable bundle identifier (`org.opengigantic.hachi.desktop-vision`), signed with a Developer ID Application certificate and notarized for release distribution.
-Include `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` in `Info.plist`, and keep the helper process outside the main Python process over versioned newline-delimited JSON pipes (`v=1`) so the planned Rust core (ADR-0012) can drive the same helper without rewriting macOS API bindings.
+Keep `hachi-og`'s default Python wheel, source distribution, and dependency list independent of Swift, Piper ONNX weights, and macOS frameworks.
+Position Jarvis as Hachi's optional macOS Computer Use companion package (`hachi-jarvis-macos`): users who install Hachi on macOS opt in via `hachi desktop install [--with-voice]` to download or build the separate macOS arm64 application bundle (`Hachi Desktop Helper.app`, bundle identifier `org.opengigantic.hachi.desktop-vision`) plus an optional verified manifest (`jarvis-bundle-manifest.json`) and local `en_GB-jarvis-medium.onnx` Piper voice weights under `<data_dir>/voices/jarvis/`.
+Release distributions sign `Hachi Desktop Helper.app` with a Developer ID Application certificate and notarize it so macOS TCC permissions survive upgrades.
+Include `LSUIElement=true`, `NSMicrophoneUsageDescription`, and `NSSpeechRecognitionUsageDescription` in `Info.plist`, and keep the helper process outside the main Python process over versioned newline-delimited JSON pipes (`v=1`) so the planned Rust core (ADR-0012) can drive the same helper without rewriting macOS API bindings.
 
 Resolve the helper binary in deterministic order via `hachi.core.devices.resolve_desktop_helper_path`:
 

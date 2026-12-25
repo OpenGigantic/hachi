@@ -1051,9 +1051,11 @@ final class VisionDesktopSession {
         if obs.scope == .window && isPointOccluded(windowID: windowID, desktopPoint: startPt) {
             throw VisionRefusal.targetOccluded
         }
+        overlay.moveJarvisCursor(toDesktopPoint: startPt, badge: "Jarvis · drag")
         try executor.drag(from: startPt, to: endPt, steps: steps) { [physicalMonitor] in
             physicalMonitor.isInterrupted
         }
+        overlay.moveJarvisCursor(toDesktopPoint: endPt, badge: "Jarvis")
         let finished = DispatchTime.now().uptimeNanoseconds
         return Double(finished - started) / 1_000_000.0
     }
@@ -1077,6 +1079,7 @@ final class VisionDesktopSession {
         if obs.scope == .window && isPointOccluded(windowID: windowID, desktopPoint: pt) {
             throw VisionRefusal.targetOccluded
         }
+        overlay.moveJarvisCursor(toDesktopPoint: pt, badge: "Jarvis · scroll")
         try executor.scroll(at: pt, deltaX: deltaX, deltaY: deltaY)
         let finished = DispatchTime.now().uptimeNanoseconds
         return Double(finished - started) / 1_000_000.0
@@ -1247,6 +1250,7 @@ final class VisionDesktopSession {
             height: (cropRect.height / Double(fullFrame.image.height)) * base.windowBounds.height
         )
 
+        overlay.flashInspectRegion(desktopRect: cropDesktopBounds)
         let id = UUID()
         let imageURL = scratchDir.appendingPathComponent("inspect_\(id.uuidString).\(imageFormat.fileExtension)")
         let encoded = try writeImage(cropped, to: imageURL, format: imageFormat, jpegQuality: jpegQuality)

@@ -73,9 +73,12 @@ class PiperSpeechConfig:
 
     @classmethod
     def from_env(cls) -> PiperSpeechConfig:
-        """Resolve Piper binary and voice model paths from environment settings."""
+        """Resolve Piper binary and voice model paths from environment or installed bundle."""
+        from hachi.core.devices._jarvis_bundle import default_jarvis_voice_path
+
         binary = read_env("HACHI_PIPER_BIN") or shutil.which("piper") or ""
-        model = read_env("HACHI_PIPER_MODEL") or ""
+        discovered = default_jarvis_voice_path()
+        model = read_env("HACHI_PIPER_MODEL") or (str(discovered) if discovered is not None else "")
         cfg = read_env("HACHI_PIPER_CONFIG") or None
         raw_scale = read_env("HACHI_PIPER_LENGTH_SCALE")
         length_scale = 1.035

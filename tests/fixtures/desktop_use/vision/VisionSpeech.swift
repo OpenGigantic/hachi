@@ -36,6 +36,7 @@ struct SpeechWakeConfig: Sendable {
     let silenceMsAfterSpeech: UInt64
     let silenceMsAfterWakeOnly: UInt64
     let echoTailSeconds: TimeInterval
+    let allowSteeringWhileBusy: Bool
 
     init(
         enabled: Bool = true,
@@ -43,7 +44,8 @@ struct SpeechWakeConfig: Sendable {
         aliases: [String] = ["hatchi", "hachee", "hey hachi"],
         silenceMsAfterSpeech: UInt64 = 1400,
         silenceMsAfterWakeOnly: UInt64 = 3500,
-        echoTailSeconds: TimeInterval = 0.9
+        echoTailSeconds: TimeInterval = 0.9,
+        allowSteeringWhileBusy: Bool = false
     ) {
         self.enabled = enabled
         self.word = word
@@ -51,6 +53,7 @@ struct SpeechWakeConfig: Sendable {
         self.silenceMsAfterSpeech = silenceMsAfterSpeech
         self.silenceMsAfterWakeOnly = silenceMsAfterWakeOnly
         self.echoTailSeconds = echoTailSeconds
+        self.allowSteeringWhileBusy = allowSteeringWhileBusy
     }
 }
 
@@ -150,7 +153,10 @@ final class HachiUtteranceController {
     }
 
     private func isGatedState(_ s: HachiOrbState) -> Bool {
-        s == .thinking || s == .acting || s == .speaking
+        if config.allowSteeringWhileBusy {
+            return s == .speaking
+        }
+        return s == .thinking || s == .acting || s == .speaking
     }
 
     private func shouldIgnoreAudio(now: Date) -> Bool {
