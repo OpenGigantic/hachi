@@ -11,14 +11,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 
 from hachi.tools._amount_writing import AmountFinder
-from hachi.tools._amounts import (
-    DATE,
-    NUMBER,
-    describe_reading,
-    is_amount,
-    is_missing,
-    read_unit,
-)
+from hachi.tools._amounts import DATE, NUMBER, describe_reading, is_amount, is_missing, read_unit
 from hachi.tools._dates import DateFinder
 from hachi.tools._dotted_numbers import DottedFinder, names_a_version
 from hachi.tools._lines_above import (
@@ -325,6 +318,8 @@ class Column:
 
     def advise(self) -> str:
         """Return how a question gets the numbers in the amounts of this column."""
+        if self.has_pointed_clocks:
+            return self.clocks.advise(show_name(self.name))
         if self.writing.has_unclear_times:
             return self.writing.describe_times(show_name(self.name))
         if len(units := self.writing.known_units) > 1:

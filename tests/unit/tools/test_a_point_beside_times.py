@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from hachi.tools._table_questions import Source
+from hachi.tools._table_questions import ask as answer_question
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -16,6 +19,7 @@ _COLONS = (
     "Eli,12:45,11.30\n"
 )
 _BOTH = "Name,Von,Rate\nA,8:30,15.98\nB,7.25,27.98\nC,6:50,21.29\nD,6:20,19.38\n"
+_BOTH_AT_ONE_TIME = "Name,Departure\nA,5.30\nB,5:45\nC,8:15\nD,5.45\nE,9:00\n"
 _POINTS = "Bus,Start\nA,06.08\nB,06.42\nC,08.15\nD,18.15\nE,16.28\n"
 
 
@@ -43,7 +47,20 @@ _POINTS = "Bus,Start\nA,06.08\nB,06.42\nC,08.15\nD,18.15\nE,16.28\n"
             "to_number(Start) > 11.5",
             "Eli",
         ),
-        (_BOTH, "Von <= '06.20'", "Write '6:20' there", "Von <= '6:20'", "D"),
+        (
+            _BOTH,
+            "Von <= '06.20'",
+            "Use to_number(Von, 'h:mm') there, and compare it with to_number('6:20', 'h:mm')",
+            "to_number(Von, 'h:mm') <= to_number('6:20', 'h:mm')",
+            "D",
+        ),
+        (
+            _BOTH_AT_ONE_TIME,
+            "Departure = '5:45'",
+            "Some times in Departure have a point, and others a colon",
+            "to_number(Departure, 'h:mm') = to_number('5:45', 'h:mm')",
+            "B / D",
+        ),
         (
             _POINTS.replace("Bus", "Name"),
             "to_number(Start) < 8.25",
@@ -87,3 +104,22 @@ def test_other_numbers_beside_times_are_answered(
     ask: Ask, table: str, condition: str, rows: str
 ) -> None:
     assert ask(table, f"SELECT Name FROM data WHERE {condition}") == rows
+
+
+@pytest.mark.parametrize(
+    ("table", "described"),
+    [
+        (_POINTS, "to_number(Start, 'h:mm'), which is 6.13333 hours for '06.08' if this is"),
+        (_COLONS, "to_number(Start), which is 7.5 for '7:30'"),
+        (_POINTS.replace("Start", "Price"), "to_number(Price), which is 6.08 for '06.08'"),
+        (
+            "Name,Beginn\nA,7.30 h\nB,8.00 h\nC,6.45 h\nD,9.15 h\n",
+            "to_number(Beginn, 'h:mm'), which is 7.5 hours for '7.30 h' if this is a time of day",
+        ),
+    ],
+)
+def test_the_description_names_the_form_for_hours(table: str, described: str) -> None:
+    """BB-1026: it named the form that the same tool refuses."""
+    answer = answer_question(Source(table, "csv", ("data",)), "SELECT COUNT(*) FROM data")
+
+    assert described in answer

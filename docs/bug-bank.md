@@ -10867,3 +10867,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   If 8.25 can be a time or hours, and the answers differ, the question has to say which.
 - Avoid: Put each number that the tool recommends into the question, and look at what it finds.
 - Locked by: `tests/unit/tools/test_a_point_beside_times.py`.
+
+
+### BB-1026: The advice for times with a point led back to where it began
+
+- Symptom: The description of a column with `08.14` said to use `to_number(Beginn)`, "which is 8.14", and the next question with it was refused.
+  In a column with `5.30` and `5:45`, the tool said to write `'5.45'` for `'5:45'`, and for that one to use something else.
+- Root cause: The description and the check each had their own idea of these columns.
+  No single text finds a time that is written in two ways.
+- Fix: For a column that seems to have times with a point, the description names `to_number(Beginn, 'h:mm')`.
+  If a column has both signs, the advice is to compare the hours.
+- Avoid: Take the first advice, put it into the question, and see that it is answered.
+- Locked by: `tests/unit/tools/test_a_point_beside_times.py`.

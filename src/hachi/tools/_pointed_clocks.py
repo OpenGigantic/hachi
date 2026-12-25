@@ -47,6 +47,9 @@ _CAN_BE_A_TIME_HERE = (
     "number, or times such as '{example}'; as numbers, they have no zero at the end, and "
     "to_number({name}, 'h:mm') gives the hours"
 )
+_GIVES_ITS_HOURS = (
+    "to_number({name}, 'h:mm'), which is {hours:.6g} hours for {cell!r} if this is a time of day"
+)
 _QUARTERS = frozenset((0, 15, 30, 45))
 _ODD_QUARTERS = frozenset((15, 45))  # Half an hour is also 7.50, and 7.30 can be any number.
 _MONTHS = 12
@@ -126,6 +129,18 @@ class PointedClockFinder:
             name: The column, as a question has to write it.
         """
         return _CAN_BE_A_TIME_HERE.format(name=name, example=self.with_zero or self.example)
+
+    def advise(self, name: str) -> str:
+        """Return how a question gets the hours of times such as ``08.10``.
+
+        Args:
+            name: The column, as a question has to write it.
+        """
+        found = _TIME.fullmatch(self.example)
+        if not found:
+            return f"to_number({name}, 'h:mm')"
+        hours = int(found["hour"]) + int(found["minute"]) / _MINUTES_OF_AN_HOUR
+        return _GIVES_ITS_HOURS.format(name=name, hours=hours, cell=self.example)
 
     def fits(self, name: str, *, is_in_a_span: bool = False) -> bool:
         """Return whether the name and the cells allow that these are times of day.

@@ -53,6 +53,10 @@ _HAS_ITS_FORM = (
     "The times in {name} are written like {cell}, and SQLite compares {time} with them in another "
     "way. Write {better} there, and each other time in the same form."
 )
+_HAS_BOTH_SIGNS = (
+    "Some times in {name} have a point, and others a colon. Use to_number({name}, 'h:mm') there, "
+    "and compare it with to_number('{clock}', 'h:mm')."
+)
 _IS_NO_NUMBER = (
     "{name} has times such as {cell!r}, which SQLite reads neither as a time nor as hours. Use "
     "to_number({name}, 'h:mm'), which is {hours} there."
@@ -397,7 +401,10 @@ class _Times:
         like_the_cells = self._write_like_the_cells(column, clock)
         if number is None:
             if mark and written != like_the_cells.strip("'"):
-                self._note(_HAS_ITS_FORM, column, time=repr(written), better=like_the_cells)
+                message = _HAS_BOTH_SIGNS if len(column.clocks.signs) > 1 else _HAS_ITS_FORM
+                shown = f"{int(clock)}:{round(clock * 60) % 60:02}"
+                parts = {"time": repr(written), "better": like_the_cells, "clock": shown}
+                self._note(message, column, **parts)
             elif not mark:
                 self._note(_IS_IN_HOURS, column, time=repr(written), **_write_hours(clock))
             return clock
