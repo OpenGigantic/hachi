@@ -11065,3 +11065,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A quote in such a name doesn't count.
 - Avoid: SQLite has four ways to quote, so a pattern for quotes needs each of them.
 - Locked by: `test_an_inch_sign_in_a_name_leaves_the_checks_on` in `tests/unit/tools/test_inch_signs.py`.
+
+### BB-1057: The euros of one shop were missing in a sum
+
+- Symptom: `(unit_of(price) = '€' AND shop = 'A') OR (unit_of(price) = 'EUR' AND shop = 'B')` left out shop B without a word.
+- Root cause: BB-965 and BB-979 accept a second name of a unit beside the first one if both are in conditions side by side.
+  Here, each of them has a condition of its own.
+- Fix: The question runs once more with the right name in both places, and the second name is only accepted if the answer is the same.
+- Avoid: Don't read from the wording what a second run can tell.
+- Locked by: `test_a_second_name_with_its_own_condition_loses_rows` in `tests/unit/tools/test_units_in_questions.py`.
