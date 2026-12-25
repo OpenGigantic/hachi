@@ -48,6 +48,7 @@ COMPARES_ALL = re.compile(
     r"\b(?:natural|using|distinct|union|except|intersect)\b|\(\s*select\s+(?:\w+\s*\.\s*)?\*",
     re.IGNORECASE,
 )
+_ASKS_FOR_A_SIZE = re.compile(r"(?:<|(?<!<)>|[<>]=)\s*$")
 IS_RANDOM = re.compile(r"\brandom(?:blob)?\s*\(", re.IGNORECASE)
 _NAMES_A_UNIT = re.compile(r"\bunit_of\s*\(|\bto_number\s*\([^()]*,\s*'[^.,']", re.IGNORECASE)
 _MOST_COLUMNS_NAMED = 3
@@ -201,7 +202,7 @@ def _write_numbers(sql: str, meanings: Meanings, amounts: AmountReader) -> str:
 def _find_limit(each: QuotedText, amounts: AmountReader) -> str:
     """Return the number for a text in quotes beside a column of amounts, or an empty text."""
     inside = each.text
-    if not inside and each.before in ("<", ">", "="):
+    if not inside and _ASKS_FOR_A_SIZE.search(each.found.string, 0, each.found.start()):
         return "-9e999"
     is_number = is_amount(inside) and not isinstance(_find_number(inside, amounts), str)
     return f"{_READ}({each.found[0]})" if is_number else ""

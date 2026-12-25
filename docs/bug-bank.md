@@ -9798,3 +9798,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Name what a ban is about in its first words, and what it isn't about.
   Send a request that went wrong again, 30 times with each wording, before you choose one.
 - Locked by: `test_the_ban_on_deleting_files_is_about_files_only` in `tests/test_permission_gate_hardening.py`.
+
+### BB-929: A question for empty cells was told that it goes letter by letter
+
+- Symptom: `COALESCE(price, '') = ''` was refused for a column of amounts, with advice about their order.
+- Root cause: For its second answer, `query_file` writes the lowest number for each empty text beside an amount.
+  That is right behind `<` and `>`, but behind `=` the text stands for a missing value.
+- Fix: The empty text becomes a number only where it is a limit.
+- Avoid: Before a check replaces a value, look at what the question does with it.
+- Locked by: `test_an_empty_text_is_not_always_a_limit` in `tests/unit/tools/test_unknown_units.py`.

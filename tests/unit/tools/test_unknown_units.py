@@ -99,3 +99,20 @@ def test_many_different_texts_beside_a_few_numbers_stay_texts(ask: Ask) -> None:
     names = ("Ada", "Bo", "Cy", "Di", "10", "9")
     table = "id,name\n" + "".join(f"{n},{name}\n" for n, name in enumerate(names))
     assert ask(table, "SELECT MAX(name) FROM data") == "Di"
+
+
+@pytest.mark.parametrize(
+    ("condition", "count"),
+    [
+        ("COALESCE(price, '') = ''", "1"),
+        ("IFNULL(price, '') == ''", "1"),
+        ("COALESCE(price, '') <> ''", "3"),
+        ("IFNULL(price, '') != ''", "3"),
+        ("price >= ''", "3"),
+    ],
+)
+def test_an_empty_text_is_not_always_a_limit(ask: Ask, condition: str, count: str) -> None:
+    """BB-929: a question for the empty cells was told that it goes letter by letter."""
+    table = 'id,price\n1,"1,200.00"\n2,950.00\n3,\n4,$30.50\n'
+
+    assert ask(table, f"SELECT COUNT(*) FROM data WHERE {condition}") == count
