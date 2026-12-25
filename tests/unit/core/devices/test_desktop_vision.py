@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,6 +12,8 @@ from hachi.core.devices import (
     DesktopApprovalScope,
     DesktopClickRequest,
     DesktopControlMode,
+    DesktopDisplaySummary,
+    DesktopObserveRequest,
     DesktopSessionConfig,
     DesktopStepProposal,
     DesktopVisionError,
@@ -82,6 +83,17 @@ class _FakeVisionTransport:
         needle = owner_contains.lower()
         return tuple(w for w in self.windows if needle in w.owner.lower())
 
+    def list_displays(self) -> tuple[DesktopDisplaySummary, ...]:
+        self.calls.append(("list_displays", {}))
+        return (
+            DesktopDisplaySummary(
+                display_id=1,
+                is_main=True,
+                backing_scale=2.0,
+                bounds=DesktopWindowFrame(x=0.0, y=0.0, width=1512.0, height=982.0),
+            ),
+        )
+
     def switch_window(self, *, pid: int, window_id: int) -> DesktopActionResult:
         self.calls.append(("switch_window", {"pid": pid, "window_id": window_id}))
         self._maybe_fail()
@@ -89,36 +101,61 @@ class _FakeVisionTransport:
 
     def observe(
         self,
-        *,
-        mode: Literal["on_demand", "warm_stream"] = "warm_stream",
-        capture_scale: float | None = None,
-        image_format: Literal["png", "jpeg"] = "jpeg",
-        jpeg_quality: float = 0.80,
-        max_dimension: int | None = 1280,
+        request: DesktopObserveRequest | None = None,
     ) -> DesktopVisionObservation:
+        opts = request or DesktopObserveRequest()
         self._gen += 1
-        img = self._tmp_path / f"frame_{self._gen}.{image_format}"
+        img = self._tmp_path / f"frame_{self._gen}.{opts.image_format}"
         img.write_bytes(b"fake-image-bytes")
         self.calls.append(
             (
                 "observe",
-                {"mode": mode, "image_format": image_format, "max_dimension": max_dimension},
+                {
+                    "mode": opts.mode,
+                    "image_format": opts.image_format,
+                    "max_dimension": opts.max_dimension,
+                },
             )
         )
         return DesktopVisionObservation(
             observation=uuid4(),
             frame_generation=self._gen,
-            mode=mode,
-            image_format=image_format,
+            mode=opts.mode,
+            image_format=opts.image_format,
             image_path=str(img),
             image_width=600,
             image_height=400,
             image_bytes=16,
             window_frame=DesktopWindowFrame(x=100.0, y=50.0, width=600.0, height=400.0),
             backing_scale=2.0,
-            capture_scale=capture_scale or 1.0,
+            capture_scale=opts.capture_scale or 1.0,
             capture_ms=0.0,
             encode_ms=1.1,
+        )
+
+    def observe_display(
+        self,
+        request: DesktopObserveRequest | None = None,
+    ) -> DesktopVisionObservation:
+        opts = request or DesktopObserveRequest(max_dimension=1440)
+        self._gen += 1
+        img = self._tmp_path / f"disp_{self._gen}.{opts.image_format}"
+        img.write_bytes(b"fake-display-bytes")
+        self.calls.append(("observe_display", {"display_id": opts.display_id}))
+        return DesktopVisionObservation(
+            observation=uuid4(),
+            frame_generation=self._gen,
+            mode=opts.mode,
+            image_format=opts.image_format,
+            image_path=str(img),
+            image_width=1440,
+            image_height=935,
+            image_bytes=18,
+            window_frame=DesktopWindowFrame(x=0.0, y=0.0, width=1512.0, height=982.0),
+            backing_scale=2.0,
+            capture_scale=opts.capture_scale or 1.0,
+            capture_ms=0.0,
+            encode_ms=2.3,
         )
 
     def click(self, request: DesktopClickRequest) -> DesktopActionResult:
@@ -433,3 +470,34 @@ class TestDesktopVisionSessionPolicyAndReceipts:
             )
         assert act_exc.value.code == "desktop.session_stopped"
         assert sink.receipts[-1].effect_status == "cancelled"
+
+    def test_full_display_capture_requires_explicit_opt_in_scope(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        transport = _FakeVisionTransport(tmp_path)
+        sink = InMemoryReceiptSink()
+        restricted = DesktopVisionSession(
+            transport,
+            config=DesktopSessionConfig(scope=DesktopApprovalScope(allow_full_display=False)),
+            receipt_sink=sink,
+        )
+        with pytest.raises(DesktopVisionError) as exc_info:
+            restricted.observe_display()
+        assert exc_info.value.code == "desktop.full_display_disallowed"
+
+        allowed = DesktopVisionSession(
+            transport,
+            config=DesktopSessionConfig(scope=DesktopApprovalScope(allow_full_display=True)),
+            receipt_sink=sink,
+        )
+        assert len(allowed.list_displays()) == 1
+        disp_obs = allowed.observe_display(DesktopObserveRequest(display_id=1))
+        assert disp_obs.image_width == 1440
+        receipt = allowed.execute_step(
+            disp_obs,
+            DesktopStepProposal(action="click", x=720.0, y=12.0, candidates=1, reason="Menu bar"),
+        )
+        assert receipt.target.kind == "desktop_display"
+        assert receipt.target.target_id == "display:1"
+        assert receipt.effect_status == "succeeded"
