@@ -11337,3 +11337,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1030: Between two dates there were always 0 days
+
+- Symptom: `closed - opened` was 0 for January 5 and January 26, `opened + 14` was 2040, and `time(End) - time(Start)` was 8 for 8.5 hours, each without a word.
+- Root cause: SQLite calculates with the first number of a text, which is the year of a date and the hour of a time.
+- Fix: A question that calculates runs once with a function around each value beside a sign.
+  If one of the values is a date or a time, the tool refuses and gives the calculation with `julianday`, `date`, or `strftime`.
+  `2026 - born` stays, because the year is meant there.
+- Avoid: Don't guess from the wording what a calculation gets.
+  Look at the values that arrive.
+- Locked by: `tests/unit/tools/test_calculations_with_dates.py`.

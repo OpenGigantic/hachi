@@ -1,0 +1,149 @@
+"""Find the values that a question calculates with, and put a function around each of them."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from hachi.tools._select_items import WORD
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Mapping, Sequence
+
+_SIGNS = frozenset("+-*/%")
+_ADDS_ROWS = frozenset({"sum", "avg", "total"})
+_BEHIND_A_CALL = frozenset({"over", "filter"})
+_NO_VALUE = frozenset(
+    {"select", "distinct", "all", "from", "where", "group", "order", "by", "having", "limit"}
+    | {"offset", "as", "on", "case", "when", "then", "else", "end", "and", "or", "not", "is", "in"}
+    | {"between", "like", "glob", "union", "except", "intersect", "join", "values", "exists"}
+    | {"null", "partition", "rows", "range", "groups", "over", "filter", "escape", "returning"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Operation:
+    """A calculation in a question.
+
+    Attributes:
+        sign: The sign, or the function that adds up the rows, in lower case.
+        left: Where the value in front of the sign is, or the one in the function.
+        right: Where the value behind the sign is.
+    """
+
+    sign: str
+    left: tuple[int, int] | None
+    right: tuple[int, int] | None
+
+
+def find_operations(sql: str) -> Iterator[Operation]:
+    """Yield each calculation in a question, with the values right beside its sign.
+
+    In ``a - b * c``, these are a and b, and b and c.
+    """
+    found = [word for word in WORD.finditer(sql) if not word[0].startswith(("--", "/*"))]
+    words = ["", *(word[0].lower() for word in found), "", ""]
+
+    def show(first: int | None, last: int | None) -> tuple[int, int] | None:
+        return (found[first - 1].start(), found[last - 1].end()) if first and last else None
+
+    for place, word in enumerate(words):
+        if word in _SIGNS and words[place + 1] != ">":  # -> takes a value out of JSON.
+            first, last = _find_start(words, place - 1), _find_end(words, place + 1)
+            if last and (first or word == "-"):  # +x is x, also for a text.
+                yield Operation(word, show(first, place - 1), show(place + 1, last))
+        elif word in _ADDS_ROWS and words[place + 1] == "(":
+            first = place + 2 + (words[place + 2] == "distinct")
+            last = _find_partner(words, place + 1, 1) - 1
+            if first <= last and not _has_a_sign(words[first : last + 1]):
+                yield Operation(word, show(first, last), None)
+
+
+def put_around(sql: str, spans: Mapping[tuple[int, int], int], function: str) -> str:
+    """Return a question with a call around some of its values.
+
+    Args:
+        sql: The question.
+        spans: Where the values are, with the number that the call gets for each of them.
+        function: The name of the function. It gets the number and the value.
+    """
+    edits = []
+    for (start, end), number in spans.items():
+        size = end - start
+        edits.append((start, 1, -size, f"{function}({number}, "))  # The longest begins first.
+        edits.append((end, 0, size, ")"))
+    parts, done = [], 0
+    for at, _, _, text in sorted(edits):
+        parts += [sql[done:at], text]
+        done = at
+    return "".join([*parts, sql[done:]])
+
+
+def _is_a_value(word: str) -> bool:
+    return (word[:1].isalnum() or word[:1] in tuple("\"'`[_$")) and word not in _NO_VALUE
+
+
+def _find_partner(words: Sequence[str], place: int, step: int) -> int:
+    """Return where the bracket or CASE at *place* ends, or begins if *step* is -1, or 0."""
+    begin, end = ("case", "end") if words[place] in {"case", "end"} else ("(", ")")
+    depth = 0
+    while 0 < place < len(words):
+        depth += (words[place] == begin) - (words[place] == end)
+        if depth == 0:
+            return place
+        place += step
+    return 0
+
+
+def _find_start(words: Sequence[str], last: int) -> int:
+    """Return where the value that ends at *last* begins, or 0 if there is none."""
+    word = words[last]
+    if word == "end":
+        first = _find_partner(words, last, -1)
+    elif words[last - 1] == "over" and _is_a_value(word):
+        first = _find_start(words, last - 2)
+    elif word == ")":
+        first = _find_partner(words, last, -1)
+        if words[first - 1] in _BEHIND_A_CALL:
+            first = _find_start(words, first - 2)
+        elif first and _is_a_value(words[first - 1]):
+            first -= 1
+    else:
+        first = last if _is_a_value(word) else 0
+        while first and words[first - 1] == "." and _is_a_value(words[first - 2]):
+            first -= 2
+    if first and words[first - 1] == words[first - 2] == "|":
+        return _find_start(words, first - 3)
+    return first
+
+
+def _find_end(words: Sequence[str], first: int) -> int:
+    """Return where the value that begins at *first* ends, or 0 if there is none."""
+    last, word = first, words[first]
+    if word in {"case", "("}:
+        last = _find_partner(words, first, 1)
+    elif word == "." and words[first + 1].isdecimal():
+        last = first + 1
+    elif not _is_a_value(word):
+        return 0
+    else:
+        while words[last + 1] == ".":
+            last += 2
+        if words[last + 1] == "(":
+            last = _find_partner(words, last + 1, 1)
+    while last and words[last + 1] in _BEHIND_A_CALL:
+        has_a_bracket = words[last + 2] == "("
+        last = _find_partner(words, last + 2, 1) if has_a_bracket else last + 2
+    if last and words[last + 1] == words[last + 2] == "|":
+        return _find_end(words, last + 3)
+    return last
+
+
+def _has_a_sign(words: Sequence[str]) -> bool:
+    """Return whether a value is calculated right in there, and not in a bracket within."""
+    depth = 0
+    for word in words:
+        depth += (word == "(") - (word == ")")
+        if depth == 0 and word in _SIGNS:
+            return True
+    return False

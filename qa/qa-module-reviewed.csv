@@ -756,3 +756,4 @@ tests/unit/tools/test_times_beside_lengths.py,Files & Workspace
 tests/unit/tools/test_advice_about_times.py,Files & Workspace
 tests/unit/tools/test_one_number_in_two_columns.py,Files & Workspace
 tests/integration/test_calls_between_providers.py,LLM & Providers
+tests/unit/tools/test_calculations_with_dates.py,Files & Workspace
