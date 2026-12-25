@@ -740,3 +740,4 @@ tests/unit/tools/test_shown_times_with_a_point.py,Files & Workspace
 tests/unit/tools/test_gaps_among_times.py,Files & Workspace
 tests/unit/tools/test_a_point_beside_times.py,Files & Workspace
 tests/unit/tools/test_wages_beside_times.py,Files & Workspace
+tests/unit/tools/test_units_in_quotes.py,Files & Workspace

@@ -10888,3 +10888,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The comparison also passes the name of the column, and one without times is never taken for one.
 - Avoid: A value doesn't tell where it comes from.
 - Locked by: `tests/unit/tools/test_wages_beside_times.py`.
+
+
+### BB-1028: The tool said to write 2 for 2 kg beside grams
+
+- Symptom: For `to_number(Qty, 'g') BETWEEN 100 AND '2 kg'`, the advice was to write 2 without quotes, which finds nothing.
+- Root cause: The advice took the number in the text and dropped its unit.
+- Fix: The number is converted to the unit that `to_number` gives, which is the one in the call, or the only one of the column.
+- Avoid: Put the number of an advice into the question, and compare the answer with the right one.
+- Locked by: `tests/unit/tools/test_units_in_quotes.py`.

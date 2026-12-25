@@ -11,12 +11,14 @@ from typing import TYPE_CHECKING
 
 from hachi.tools._file_table import show_name
 from hachi.tools._parts_of_amounts import convert_clock, loses_gaps, seems_a_clock
+from hachi.tools._units import are_of_one_kind, find_unit
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from hachi.tools._amounts import AmountReader
     from hachi.tools._file_table import Column
+    from hachi.tools._units import Unit
 
 _TWO_MINUSES = (
     "to_number({name}) is already {number:.15g} for {cell!r}. Leave out the minus, or write "
@@ -52,6 +54,9 @@ _BESIDE_A_NUMBER = re.compile(
     re.IGNORECASE,
 )
 
+_READS_A_COLUMN = re.compile(
+    r"\bto_number\s*\(\s*([^(),]*[^(),\s])\s*(?:,\s*'(?P<unit>[^']*)')?", re.IGNORECASE
+)
 _LONGEST_NUMBER = 15
 _CLOCK = re.compile(r"'(h:mm|m:ss)'\s*\)")
 
@@ -105,18 +110,23 @@ def find_misleading_condition(sql: str, columns: Sequence[Column], reader: Amoun
     return ""
 
 
-def find_number_in_quotes(sql: str, reader: AmountReader) -> str:
+def find_number_in_quotes(sql: str, columns: Sequence[Column], reader: AmountReader) -> str:
     """Return what to change if a question compares a number with one in quotes, or an empty text.
 
     Args:
         sql: The question.
+        columns: The columns of the tables that it reads.
         reader: What reads the amounts in the files.
     """
     for found in _BESIDE_A_NUMBER.finditer(sql):
         text = found["before"] or found["behind"] or ""
         way = _CLOCK.search(found[0])
         number = convert_clock(text, way[1]) if way else None
-        number = reader.find_number(text) if number is None else number
+        if number is None:
+            wanted, own = _find_unit_of_a_call(found[0], columns), reader.find_unit_of(text)
+            number = reader.find_number(text)
+            if number is not None and wanted and own and are_of_one_kind((wanted, own)):
+                number = float(f"{number * own.size / wanted.size:.14g}")
         if number is not None:
             function = found["first"] or found["last"]
             shown = f"{number:.15g}"
@@ -126,6 +136,17 @@ def find_number_in_quotes(sql: str, reader: AmountReader) -> str:
             better = f"to_number('{text}'{form})"  # 9.66666666666667 isn't what 9:40 gives.
             return _IS_LONG_IN_QUOTES.format(function=function, better=better, number=shown)
     return ""
+
+
+def _find_unit_of_a_call(call: str, columns: Sequence[Column]) -> Unit | None:
+    """Return the unit of the numbers that a ``to_number`` gives, or None if nothing tells."""
+    found = _READS_A_COLUMN.search(call)
+    if not found:
+        return None
+    if wanted := find_unit(found["unit"] or ""):
+        return wanted
+    named = (column for column in columns if re.fullmatch(write_pattern(column.name), found[1]))
+    return next((column.writing.only_unit for column in named), None)
 
 
 def _negates_twice(sql: str, name: str) -> bool:

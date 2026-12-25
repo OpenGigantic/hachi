@@ -128,7 +128,7 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
         better = _IN_PLACE_OF_A_CAST.get(kind, "to_date(...)")
         return _NO_TYPE.replace("{kind}", kind).replace("{better}", better)
     mistake = _find_unknown_modifier(db, finding.sql)
-    if mistake := mistake or find_number_in_quotes(finding.sql, finding.amounts):
+    if mistake := mistake or find_number_in_quotes(finding.sql, columns, finding.amounts):
         return mistake
     for compound in finding.compounds:
         if mixed := compound.find_mixed_kinds(db):
