@@ -10968,7 +10968,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 ### BB-1047: A wage of 11.30 became 11.5 under a new name
 
-- Symptom: With `Lohn AS rate`, `rate >= 11.30` was refused with the advice to write 11.5, which leaves out a wage of 11.30.
+- Symptom: With `Lohn AS rate`, `rate > 11.30` was refused with the advice to write 11.5, which leaves out a wage of 11.50.
+  It took a time of 11:30 in another column, whose hours are the same number.
 - Root cause: The check for numbers beside hours knows the columns without times by their names, and `rate` isn't one.
 - Fix: A new name counts as one of them if no column of times is in it.
 - Avoid: What a check knows about a column has to hold for its new names, too.
