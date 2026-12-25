@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class _AskBeforeGuardLike(Protocol):
@@ -16,6 +20,14 @@ class IterationAction(StrEnum):
 
     CONTINUE = "continue"
     STOP_ITERATION_LIMIT = "stop_iteration_limit"
+
+
+class InterruptAction(StrEnum):
+    """Cooperative cancellation and wall-clock deadline decision."""
+
+    CONTINUE = "continue"
+    STOP_CANCELLED = "stop_cancelled"
+    STOP_TIME_LIMIT = "stop_time_limit"
 
 
 class PreModelBudgetAction(StrEnum):
@@ -37,7 +49,7 @@ class PostModelBudgetAction(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class TurnBoundaryLimits:
-    """Immutable iteration, budget, and baseline values captured at turn start."""
+    """Immutable iteration, budget, deadline, and baseline values captured at turn start."""
 
     max_iterations: int
     max_tokens: int = 0
@@ -47,6 +59,7 @@ class TurnBoundaryLimits:
     max_cost_per_turn: float = 0.0
     turn_tokens_start: int = 0
     turn_cost_start: float = 0.0
+    wall_deadline: float | None = None
 
 
 class TurnBoundaries(Protocol):
@@ -59,6 +72,10 @@ class TurnBoundaries(Protocol):
 
     def begin_iteration(self) -> IterationAction:
         """Advance into the next iteration if allowed, or report the iteration limit."""
+        ...
+
+    def check_interrupt(self, *, cancelled: bool, now_monotonic: float) -> InterruptAction:
+        """Evaluate cooperative cancellation and the turn's wall-clock deadline."""
         ...
 
     def check_pre_model_budget(
@@ -110,6 +127,15 @@ class PythonTurnBoundaries:
             self._iterations += 1
             return IterationAction.CONTINUE
         return IterationAction.STOP_ITERATION_LIMIT
+
+    def check_interrupt(self, *, cancelled: bool, now_monotonic: float) -> InterruptAction:
+        """Evaluate cancellation before the wall-clock deadline."""
+        if cancelled:
+            return InterruptAction.STOP_CANCELLED
+        deadline = self._limits.wall_deadline
+        if deadline is not None and now_monotonic >= deadline:
+            return InterruptAction.STOP_TIME_LIMIT
+        return InterruptAction.CONTINUE
 
     def check_pre_model_budget(
         self,
@@ -169,6 +195,15 @@ class _CostTrackerLike(Protocol):
     def snapshot(self) -> _CostSnapshotLike: ...
 
 
+class _CancelEventLike(Protocol):
+    def is_set(self) -> bool: ...
+
+
+class _LoopInterruptLike(Protocol):
+    _cancel_event: _CancelEventLike
+    _wall_deadline: float | None
+
+
 class _LoopLimitsLike(Protocol):
     max_tokens: int
     max_cost_usd: float
@@ -177,6 +212,7 @@ class _LoopLimitsLike(Protocol):
     max_cost_per_turn: float
     _turn_tokens_start: int
     _turn_cost_start: float
+    _wall_deadline: float | None
 
 
 def limits_for_loop(loop: _LoopLimitsLike, max_iterations: int) -> TurnBoundaryLimits:
@@ -190,6 +226,103 @@ def limits_for_loop(loop: _LoopLimitsLike, max_iterations: int) -> TurnBoundaryL
         max_cost_per_turn=loop.max_cost_per_turn,
         turn_tokens_start=loop._turn_tokens_start,
         turn_cost_start=loop._turn_cost_start,
+        wall_deadline=loop._wall_deadline,
+    )
+
+
+def resolve_stream_boundaries(
+    boundaries: TurnBoundaries | None,
+    wall_deadline: float | None,
+) -> TurnBoundaries:
+    """Return *boundaries* when supplied, or a fallback Python instance for direct calls."""
+    if boundaries is not None:
+        return boundaries
+    return PythonTurnBoundaries(TurnBoundaryLimits(max_iterations=1, wall_deadline=wall_deadline))
+
+
+def evaluate_interrupt(
+    boundaries: TurnBoundaries,
+    *,
+    cancelled: bool,
+    has_wall_deadline: bool,
+    clock: Callable[[], float] | None = None,
+) -> InterruptAction:
+    """Evaluate cooperative cancellation and the wall-clock deadline.
+
+    Reads the monotonic clock only when the turn is not already cancelled and a
+    deadline is configured, avoiding extra clock calls when deadlines are off.
+    """
+    if cancelled or not has_wall_deadline:
+        now = 0.0
+    else:
+        now = time.monotonic() if clock is None else clock()
+    return boundaries.check_interrupt(cancelled=cancelled, now_monotonic=now)
+
+
+def evaluate_loop_interrupt(
+    boundaries: TurnBoundaries,
+    loop: _LoopInterruptLike,
+    *,
+    clock: Callable[[], float] | None = None,
+) -> InterruptAction:
+    """Evaluate cancellation and wall-clock deadline for an ``ExecutionLoop``."""
+    return evaluate_interrupt(
+        boundaries,
+        cancelled=loop._cancel_event.is_set(),
+        has_wall_deadline=loop._wall_deadline is not None,
+        clock=clock,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class InterruptOutcome:
+    """Formatted host event, task summary, and response text for a turn interrupt."""
+
+    event_name: str
+    event_payload: dict[str, object]
+    task_summary: str
+    response_text: str
+
+
+def format_interrupt_outcome(
+    action: InterruptAction,
+    *,
+    partial_text: str,
+    max_wall_seconds: float,
+    mid_stream: bool,
+    time_limit_event: str,
+) -> InterruptOutcome:
+    """Format the event payload, memory summary, and user text for a stop interrupt."""
+    if action is InterruptAction.STOP_CANCELLED:
+        summary = (
+            f"Cancelled (mid-stream): {partial_text[:80]}"
+            if mid_stream
+            else f"Cancelled: {partial_text[:80]}"
+        )
+        return InterruptOutcome(
+            event_name="session_cancelled",
+            event_payload={"partial_text": partial_text, "status": "user_cancel"},
+            task_summary=summary,
+            response_text=f"[CANCELLED] {partial_text}" if partial_text else "[CANCELLED]",
+        )
+    summary = (
+        f"Partial (time limit, mid-stream): {partial_text[:80]}"
+        if mid_stream
+        else f"Partial (time limit): {partial_text[:80]}"
+    )
+    partial_suffix = f" Partial: {partial_text}" if partial_text else ""
+    return InterruptOutcome(
+        event_name=time_limit_event,
+        event_payload={
+            "elapsed_s": max_wall_seconds,
+            "partial_text": partial_text,
+            "status": "time_limit",
+        },
+        task_summary=summary,
+        response_text=(
+            f"[TIME LIMIT REACHED] Turn exceeded {max_wall_seconds:.0f}s "
+            f"wall-clock limit.{partial_suffix}"
+        ),
     )
 
 

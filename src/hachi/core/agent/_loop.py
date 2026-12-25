@@ -36,6 +36,7 @@ from hachi.core.agent._image_window import evict_stale_image_blocks
 from hachi.core.agent._model_response import ModelResponseAction
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
+from hachi.core.errors import TurnDecisionError
 from hachi.core.events import (
     BUDGET_EXCEEDED,
     LLM_RETRY,
@@ -688,11 +689,36 @@ class ExecutionLoop:
         """
         self._cancel_event.set()
 
+    def _finish_interrupt(
+        self,
+        action: _turn_boundaries.InterruptAction,
+        user_input: str,
+        partial: str,
+        *,
+        mid_stream: bool,
+    ) -> str:
+        outcome = _turn_boundaries.format_interrupt_outcome(
+            action,
+            partial_text=partial,
+            max_wall_seconds=self.max_wall_seconds,
+            mid_stream=mid_stream,
+            time_limit_event=SESSION_TIME_LIMIT,
+        )
+        self.on_event(outcome.event_name, outcome.event_payload)
+        self.memory.complete_task(user_input, outcome.task_summary)
+        return outcome.response_text
+
     def shutdown(self, wait: bool = True) -> None:
         """Shut down the internal thread pool. Call on session close."""
         self._tool_pool.shutdown(wait=wait)
 
-    def _stream_generate(self, on_delta: Callable[[str], None], **kwargs: Any) -> LLMResponse:
+    def _stream_generate(
+        self,
+        on_delta: Callable[[str], None],
+        *,
+        boundaries: _turn_boundaries.TurnBoundaries | None = None,
+        **kwargs: Any,
+    ) -> LLMResponse:
         """Drive generate_stream(), emit per-chunk callbacks, return the LLMResponse.
 
         Retries on pre-stream transient errors (bounded exponential backoff,
@@ -705,6 +731,7 @@ class ExecutionLoop:
         caught immediately in ``run()``) when interrupted mid-stream so the caller
         can commit partial text and return a clean result without touching LLMResponse.
         """
+        active = _turn_boundaries.resolve_stream_boundaries(boundaries, self._wall_deadline)
         delay = _LLM_RETRY_BASE_DELAY
         for attempt in range(1, _MAX_LLM_RETRIES + 1):
             chunks_yielded = 0
@@ -719,14 +746,14 @@ class ExecutionLoop:
                     chunks_yielded += 1
                     streamed_parts.append(chunk)
                     on_delta(chunk)
-                    # Cooperative mid-stream cancel: check after each chunk so an
-                    # in-flight generation stops as soon as the next chunk arrives.
-                    if self._cancel_event.is_set():
+                    interrupt = _turn_boundaries.evaluate_loop_interrupt(
+                        active, self, clock=time.monotonic
+                    )
+                    if interrupt is _turn_boundaries.InterruptAction.STOP_CANCELLED:
                         raise _StreamCancelled("".join(streamed_parts))
-                    # Wall-clock deadline check inside the stream loop.
-                    if self._wall_deadline is not None and time.monotonic() >= self._wall_deadline:
+                    if interrupt is _turn_boundaries.InterruptAction.STOP_TIME_LIMIT:
                         raise _StreamTimedOut("".join(streamed_parts))
-            except (_StreamCancelled, _StreamTimedOut):
+            except (_StreamCancelled, _StreamTimedOut, TurnDecisionError):
                 raise  # propagate to run() without retry
             except Exception as exc:
                 if (
@@ -950,39 +977,16 @@ class ExecutionLoop:
             while _boundaries.begin_iteration() is _turn_boundaries.IterationAction.CONTINUE:
                 iterations = _boundaries.iterations
 
-                # Cooperative cancel: check before each LLM call so a cancel()
-                # call from another thread stops the loop at the iteration boundary
-                # without interrupting a running LLM call or leaving orphaned
-                # tool_use blocks in history.
-                if self._cancel_event.is_set():
-                    partial = "".join(self._partial_text)
-                    self.on_event(
-                        "session_cancelled",
-                        {"partial_text": partial, "status": "user_cancel"},
-                    )
-                    self.memory.complete_task(user_input_for_turn, f"Cancelled: {partial[:80]}")
-                    return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
-
-                # Wall-clock deadline check at iteration boundary (belt-and-suspenders;
-                # also checked inside the stream loop for faster response).
-                if self._wall_deadline is not None and time.monotonic() >= self._wall_deadline:
-                    partial = "".join(self._partial_text)
-                    self.on_event(
-                        SESSION_TIME_LIMIT,
-                        {
-                            "elapsed_s": self.max_wall_seconds,
-                            "partial_text": partial,
-                            "status": "time_limit",
-                        },
-                    )
-                    self.memory.complete_task(
+                # Cooperative cancel and wall-clock deadline check at iteration boundary.
+                interrupt = _turn_boundaries.evaluate_loop_interrupt(
+                    _boundaries, self, clock=time.monotonic
+                )
+                if interrupt is not _turn_boundaries.InterruptAction.CONTINUE:
+                    return self._finish_interrupt(
+                        interrupt,
                         user_input_for_turn,
-                        f"Partial (time limit): {partial[:80]}",
-                    )
-                    partial_suffix = f" Partial: {partial}" if partial else ""
-                    return (
-                        f"[TIME LIMIT REACHED] Turn exceeded "
-                        f"{self.max_wall_seconds:.0f}s wall-clock limit.{partial_suffix}"
+                        "".join(self._partial_text),
+                        mid_stream=False,
                     )
 
                 # Session budget caps and always-on safety ceiling (BB-116).
@@ -1071,7 +1075,9 @@ class ExecutionLoop:
                 try:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
                     with span("llm.generate", model=_llm_model):
-                        response = self._stream_generate(on_delta=_on_delta, **gen_kwargs)
+                        response = self._stream_generate(
+                            on_delta=_on_delta, boundaries=_boundaries, **gen_kwargs
+                        )
                         if response is None:
                             # Defense in depth: a resilient/streaming provider path can
                             # complete with a None value instead of raising when the
@@ -1099,35 +1105,18 @@ class ExecutionLoop:
                                 llm_model=_llm_model,
                             )
                 except _StreamCancelled as exc:
-                    # Mid-stream cancel: partial text is in exc.partial_text plus whatever
-                    # was already flushed into _partial_text from prior iterations.
-                    partial = "".join(self._partial_text) + exc.partial_text
-                    self.on_event(
-                        "session_cancelled",
-                        {"partial_text": partial, "status": "user_cancel"},
-                    )
-                    self.memory.complete_task(
-                        user_input_for_turn, f"Cancelled (mid-stream): {partial[:80]}"
-                    )
-                    return f"[CANCELLED] {partial}" if partial else "[CANCELLED]"
-                except _StreamTimedOut as exc:
-                    partial = "".join(self._partial_text) + exc.partial_text
-                    self.on_event(
-                        SESSION_TIME_LIMIT,
-                        {
-                            "elapsed_s": self.max_wall_seconds,
-                            "partial_text": partial,
-                            "status": "time_limit",
-                        },
-                    )
-                    self.memory.complete_task(
+                    return self._finish_interrupt(
+                        _turn_boundaries.InterruptAction.STOP_CANCELLED,
                         user_input_for_turn,
-                        f"Partial (time limit, mid-stream): {partial[:80]}",
+                        "".join(self._partial_text) + exc.partial_text,
+                        mid_stream=True,
                     )
-                    return (
-                        f"[TIME LIMIT REACHED] Turn exceeded {self.max_wall_seconds:.0f}s "
-                        f"wall-clock limit."
-                        f"{(' Partial: ' + partial) if partial else ''}"
+                except _StreamTimedOut as exc:
+                    return self._finish_interrupt(
+                        _turn_boundaries.InterruptAction.STOP_TIME_LIMIT,
+                        user_input_for_turn,
+                        "".join(self._partial_text) + exc.partial_text,
+                        mid_stream=True,
                     )
 
                 # Account for token usage / estimated cost and surface it live.

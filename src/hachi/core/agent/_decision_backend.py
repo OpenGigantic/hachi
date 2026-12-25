@@ -5,10 +5,11 @@ from __future__ import annotations
 import importlib
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from hachi.core.agent._model_response import ModelResponseAction, choose_model_response_action
 from hachi.core.agent._turn_boundaries import (
+    InterruptAction,
     IterationAction,
     PostModelBudgetAction,
     PreModelBudgetAction,
@@ -35,6 +36,9 @@ _ACTIONS_BY_VALUE: Mapping[str, ModelResponseAction] = MappingProxyType(
 )
 _ITERATION_ACTIONS_BY_VALUE: Mapping[str, IterationAction] = MappingProxyType(
     {action.value: action for action in IterationAction}
+)
+_INTERRUPT_ACTIONS_BY_VALUE: Mapping[str, InterruptAction] = MappingProxyType(
+    {action.value: action for action in InterruptAction}
 )
 _PRE_BUDGET_ACTIONS_BY_VALUE: Mapping[str, PreModelBudgetAction] = MappingProxyType(
     {action.value: action for action in PreModelBudgetAction}
@@ -161,11 +165,16 @@ def _incompatible_native_error(
     )
 
 
+_ActionT = TypeVar("_ActionT")
+
+
 class _NativeBoundaryObject(Protocol):
     @property
     def iterations(self) -> object: ...
 
     def begin_iteration(self) -> object: ...
+
+    def check_interrupt(self, *, cancelled: bool, now_monotonic: float) -> object: ...
 
     def check_pre_model_budget(
         self,
@@ -198,7 +207,9 @@ def _probe_native_boundaries(native_cls: Callable[..., _NativeBoundaryObject]) -
             max_cost_per_turn=0.25,
             turn_tokens_start=100,
             turn_cost_start=0.125,
+            wall_deadline=100.0,
         )
+        no_deadline_state = native_cls(max_iterations=1, wall_deadline=None)
         checks: list[tuple[object, object, str]] = [
             (state.iterations, 0, "initial iterations"),
             (state.begin_iteration(), IterationAction.CONTINUE.value, "iteration 1"),
@@ -209,6 +220,26 @@ def _probe_native_boundaries(native_cls: Callable[..., _NativeBoundaryObject]) -
                 state.begin_iteration(),
                 IterationAction.STOP_ITERATION_LIMIT.value,
                 "iteration limit",
+            ),
+            (
+                state.check_interrupt(cancelled=False, now_monotonic=99.5),
+                InterruptAction.CONTINUE.value,
+                "interrupt before deadline",
+            ),
+            (
+                state.check_interrupt(cancelled=False, now_monotonic=100.0),
+                InterruptAction.STOP_TIME_LIMIT.value,
+                "interrupt at deadline",
+            ),
+            (
+                state.check_interrupt(cancelled=True, now_monotonic=150.0),
+                InterruptAction.STOP_CANCELLED.value,
+                "cancel overrides deadline",
+            ),
+            (
+                no_deadline_state.check_interrupt(cancelled=False, now_monotonic=999_999.0),
+                InterruptAction.CONTINUE.value,
+                "interrupt without deadline",
             ),
             (
                 state.check_pre_model_budget(
@@ -330,21 +361,45 @@ class _NativeTurnBoundaries:
             )
         return raw
 
-    def begin_iteration(self) -> IterationAction:
-        try:
-            raw = self._inner.begin_iteration()
-        except Exception as exc:
-            raise TurnDecisionError(
-                f"Native TurnBoundaryState.begin_iteration raised {type(exc).__name__}: {exc}",
-                context={"backend": "native"},
-            ) from exc
-        action = _ITERATION_ACTIONS_BY_VALUE.get(raw) if isinstance(raw, str) else None
+    @staticmethod
+    def _decode_action(
+        method: str,
+        raw: object,
+        table: Mapping[str, _ActionT],
+    ) -> _ActionT:
+        action = table.get(raw) if isinstance(raw, str) else None
         if action is None:
             raise TurnDecisionError(
-                f"Native TurnBoundaryState.begin_iteration returned an unknown action: {raw!r}",
+                f"Native TurnBoundaryState.{method} returned an unknown action: {raw!r}",
                 context={"backend": "native", "returned": repr(raw)},
             )
         return action
+
+    def _invoke(
+        self, method: str, fn: Callable[[], object], table: Mapping[str, _ActionT]
+    ) -> _ActionT:
+        try:
+            raw = fn()
+        except Exception as exc:
+            raise TurnDecisionError(
+                f"Native TurnBoundaryState.{method} raised {type(exc).__name__}: {exc}",
+                context={"backend": "native"},
+            ) from exc
+        return self._decode_action(method, raw, table)
+
+    def begin_iteration(self) -> IterationAction:
+        return self._invoke(
+            "begin_iteration",
+            self._inner.begin_iteration,
+            _ITERATION_ACTIONS_BY_VALUE,
+        )
+
+    def check_interrupt(self, *, cancelled: bool, now_monotonic: float) -> InterruptAction:
+        return self._invoke(
+            "check_interrupt",
+            lambda: self._inner.check_interrupt(cancelled=cancelled, now_monotonic=now_monotonic),
+            _INTERRUPT_ACTIONS_BY_VALUE,
+        )
 
     def check_pre_model_budget(
         self,
@@ -355,28 +410,17 @@ class _NativeTurnBoundaries:
         estimated_cost_usd: float,
         next_call_max_tokens: int,
     ) -> PreModelBudgetAction:
-        try:
-            raw = self._inner.check_pre_model_budget(
+        return self._invoke(
+            "check_pre_model_budget",
+            lambda: self._inner.check_pre_model_budget(
                 has_cost_tracker=has_cost_tracker,
                 total_tokens=total_tokens,
                 cache_read_tokens=cache_read_tokens,
                 estimated_cost_usd=estimated_cost_usd,
                 next_call_max_tokens=next_call_max_tokens,
-            )
-        except Exception as exc:
-            raise TurnDecisionError(
-                "Native TurnBoundaryState.check_pre_model_budget raised "
-                f"{type(exc).__name__}: {exc}",
-                context={"backend": "native"},
-            ) from exc
-        action = _PRE_BUDGET_ACTIONS_BY_VALUE.get(raw) if isinstance(raw, str) else None
-        if action is None:
-            raise TurnDecisionError(
-                "Native TurnBoundaryState.check_pre_model_budget returned an unknown action: "
-                f"{raw!r}",
-                context={"backend": "native", "returned": repr(raw)},
-            )
-        return action
+            ),
+            _PRE_BUDGET_ACTIONS_BY_VALUE,
+        )
 
     def check_post_model_budget(
         self,
@@ -385,26 +429,15 @@ class _NativeTurnBoundaries:
         total_tokens: int,
         estimated_cost_usd: float,
     ) -> PostModelBudgetAction:
-        try:
-            raw = self._inner.check_post_model_budget(
+        return self._invoke(
+            "check_post_model_budget",
+            lambda: self._inner.check_post_model_budget(
                 has_cost_tracker=has_cost_tracker,
                 total_tokens=total_tokens,
                 estimated_cost_usd=estimated_cost_usd,
-            )
-        except Exception as exc:
-            raise TurnDecisionError(
-                "Native TurnBoundaryState.check_post_model_budget raised "
-                f"{type(exc).__name__}: {exc}",
-                context={"backend": "native"},
-            ) from exc
-        action = _POST_BUDGET_ACTIONS_BY_VALUE.get(raw) if isinstance(raw, str) else None
-        if action is None:
-            raise TurnDecisionError(
-                "Native TurnBoundaryState.check_post_model_budget returned an unknown action: "
-                f"{raw!r}",
-                context={"backend": "native", "returned": repr(raw)},
-            )
-        return action
+            ),
+            _POST_BUDGET_ACTIONS_BY_VALUE,
+        )
 
 
 def _wrap_native_boundaries_factory(
@@ -423,6 +456,7 @@ def _wrap_native_boundaries_factory(
                 max_cost_per_turn=limits.max_cost_per_turn,
                 turn_tokens_start=limits.turn_tokens_start,
                 turn_cost_start=limits.turn_cost_start,
+                wall_deadline=limits.wall_deadline,
             )
         except Exception as exc:
             raise TurnDecisionError(
