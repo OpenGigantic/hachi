@@ -102,8 +102,19 @@ All trials ran with Sarvam `deepseekv4.1-flash-1214`, `warm_stream`, `jpeg` (`ma
 - Godot Engine (`main.tscn - DQ HD-2D Demo - Godot Engine`, 1295x859 custom canvas editor, `thinking=off`): first-shot hit on the top-right Run Project Play triangle at `(1084, 20)` (0.00 ms capture, 3.16 ms encode, 124.3 KB, 1103.6 ms proposal, 40.54 ms dispatch), spawning distinct foreground game window `DQ HD-2D Demo (DEBUG)` (`749x438`).
   Independent window listing verified both editor and game windows stayed alive at T+5s and T+15s and left the game open.
 
+## Phase 4 (DU-04): opt-in Hachi engine integration
+
+The verified vision protocol, approval scope, and ADR-0011 action-receipt pipeline now live in `src/hachi/core/devices/`:
+
+- `src/hachi/core/errors.py`: adds `DesktopError(HachiError)` domain base.
+- `src/hachi/core/devices/_desktop_receipts.py`: frozen ADR-0011 receipt models (`DesktopActionReceipt`, `DesktopApprovalScope`, `DesktopControlMode`, `ReceiptSink`, `InMemoryReceiptSink`) with `redact_secrets` scrubbing and SHA-256 canonical input hashing (never storing raw screenshots or typed text).
+- `src/hachi/core/devices/_desktop_vision_protocol.py`: strict Pydantic v2 wire models, `picture_pixel_to_desktop_point`, `parse_desktop_step_proposal`, `DesktopVisionTransport` protocol, and synchronous `DesktopVisionPipeTransport`.
+- `src/hachi/core/devices/_desktop_vision.py`: `DesktopVisionSession` enforcing per-session app allowlists, keyboard/paste policy toggles, action budgets, `stop()` invalidation, automatic temporary frame cleanup, and one ADR-0011 receipt per side-effecting action (zero receipts on read-only calls).
+
+All three modules pass strict mypy (`mypy-strict-gate.ini`), stay under the 600-line limit with zero ruff complexity findings, and are exported lazily through `hachi.core.devices`.
+
 ## Next R&D priorities
 
-- Promote the verified Swift helper and versioned JSONL protocol into `src/hachi/core/devices/` (`DU-04`) with strict mypy and ADR-0011 action receipts.
-- Unify Accessibility (`DU-01A`), Vision (`DU-03`), and Hybrid modes behind one opt-in local desktop session compatible with the Rust core migration.
-- Record native binary packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and connect Hachi's push-to-talk speech interface (`DU-02`).
+- Add full-display capture (`SCContentFilter(display:...)` and multi-display composition) so Hachi can operate the macOS menu bar, Dock, Spotlight, and cross-window popups like a full desktop user.
+- Register opt-in desktop vision tools behind `PermissionGate` in `src/hachi/tools/` and connect Hachi's push-to-talk speech interface (`DU-02`).
+- Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006).
