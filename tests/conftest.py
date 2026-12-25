@@ -15,11 +15,11 @@ slate, and a session-scoped fixture drains the dict once after the whole run.
 from __future__ import annotations
 
 import atexit
-import gc
 import os
 import shutil
 import signal
 import tempfile
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -29,8 +29,6 @@ from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
 
 from tests.network import no_outside_connections, stay_on_this_computer
-
-_MANY_OPEN_FILES = 200
 
 # Test hermeticity: no test may call a real server. One of them sent a message to a model
 # provider, and Hachi's own handling of the refusal let it pass (BB-645).
@@ -112,6 +110,15 @@ _HACHI_HOME_WINDOWS_ENV_DIRS: tuple[tuple[str, str | None], ...] = (
     ("WIN_PD_OVERRIDE_APPDATA", os.path.join("AppData", "Roaming")),
     ("WIN_PD_OVERRIDE_LOCAL_APPDATA", os.path.join("AppData", "Local")),
 )
+
+
+def pytest_warning_recorded(warning_message: warnings.WarningMessage) -> None:
+    """Let go of the object that a warning is about (BB-985).
+
+    pytest keeps every warning until the end. One about a database that nobody closed would keep
+    that database too, so its files would stay open during all later tests.
+    """
+    warning_message.source = None
 
 
 def _hachi_home_env_pairs(home: str) -> list[tuple[str, str]]:
@@ -255,19 +262,6 @@ def _restore_stop_signals() -> Iterator[None]:
     for number, handler in before.items():
         if handler is not None and signal.getsignal(number) is not handler:
             signal.signal(number, handler)
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _close_forgotten_files() -> Iterator[None]:
-    """Close the files that tests left open, before there are too many (BB-985).
-
-    Many tests don't close the databases that they open. Python does so once it collects them, but
-    with coverage that came so late that later tests failed at the limit of 1,024 files.
-    """
-    yield
-    folder = Path("/dev/fd")  # Windows has none.
-    if folder.is_dir() and len(os.listdir(folder)) > _MANY_OPEN_FILES:
-        gc.collect()
 
 
 @pytest.fixture(autouse=True, scope="session")

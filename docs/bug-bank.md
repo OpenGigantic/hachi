@@ -10408,3 +10408,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A date with points beside American ones is asked for, and the order in the question counts only for the dates that are open.
 - Avoid: Before the cells of a column decide about another one, ask whether they were written in the same way.
 - Locked by: `test_the_dates_with_the_same_sign_tell_what_comes_first`, `test_a_date_with_points_beside_american_ones_is_asked_for`, `test_a_date_with_points_in_the_question_is_asked_for_too`, and `test_a_wrong_order_is_still_refused_if_all_dates_are_clear` in `tests/unit/tools/test_dates_with_two_signs.py`.
+
+### BB-985: Three tests of the setup menu failed only in the full gate
+
+- Symptom: `test_read_key_decodes_single_keypresses` and `test_arrow_menu_changes_terminal_mode_once_for_the_whole_menu` failed in the gate, and passed in the same suite without coverage.
+- Root cause: `select` refuses a file whose number is 1,024 or higher, and the menu takes that for a key that isn't there.
+  So many files were open because pytest keeps every warning until the end, and a warning about a database that nobody closed keeps the database.
+  Python only shows these warnings with coverage on, because `pytest-cov` asks for them.
+- Fix: `pytest_warning_recorded` in `tests/conftest.py` lets go of the object that a warning is about.
+- Avoid: If a test only fails in a long run, measure what grows during the run before you explain it.
+  Two explanations of this one were wrong, and a fix for the second one would have changed nothing.
+- Locked by: `test_a_warning_does_not_keep_a_database_open` in `tests/test_unclosed_databases.py`.

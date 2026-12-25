@@ -709,3 +709,4 @@ tests/unit/tools/test_minutes_beside_times.py,Files & Workspace
 tests/unit/cli/test_menu_keys.py,Configuration & Onboarding
 tests/unit/core/llm/test_claude_prompt_cache.py,LLM & Providers
 tests/unit/tools/test_dates_with_two_signs.py,Files & Workspace
+tests/test_unclosed_databases.py,Observability
