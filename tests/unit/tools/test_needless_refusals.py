@@ -146,3 +146,52 @@ def test_a_quick_question_is_not_refused_because_its_check_is_slow(ask: Ask) -> 
     answer = ask(table, pairs, b=table)
 
     assert answer.startswith("0 | 1 / 0 | 2 / 0 | 3 / ")
+
+
+_IN_LETTERS = "SELECT CAST(size AS TEXT) AS s, COUNT(*) FROM data GROUP BY 1 ORDER BY"
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "answer"),
+    [
+        (
+            _PLACES,
+            "SELECT place, COUNT(*) FROM data GROUP BY 1 ORDER BY 1",
+            "1 | 1 / 2 | 1 / 3 | 1 / 4 | 1 / 5 | 1 / 6 | 1 / DNF | 2 / DNS | 1",
+        ),
+        (
+            _SIZES,
+            "SELECT size, COUNT(*) FROM data GROUP BY size ORDER BY size",
+            "38 | 3 / 40 | 2 / S | 2",
+        ),
+        (_write("size", "1.5 9 10 S 9"), f"{_IN_LETTERS} 1", "1.5 | 1 / 10 | 1 / 9 | 2 / S | 1"),
+        (_write("size", "1.5 9 10 S 9"), f"{_IN_LETTERS} s", "1.5 | 1 / 10 | 1 / 9 | 2 / S | 1"),
+        (
+            _write("size", "1.5 9 10 9"),
+            "SELECT id FROM data ORDER BY to_number(size) DESC, size, id LIMIT 3",
+            "3 / 2 / 4",
+        ),
+        (
+            _write("size", "9 10 S 9"),
+            "SELECT id FROM data ORDER BY to_number(size) DESC, data.size, id LIMIT 3",
+            "2 / 1 / 4 / to_number found no number in 'S', so they weren't counted.",
+        ),
+    ],
+)
+def test_an_order_that_misleads_nobody_is_no_mistake(
+    ask: Ask, table: str, sql: str, answer: str
+) -> None:
+    """BB-908: words behind the numbers, the order that the last advice named, and ties."""
+    assert ask(table, sql) == answer
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT place FROM data ORDER BY place DESC LIMIT 1",
+        "SELECT MAX(place) FROM data",
+        "SELECT id, ROW_NUMBER() OVER (ORDER BY place DESC) FROM data",
+    ],
+)
+def test_a_word_is_never_the_highest_number(ask: Ask, sql: str) -> None:
+    assert "Use to_number(place)" in ask(_PLACES, sql)

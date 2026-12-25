@@ -21,6 +21,7 @@ from hachi.tools._misread_amounts import (
     read_shape,
     tells_units_apart,
 )
+from hachi.tools._select_items import TAKES_THE_FIRST
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -36,6 +37,7 @@ _SORTED_WRONG = (
 _IS_A_WORD = "SQLite counts the text {text!r} as 0. Use {advice}, which leaves it out."
 _NOT_CHECKED = "It isn't certain that SQLite reads the amounts here. Use {advice}."
 _ONLY_ADDS = re.compile(r"(?!.*(?:\b(?:avg|min|max)\b|/)).*\b(?:sum|total)\b", re.I | re.DOTALL)
+ORDER_BY = "ORDER BY"
 NO_TEXT = "number"  # The shape of a limit that SQLite doesn't turn into a text.
 _WORD = ""  # The shape of a text without a digit.
 _CODE = re.compile(r"\+?0[0-9].*|\+[0-9][0-9\s()]{8,}|[0-9]+(?:\.[0-9]+){3}")
@@ -183,6 +185,8 @@ class Look:
             if shapes == {_WORD}:
                 continue
             place = self.places[number]
+            if place.function == ORDER_BY and not TAKES_THE_FIRST.search(self.sql):
+                shapes.discard(_WORD)  # Words are behind the numbers, and all rows are shown.
             is_wrong = len(shapes) > 1 and number not in self.codes
             if place.limits:  # A unit behind the number doesn't change the order.
                 is_wrong = {_AFTER_THE_NUMBER.sub("", shape) for shape in shapes} != place.limits

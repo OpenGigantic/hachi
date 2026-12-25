@@ -9532,3 +9532,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `find_number_in_quotes` in `_amount_conditions.py` looks on both sides, and names the number to write.
 - Avoid: Try a check of a comparison with its two sides swapped, and try whether its advice changes the question.
 - Locked by: `test_a_number_is_not_compared_with_an_amount_in_quotes` in `tests/unit/tools/test_conditions_about_amounts.py`.
+
+### BB-908: The advice of a refusal was refused as well
+
+- Symptom: `ORDER BY size` was refused with the advice to use a CAST to a text, and `SELECT CAST(size AS TEXT) AS s` with `ORDER BY s` was refused with the same words.
+  So were `ORDER BY to_number(size), size` and the places 1 to 6 with DNF behind them.
+- Root cause: The word in an `ORDER BY` was looked at without what is done to the column, or what the rows are sorted by before.
+- Fix: `_amount_questions.py` leaves out a CAST to a text, and a column that only breaks ties between equal numbers.
+  Words behind the numbers count as a mistake only if the question takes the first rows, as with `LIMIT` and `OVER`.
+  Of 552 generated questions that sort numbers and words, 291 are refused (399 before).
+- Avoid: Put the advice of each refusal through the same check, in each way to write it.
+- Locked by: `test_an_order_that_misleads_nobody_is_no_mistake` in `tests/unit/tools/test_needless_refusals.py`.

@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Literal
 
-from hachi.tools._amount_looks import NO_TEXT, Look, Place, look_at_values
+from hachi.tools._amount_looks import NO_TEXT, ORDER_BY, Look, Place, look_at_values
 from hachi.tools._amounts import is_amount
 from hachi.tools._misread_amounts import read_shape
 from hachi.tools._select_items import (
@@ -32,7 +32,6 @@ if TYPE_CHECKING:
     from hachi.tools._amounts import AmountReader
     from hachi.tools._file_table import Column
 
-_ORDER_BY = "ORDER BY"
 _LIMIT = "The comparison with a number"
 _PART_LIMIT = "The comparison of two parts"
 _LITERAL = r"'[^']*'|[-+]?[0-9]+(?:\.[0-9]+)?"
@@ -43,6 +42,10 @@ _LIMITS = re.compile(
 )
 _EQUALS = re.compile(
     rf"\s*(?:==?|<>|!=|(?:not\s+)?in\s*\()\s*({_LITERAL})(?![\w.])(?!\s*[-+*/%|(])", re.IGNORECASE
+)
+_IS_MADE_A_TEXT = re.compile(
+    r"cast\s*\((?:[^()]|\([^()]*\))*\bas\s+(?:text|(?:var)?char)\b[^()]*(?:\([^()]*\)\s*)?\)",
+    re.IGNORECASE,
 )
 _FORMATS_A_NUMBER = re.compile(r"%[-+ 0-9.,!]*[dfegi]", re.IGNORECASE)
 _ADDS = frozenset({"sum", "avg", "total", "abs", "round"})
@@ -205,7 +208,12 @@ def _find_places(sql: str, names: _Names) -> Iterator[Place]:
 def _find_ordered(
     sql: str, found: re.Match[str], span: tuple[int, int], names: _Names
 ) -> Iterator[Place]:
-    """Yield the place of a word in an ``ORDER BY`` that stands for something else."""
+    """Yield the place of a word in an ``ORDER BY`` that stands for something else.
+
+    That can be a CAST to a text, for a question that wants the order of the letters.
+    """
+    if _IS_MADE_A_TEXT.fullmatch(sql, *span):
+        return
     inside = [unquote(word.lower()) for word in WORD.findall(sql[slice(*span)])]
     name = next((word for word in inside if word in names.amounts), "")
     is_column = len(inside) == 1 or (len(inside) == 3 and inside[1] == ".")
@@ -213,7 +221,7 @@ def _find_ordered(
         yield Place(
             *found.span(),
             name,
-            _ORDER_BY,
+            ORDER_BY,
             is_direct=is_column,
             stands_for=span,
             is_text=not is_column,
@@ -285,14 +293,14 @@ def _read_whole_name(sql: str, words: Sequence[re.Match[str]], column: str) -> s
 def _go_on(word: str, bracket: _Bracket) -> _Bracket:
     """Return what the values behind *word* are for, in the same bracket."""
     if word in ("case", "when", "then", "else", "end", ","):
-        is_direct = word == "," and bracket.function == _ORDER_BY
+        is_direct = word == "," and bracket.function == ORDER_BY
         return replace(bracket, is_condition=word in ("case", "when"), is_direct=is_direct)
-    if word == "select" or (word in _AFTER_THE_ORDER and bracket.function == _ORDER_BY):
+    if word == "select" or (word in _AFTER_THE_ORDER and bracket.function == ORDER_BY):
         return _Bracket(is_compound=bracket.is_compound)
     if word in _NEXT_SELECT:
         return _Bracket(is_compound=True)
     if word == "order" and not bracket.is_compound:
-        return _Bracket("sorted", _ORDER_BY, is_direct=True)
+        return _Bracket("sorted", ORDER_BY, is_direct=True)
     return bracket
 
 
@@ -405,6 +413,15 @@ def _is_beside_a_number(
     return unquote(other) in names.numbers or other == "cast" or (with_literals and is_literal)
 
 
+def _breaks_a_tie(place: Place, words: Sequence[str], start: int, bracket: _Bracket) -> bool:
+    """Return whether an ``ORDER BY`` goes by the number of a column before the column itself."""
+    if bracket.function != ORDER_BY:
+        return False
+    terms = words[start - words[start::-1].index("by") : start]
+    calls = (number for number, word in enumerate(terms) if word == "to_number")
+    return any(place.name in map(unquote, terms[call + 2 : call + 5]) for call in calls)
+
+
 def _find_use(
     place: Place, words: Sequence[str], span: tuple[int, int], bracket: _Bracket, names: _Names
 ) -> Iterator[Place]:
@@ -428,7 +445,7 @@ def _find_use(
     elif before in _COMPARES or after in _COMPARES:
         if limits:
             yield replace(place, function=_LIMIT, limits=limits, is_direct=True)
-    elif bracket.is_condition or not bracket.use:
+    elif bracket.is_condition or not bracket.use or _breaks_a_tie(place, words, span[0], bracket):
         return
     elif bracket.use == "compared":
         yield replace(place, function=_LIMIT, limits=frozenset({NO_TEXT}))

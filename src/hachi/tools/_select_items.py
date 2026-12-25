@@ -15,6 +15,8 @@ _IN_QUOTES = r"""\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]"""
 WORD = re.compile(
     rf"""'(?:[^']|'')*'|{_IN_QUOTES}|--[^\n]*|/\*.*?\*/|{_LETTER}+|[^\s\w]""", re.DOTALL
 )
+# If a question does none of these, it shows all rows, and the order of some hides nothing.
+TAKES_THE_FIRST = re.compile(r"\b(?:limit|over|group_concat|string_agg)\b", re.IGNORECASE)
 _NAME = re.compile(rf"(?![0-9]){_LETTER}+|{_IN_QUOTES}")
 _ENDS_OF_A_LIST = frozenset(
     {"from", "where", "group", "having", "window", "order", "limit"}

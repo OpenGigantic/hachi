@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from hachi.tools._select_items import (
+    TAKES_THE_FIRST,
     WORD,
     find_ordered_items,
     read_column_name,
@@ -58,7 +59,8 @@ class Uses:
     Attributes:
         read: Those that it names.
         as_texts: Those whose text it looks at.
-        by_size: Those that it sorts, calculates with, or asks to be above or below something.
+        by_size: Those that it calculates with, asks to be above or below something, or sorts to
+            take the first ones.
         is_sorted_by_them: Whether the rows of the answer are sorted by one of them.
         limit: Where the ``LIMIT`` of the answer begins, or how long the question is.
     """
@@ -101,6 +103,7 @@ class _Reader:
         self._words = ["", *(each[0].lower() for each in self._found), "", "", ""]
         self._ordered = find_ordered_items(sql)
         self._asks_for_sizes = bool(_ASKS_FOR_SIZES.search(sql))
+        self._takes_the_first = bool(TAKES_THE_FIRST.search(sql))
         self._functions = [""]  # In front of each open bracket.
         self._is_in_order = [False]
         self._uses = Uses(limit=len(sql))
@@ -170,7 +173,8 @@ class _Reader:
             not is_unequal and not _SIGNS_OF_SIZE.isdisjoint((before, after))
         )
         is_passed_on = not _PASSES_ON.isdisjoint(self._functions) or before in ("then", "else")
-        if is_by_size or self._is_in_order[-1] or (is_passed_on and self._asks_for_sizes):
+        is_ranked = self._is_in_order[-1] and self._takes_the_first
+        if is_by_size or is_ranked or (is_passed_on and self._asks_for_sizes):
             self._uses.by_size |= columns
         self._uses.is_sorted_by_them |= self._is_in_order[0]
 
