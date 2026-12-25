@@ -1,4 +1,5 @@
 """Tests for P5-04: per-device journal shard naming (git-sync pattern)."""
+
 from __future__ import annotations
 
 import socket
@@ -24,6 +25,7 @@ def test_journal_shard_default_uses_hostname(tmp_path: Path) -> None:
     hostname = socket.gethostname()
     # The safe slug may differ from the raw hostname (special chars replaced).
     import re
+
     safe = re.sub(r"[^a-zA-Z0-9_-]", "-", hostname)[:32]
     assert result.name == f"journal-{safe}.og"
     assert isinstance(result, Path)

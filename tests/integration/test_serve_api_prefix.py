@@ -173,9 +173,7 @@ def test_the_spa_still_loads_and_deep_links_still_fall_back(dist: Path) -> None:
     assert _is_spa(deep_link)
 
 
-def test_no_auth_mode_still_strips_the_prefix(
-    dist: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_no_auth_mode_still_strips_the_prefix(dist: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HACHI_GATEWAY_NO_AUTH", "1")
     with _client(dist, token=None) as client:
         assert client.get("/api/capabilities").status_code == 200
