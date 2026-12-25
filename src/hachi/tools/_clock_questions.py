@@ -125,6 +125,7 @@ _READS_A_DAY = re.compile(
     rf"\s*(?:replace\s*\(\s*)?(?P<name>{_NAME})\s*(?=[,)])",
     re.IGNORECASE,
 )
+_ONLY_A_NUMBER = re.compile(rf"\bto_number\s*\(\s*({_NAME})\s*\)", re.IGNORECASE)
 _MAKES_A_NUMBER = re.compile(  # Of a text such as REPLACE(x, ' Uhr', '').
     r"\b(?:cast|to_number)\s*\(\s*\w+\s*\(|\breplace\s*\([^()]*\)\s*[-+*/]", re.IGNORECASE
 )
@@ -494,7 +495,8 @@ class _Times:
         message = _IS_A_TIME if column.clocks.example else _IS_NO_NUMBER
         name, number = show_name(column.name), f"{hour}.{minute:02}"
         advice = message.format(name=name, cell=cell, hours=f"{hours:.4g}", number=number)
-        if call := _READS_A_DAY.search(_NOT_NAMES.sub(_leave_out, self.finding.sql)):
+        code = _NOT_NAMES.sub(_leave_out, self.finding.sql)
+        if call := _READS_A_DAY.search(_ONLY_A_NUMBER.sub(r"\1", code)):
             advice += IS_NO_DAY.format(function=call[0].partition("(")[0].strip().lower())
         return advice
 

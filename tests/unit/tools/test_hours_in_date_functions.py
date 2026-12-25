@@ -32,8 +32,17 @@ def test_the_advice_leaves_the_date_function_out(
     assert f"Leave out {function}(...) then, because it takes a number for a day." in refused
 
 
-def test_other_advice_about_times_names_no_date_function(ask: Ask) -> None:
-    refused = ask(_POINTS, "SELECT AVG(Departs) FROM data")
+def test_hours_that_are_the_whole_date_leave_the_function_out(ask: Ask) -> None:
+    refused = ask(_POINTS, "SELECT Train, time(to_number(Departs)) FROM data")
+
+    assert "Leave out time(...) then" in refused
+
+
+@pytest.mark.parametrize(
+    "asked", ["AVG(Departs)", "time(to_number(Departs) / 24.0 + 0.5)", "to_number(Departs)"]
+)
+def test_other_advice_about_times_names_no_date_function(ask: Ask, asked: str) -> None:
+    refused = ask(_POINTS, f"SELECT {asked} FROM data")
 
     assert "Use to_number(Departs, 'h:mm')" in refused
     assert "Leave out" not in refused
