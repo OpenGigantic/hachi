@@ -109,6 +109,10 @@ def test_a_word_that_changes_nothing_is_no_problem(ask: Ask, sql: str, rows: str
         ("SELECT env FROM data ORDER BY Version DESC LIMIT 1", "e"),
         ("SELECT env FROM data WHERE Version > '3.9'", "b / e"),
         ("SELECT env FROM data ORDER BY Version DESC", "e / b / a / c / f"),
+        (
+            "SELECT env, RANK() OVER (ORDER BY Version DESC) AS r FROM data ORDER BY r",
+            "e | 1 / b | 2 / a | 3 / c | 4 / f | 5",
+        ),
     ],
 )
 def test_a_missing_version_is_below_all_others(ask: Ask, sql: str, rows: str) -> None:

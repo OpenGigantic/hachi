@@ -12,6 +12,7 @@ from dataclasses import replace
 from functools import cached_property
 from typing import TYPE_CHECKING
 
+from hachi.tools._amounts import is_missing
 from hachi.tools._column_uses import find_meanings, find_uses
 from hachi.tools._file_table import choose_kind, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
@@ -53,6 +54,7 @@ _RANKS_THE_LAST = re.compile(  # Such as the first row of each group.
     r"(?=.*\b(?P=name)\s*(?:=|<|between\b|in\b))",
     re.IGNORECASE | re.DOTALL,
 )
+_GOES_DOWN = re.compile(r"\border\s+by\b[^()]*\bdesc\b", re.IGNORECASE)
 _AT_AN_END = " ,;|/\n"  # In a list, around a word that was left out.
 _ARE_THE_LAST = frozenset({"latest", "Latest", "newest", "current"})  # Among versions.
 _MOST_SHOWN = 3
@@ -93,7 +95,8 @@ def find_words_among_dates(
     instead = None if compared else "" if _takes_the_last(rest.sql) else _AFTER_ALL
     # A question such as due = 'TBD' OR due > '2026-03-01' sees to this word itself.
     named = _ARE_THE_LAST | {text.text for text in texts if meanings.get(text.name)}
-    copy = CopyWithoutWords(columns, instead, named)
+    goes_down = bool(_GOES_DOWN.search(rest.sql))
+    copy = CopyWithoutWords(columns, instead, named, goes_down=goes_down)
     for table in finding.tables:
         copy_table(db, other, table, copy.find_change)
     copy_the_rest(db, other, finding)
@@ -148,12 +151,18 @@ class CopyWithoutWords:
     """
 
     def __init__(
-        self, columns: Sequence[Column], instead: str | None, named: Collection[str]
+        self,
+        columns: Sequence[Column],
+        instead: str | None,
+        named: Collection[str],
+        *,
+        goes_down: bool = False,
     ) -> None:
         """Take the columns, what to write for a word in them, and the words that stay."""
         self.words: dict[str, set[str]] = {}
         self._columns = columns
         self._instead = instead
+        self._goes_down = goes_down
         self._named = named
         self._missing: set[Value] = {instead}
 
@@ -164,6 +173,9 @@ class CopyWithoutWords:
 
         def _write(cell: Value) -> Value:
             if not isinstance(cell, str) or cell in self._named or not _is_word(cell):
+                return cell
+            # In a list that goes down, a missing version is the last one, and that is right.
+            if self._instead and self._goes_down and column.is_code and is_missing(cell):
                 return cell
             self.words.setdefault(column.name, set()).add(cell)
             self._missing.add(cell)
