@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from hachi.tools._quoted_texts import QuotedText
     from hachi.tools._table_questions import Finding
 
-    Change = tuple[str, Callable[[Value], Value]]
+    Change = tuple[str, Callable[[Value], Value] | None]
 
 _LOST = (
     "SQLite compares amounts letter by letter behind a function, a calculation, or another "
@@ -115,8 +115,8 @@ def copy_table(
         db: The database with the table.
         other: Where it goes. If it is there already, the new copy takes its place.
         table: The table.
-        find_change: Returns the type of a column in the copy, and what to write for a cell there,
-            or None if the column stays as it is.
+        find_change: Returns the type of a column in the copy, and what to write for a cell there
+            if it isn't the same, or None if the column stays as it is.
     """
     changes = [find_change(column) or (choose_kind(column), None) for column in table.columns]
     kinds = ", ".join(

@@ -11364,3 +11364,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   The advice to sort the other way is only for a term of an `ORDER BY`, and the check runs with the time limit of the others.
 - Avoid: Read a word of the language by its place, as SQLite does.
 - Locked by: `tests/unit/tools/test_calculations_with_dates.py`.
+
+
+### BB-1032: A task counted as late on the day it was due
+
+- Symptom: `WHERE done > due` found a task that was due on `2024-06-13` and done on `2024-06-13 00:00:00`, and `done = '2024-06-13'` found nothing.
+  Exports often write a day with such a midnight.
+- Root cause: To SQLite, dates are texts, and the longer one is above the one that it begins with.
+  `2024-06-13T09:30` and `2024-06-13 09:30:00` are two texts, too.
+- Fix: If a question compares dates and the file has one moment in two forms, the question runs again with an order that knows that they are the same.
+  If that changes the answer, the question is refused with `date(...)` for days and `datetime(...)` for moments.
+- Avoid: Two forms of one date in a file, or in a file and its question, are compared by what they mean.
+- Locked by: `tests/unit/tools/test_days_beside_times.py`.
