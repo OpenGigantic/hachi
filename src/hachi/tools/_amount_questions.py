@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Literal
 from hachi.tools._amount_looks import NO_TEXT, Look, Place, look_at_values
 from hachi.tools._amounts import is_amount
 from hachi.tools._misread_amounts import read_shape
-from hachi.tools._select_items import WORD, find_ordered_items, read_new_names
+from hachi.tools._select_items import (
+    WORD,
+    find_ordered_items,
+    read_column_name,
+    read_new_names,
+    unquote,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping, Sequence
@@ -184,11 +190,11 @@ def _find_places(sql: str, names: _Names) -> Iterator[Place]:
             brackets.append(_open_bracket(texts, number, bracket, names))
         elif word == ")" and len(brackets) > 1:
             brackets.pop()
-        elif word.strip('"`[]') in names.wanted and texts[number + 1] not in ("(", "."):
+        elif read_column_name(word) in names.wanted and texts[number + 1] not in ("(", "."):
             first = number
             while texts[first - 1] == ".":
                 first -= 2
-            name = word.strip('"`[]')
+            name = unquote(word)
             limits = _read_limits(sql, found.end(), is_text=name not in names.calculated)
             place = Place(words[first - 1].start(), found.end(), name, "", limits)
             yield from _find_use(place, texts, (first, number), bracket, names)
@@ -200,7 +206,7 @@ def _find_ordered(
     sql: str, found: re.Match[str], span: tuple[int, int], names: _Names
 ) -> Iterator[Place]:
     """Yield the place of a word in an ``ORDER BY`` that stands for something else."""
-    inside = [word.lower().strip('"`[]') for word in WORD.findall(sql[slice(*span)])]
+    inside = [unquote(word.lower()) for word in WORD.findall(sql[slice(*span)])]
     name = next((word for word in inside if word in names.amounts), "")
     is_column = len(inside) == 1 or (len(inside) == 3 and inside[1] == ".")
     if name or not is_column:
@@ -233,7 +239,7 @@ def _find_text(
     is_beside_another = end > 0 and _is_beside_a_part(texts, number - 1, end)
     if not use and not is_beside_another and not is_read:
         return
-    inside = [text.strip('"`[]') for text in texts[number:end]]
+    inside = [unquote(text) for text in texts[number:end]]
     columns = [text for text in inside if text in names.advice]
     if not columns and use == "compared":
         return  # The caller refuses that for every text, and says why.
@@ -269,7 +275,7 @@ def _is_beside_a_part(texts: Sequence[str], first: int, last: int) -> bool:
 
 def _read_whole_name(sql: str, words: Sequence[re.Match[str]], column: str) -> str:
     """Return the first word that names *column*, with the table in front of it, if any."""
-    texts = [word[0].lower().strip('"`[]') for word in words]
+    texts = [unquote(word[0].lower()) for word in words]
     last = first = texts.index(column)
     while texts[first - 1] == ".":
         first -= 2
@@ -396,7 +402,7 @@ def _is_beside_a_number(
     else:
         return False
     is_literal = other[:1].isdecimal() or other in ("-", "+")
-    return other.strip('"`[]') in names.numbers or other == "cast" or (with_literals and is_literal)
+    return unquote(other) in names.numbers or other == "cast" or (with_literals and is_literal)
 
 
 def _find_use(

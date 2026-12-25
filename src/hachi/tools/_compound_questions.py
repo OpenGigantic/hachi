@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from hachi.tools._select_items import WORD, asks_for_all_columns, find_ordered_items
+from hachi.tools._select_items import WORD, asks_for_all_columns, find_ordered_items, unquote
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -112,7 +112,7 @@ class Compound:
             return True
         code = re.sub(r"\S+ \. ", "", code)  # Such as p.id, where p is a table.
         code = re.sub(r"\b(?:min|max) \( ", "< ", code)  # They compare what they get.
-        words = [word.strip('"`[]') for word in WORD.findall(_ASKS_FOR_NO_VALUE.sub("", code))]
+        words = [unquote(word) for word in WORD.findall(_ASKS_FOR_NO_VALUE.sub("", code))]
         first = next(
             (place for place, word in enumerate(words) if word in _COMPARE_ALL), len(words)
         )
@@ -123,7 +123,7 @@ class Compound:
         )
 
     def _is_in_order(self, column: str) -> bool:
-        words = [word.strip('"`[]') for word, _start, _end in _read_words(self.order)]
+        words = [unquote(word) for word, _start, _end in _read_words(self.order)]
         places = {place for place, name in enumerate(self.columns[0], 1) if name == column}
         return any(
             word == column or (before in ("by", ",") and word.isdecimal() and int(word) in places)

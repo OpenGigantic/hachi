@@ -9482,3 +9482,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   Of 2,000 questions about columns with one word, 82 are answered in another way than numbers would be (137 before), and no generated question about amounts is.
 - Avoid: Before a check refuses something, ask for which other reasons it can fire, and measure needless refusals as well as wrong answers.
 - Locked by: `tests/unit/tools/test_needless_refusals.py`.
+
+### BB-903: Amounts in a column with a bracket in its name were misread
+
+- Symptom: `SELECT SUM("Betrag [€]")` gave 1033.2 for amounts that make 4,230.50.
+  With a column called `by`, a right question with `ORDER BY` was refused.
+- Root cause: The checks took every quote and bracket off both ends of a name, also the bracket that belongs to it, so they didn't find the column.
+  A column called `by` was found in the word BY of SQL.
+- Fix: `unquote` in `_select_items.py` takes off one pair of quotes, and `read_column_name` leaves out the words of SQL.
+- Avoid: `strip` with a set of signs takes off as many as there are.
+  Read a quoted name with one function, and test names with quotes and brackets.
+- Locked by: `tests/unit/tools/test_names_of_columns.py`.

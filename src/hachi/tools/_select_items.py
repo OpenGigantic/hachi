@@ -28,6 +28,11 @@ _WORDS_THAT_ARE_NO_NAMES = frozenset({"end", "null", "true", "false"})
 _SORTERS = frozenset({"order", "group"})
 _OPERATORS = frozenset({"union", "except", "intersect"})
 _WORDS_OF_AN_ORDER = frozenset({"by", "asc", "desc", "nulls", "first", "last"})
+_WORDS_OF_SQL = frozenset(
+    {"select", "from", "where", "group", "order", "by", "having", "limit", "offset", "as", "on"}
+    | {"case", "when", "then", "else", "end", "and", "or", "not", "is", "in", "between", "like"}
+    | {"glob", "asc", "desc", "nulls", "over", "partition", "with", "union", "join", "distinct"}
+)
 _NUMBER_MAKERS = frozenset({"to_number", "sum", "avg", "total", "count", "abs", "round", "length"})
 _CALCULATES = frozenset("+-*/%")
 _TO_A_NUMBER = re.compile(r"\bas\s+(?:int|real|num|dec|float|double)[^()]*\)$", re.IGNORECASE)
@@ -234,6 +239,14 @@ def unquote(name: str) -> str:
     if name[:1] in ('"', "`") and name[-1:] == name[:1] and len(name) > 1:
         return name[1:-1].replace(name[0] * 2, name[0])
     return name[1:-1] if name[:1] == "[" and name[-1:] == "]" else name
+
+
+def read_column_name(word: str) -> str:
+    """Return the name in a word of a question in lower case, or nothing for a word of SQL.
+
+    A column can be called ``by`` too, but then a question has it in quotes.
+    """
+    return "" if word.lower() in _WORDS_OF_SQL else _read_name(word)
 
 
 def _read_name(name: str) -> str:

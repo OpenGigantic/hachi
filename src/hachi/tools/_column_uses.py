@@ -6,7 +6,13 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from hachi.tools._select_items import WORD, find_ordered_items, read_new_names, unquote
+from hachi.tools._select_items import (
+    WORD,
+    find_ordered_items,
+    read_column_name,
+    read_new_names,
+    unquote,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -128,12 +134,12 @@ class _Reader:
     def _find_columns(self, word: str, number: int) -> frozenset[str]:
         """Return the columns in a name, or in what a word of an ``ORDER BY`` stands for."""
         place = self._found[number - 1].start()
-        names = [word] if self._words[number + 1] != "(" else []
+        words = [word] if self._words[number + 1] != "(" else []
         if self._is_in_order[-1] and place in self._ordered:
-            names = WORD.findall(self._sql[slice(*self._ordered[place])].lower())
+            words = WORD.findall(self._sql[slice(*self._ordered[place])])
         elif self._is_in_order[-1] and self._is_unknown(word, number):
-            names = [*self._meanings]
-        found = (self._meanings.get(unquote(name), frozenset()) for name in names)
+            return frozenset().union(*self._meanings.values())
+        found = (self._meanings.get(read_column_name(each), frozenset()) for each in words)
         return frozenset().union(*found)
 
     def _is_unknown(self, word: str, number: int) -> bool:
