@@ -26,6 +26,7 @@ xcrun swiftc -warnings-as-errors -parse-as-library \
     "$vision_dir/CanvasFixture.swift" \
     "$vision_dir/VisionCapture.swift" \
     "$vision_dir/VisionInput.swift" \
+    "$vision_dir/VisionOverlay.swift" \
     "$vision_dir/VisionSession.swift" \
     "$vision_dir/VisionPeer.swift" \
     -o "$app/Contents/MacOS/desktop-use-vision"

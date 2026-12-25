@@ -38,6 +38,51 @@ struct WindowRect: Codable, Equatable {
     }
 }
 
+struct WindowSummary: Codable, Equatable {
+    let pid: Int32
+    let windowId: UInt32
+    let owner: String
+    let title: String
+    let bounds: WindowRect
+}
+
+func listVisibleAppWindows(ownerContains: String? = nil) -> [WindowSummary] {
+    guard let list = CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements],
+        kCGNullWindowID
+    ) as? [[String: Any]] else {
+        return []
+    }
+    let selfPID = getpid()
+    var results: [WindowSummary] = []
+    for info in list {
+        guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+              let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != selfPID,
+              let wid = info[kCGWindowNumber as String] as? UInt32,
+              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary
+        else { continue }
+        let owner = info[kCGWindowOwnerName as String] as? String ?? ""
+        if let filter = ownerContains, !filter.isEmpty,
+           !owner.localizedCaseInsensitiveContains(filter)
+        {
+            continue
+        }
+        var rect = CGRect.zero
+        guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect),
+              rect.width >= 100, rect.height >= 100
+        else { continue }
+        let title = info[kCGWindowName as String] as? String ?? ""
+        results.append(WindowSummary(
+            pid: pid,
+            windowId: wid,
+            owner: owner,
+            title: title,
+            bounds: WindowRect(cgRect: rect)
+        ))
+    }
+    return results
+}
+
 struct VisionObservationRecord {
     let id: UUID
     let frameGeneration: UInt64
@@ -124,7 +169,11 @@ func isPointOccluded(windowID: CGWindowID, desktopPoint: CGPoint, margin: CGFloa
         width: margin * 2.0,
         height: margin * 2.0
     )
+    let selfPID = getpid()
     for info in list {
+        if let ownerPID = info[kCGWindowOwnerPID as String] as? Int32, ownerPID == selfPID {
+            continue
+        }
         guard let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0.01 else {
             continue
         }
@@ -208,8 +257,8 @@ private func axStringAttr(_ element: AXUIElement, _ attr: CFString) -> String? {
 
 @MainActor
 final class VisionDesktopSession {
-    let pid: pid_t
-    let windowID: CGWindowID
+    private(set) var pid: pid_t
+    private(set) var windowID: CGWindowID
     private let scratchDir: URL
     private let screenRecordingAllowed: () -> Bool
     private let postEventAllowed: () -> Bool
@@ -217,10 +266,12 @@ final class VisionDesktopSession {
     private let observationTTLNs: UInt64 = 15_000_000_000
     let physicalMonitor: PhysicalInputMonitor
     let executor = StatefulQuartzExecutor()
+    let overlay = VisionOverlayHUD()
 
     private var scWindow: SCWindow?
     private var warmStream: WarmWindowStream?
     private var warmStreamScale: Double = 0
+    private var warmStreamMaxDim: Int?
     private var frameGeneration: UInt64 = 0
     private var captureSequence: UInt64 = 0
     private var activeObservation: VisionObservationRecord?
@@ -248,8 +299,47 @@ final class VisionDesktopSession {
         physicalMonitor.start()
     }
 
+    func enableOverlay(label: String = "Hachi Vision · Armed (Esc×2 to stop)") {
+        overlay.enable(label: label)
+    }
+
+    /// Switches target app/window cleanly, invalidating any prior observation and bumping DisplayFrameFence.
+    func switchTarget(pid newPID: pid_t, windowID newWindowID: CGWindowID) async throws {
+        activeObservation = nil
+        frameGeneration &+= 1
+        lastBounds = nil
+        scWindow = nil
+        if let stream = warmStream {
+            await stream.stop()
+            warmStream = nil
+            warmStreamScale = 0
+            warmStreamMaxDim = nil
+        }
+        guard let app = NSRunningApplication(processIdentifier: newPID) else {
+            throw VisionRefusal.wrongWindow
+        }
+        app.activate()
+        if AXIsProcessTrusted() {
+            let axApp = AXUIElementCreateApplication(newPID)
+            _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+        let deadline = DispatchTime.now().uptimeNanoseconds + 2_500_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == newPID,
+               currentCGWindowBounds(windowID: newWindowID) != nil
+            {
+                self.pid = newPID
+                self.windowID = newWindowID
+                return
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        throw VisionRefusal.wrongWindow
+    }
+
     func close() async {
         activeObservation = nil
+        overlay.disable()
         physicalMonitor.stop()
         executor.releaseAll()
         if let stream = warmStream {
@@ -323,8 +413,11 @@ final class VisionDesktopSession {
         return resolved
     }
 
-    private func ensureWarmStream(scale: Double) async throws -> WarmWindowStream {
-        if let existing = warmStream, abs(warmStreamScale - scale) < 0.001 {
+    private func ensureWarmStream(scale: Double, maxDimension: Int? = nil) async throws -> WarmWindowStream {
+        if let existing = warmStream,
+           abs(warmStreamScale - scale) < 0.001,
+           warmStreamMaxDim == maxDimension
+        {
             return existing
         }
         if let old = warmStream {
@@ -332,10 +425,11 @@ final class VisionDesktopSession {
             warmStream = nil
         }
         let win = try await resolveSCWindow()
-        let stream = WarmWindowStream(window: win, captureScale: scale)
+        let stream = WarmWindowStream(window: win, captureScale: scale, maxDimension: maxDimension)
         try await stream.start()
         warmStream = stream
         warmStreamScale = scale
+        warmStreamMaxDim = maxDimension
         return stream
     }
 
@@ -392,7 +486,8 @@ final class VisionDesktopSession {
         mode: CaptureMode,
         captureScale: Double? = nil,
         imageFormat: ImageFormat = .png,
-        jpegQuality: Double = 0.80
+        jpegQuality: Double = 0.80,
+        maxDimension: Int? = nil
     ) async throws -> VisionObservationRecord {
         try ensureCapturePermission()
         try ensureFrontmost()
@@ -405,9 +500,14 @@ final class VisionDesktopSession {
         switch mode {
         case .onDemand:
             captureSequence &+= 1
-            frame = try await captureOnDemand(window: win, captureScale: scale, sequence: captureSequence)
+            frame = try await captureOnDemand(
+                window: win,
+                captureScale: scale,
+                sequence: captureSequence,
+                maxDimension: maxDimension
+            )
         case .warmStream:
-            let stream = try await ensureWarmStream(scale: scale)
+            let stream = try await ensureWarmStream(scale: scale, maxDimension: maxDimension)
             frame = try stream.latestFrame()
         }
 
@@ -522,6 +622,7 @@ final class VisionDesktopSession {
             }
         }
 
+        overlay.flashClickReticle(atDesktopPoint: desktopPoint)
         try executor.click(at: desktopPoint, kind: button)
 
         if verifyVisualChange {
@@ -648,6 +749,18 @@ final class VisionDesktopSession {
         let started = DispatchTime.now().uptimeNanoseconds
         _ = try consumeAndValidateObservation(observationID)
         try executor.typeText(
+            text,
+            isSecureInput: secureInputActive,
+            isInterrupted: { [physicalMonitor] in physicalMonitor.isInterrupted }
+        )
+        let finished = DispatchTime.now().uptimeNanoseconds
+        return Double(finished - started) / 1_000_000.0
+    }
+
+    func pasteText(observationID: UUID, text: String) async throws -> Double {
+        let started = DispatchTime.now().uptimeNanoseconds
+        _ = try consumeAndValidateObservation(observationID)
+        try executor.pasteText(
             text,
             isSecureInput: secureInputActive,
             isInterrupted: { [physicalMonitor] in physicalMonitor.isInterrupted }

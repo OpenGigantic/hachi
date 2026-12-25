@@ -9,6 +9,7 @@ private struct PipeRequest: Decodable {
     let imageFormat: String?
     let jpegQuality: Double?
     let captureScale: Double?
+    let maxDimension: Int?
     let observation: String?
     let x: Double?
     let y: Double?
@@ -23,6 +24,9 @@ private struct PipeRequest: Decodable {
     let candidates: Int?
     let samples: Int?
     let mutation: String?
+    let pid: Int32?
+    let windowId: UInt32?
+    let ownerContains: String?
 }
 
 private struct PipeErrorReply: Encodable {
@@ -80,6 +84,11 @@ private struct WindowLookupReply: Encodable {
     let windowId: UInt32
 }
 
+private struct WindowListReply: Encodable {
+    let v = 1
+    let windows: [WindowSummary]
+}
+
 @main
 @MainActor
 struct VisionPeer {
@@ -109,14 +118,19 @@ struct VisionPeer {
 
         let targetPID = argValue("--target-pid", in: args).flatMap { pid_t($0) }
         let targetWindowID = argValue("--target-window-id", in: args).flatMap { UInt32($0) }
+        let enableOverlay = args.contains("--overlay")
 
         do {
             if args.contains("--pipe") {
                 try await servePipe(
                     scratchDir: scratchDir,
                     targetPID: targetPID,
-                    targetWindowID: targetWindowID
+                    targetWindowID: targetWindowID,
+                    enableOverlay: enableOverlay
                 )
+            } else if args.contains("--list-windows") {
+                let filter = argValue("--owner", in: args)
+                writeJSONLine(WindowListReply(windows: listVisibleAppWindows(ownerContains: filter)))
             } else if args.contains("--native-checks") {
                 try await runNativeContractChecks(scratchDir: scratchDir)
             } else if args.contains("--launch-app") {
@@ -493,14 +507,42 @@ struct VisionPeer {
         state = try requireState(stateURL)
         try require(state.armPresses == 0, "Preempted click incremented counter.")
 
+        // 12. Verify focus-safe click-through overlay does not steal focus or cause occlusion.
+        session.enableOverlay()
+        let overlayObs = try await session.observe(mode: .warmStream)
+        let overlayCenter = armCenterInPicturePixels(state: state, obs: overlayObs)
+        try require(
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            "VisionOverlay stole focus from the target fixture window."
+        )
+        _ = try await session.click(
+            observationID: overlayObs.id,
+            pixelX: overlayCenter.x,
+            pixelY: overlayCenter.y
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "Overlay blocked click dispatch (arm=\(state.armPresses)).")
+
+        // 13. Verify clipboard-preserving pasteText restores the user's NSPasteboard cleanly.
+        let sentinel = "hachi-clipboard-sentinel-\(UUID().uuidString)"
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        _ = pb.setString(sentinel, forType: .string)
+        let pasteObs = try await session.observe(mode: .onDemand)
+        _ = try await session.pasteText(observationID: pasteObs.id, text: "Hachi paste test")
+        let restored = pb.string(forType: .string)
+        try require(restored == sentinel, "pasteText did not restore NSPasteboard (got \(restored ?? "nil")).")
+
         await session.close()
-        print("Eleven native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, and physical-input preemption.")
+        print("Thirteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, and clipboard-preserving pasteText.")
     }
 
     private static func servePipe(
         scratchDir: URL,
         targetPID: pid_t? = nil,
-        targetWindowID: UInt32? = nil
+        targetWindowID: UInt32? = nil,
+        enableOverlay: Bool = false
     ) async throws {
         if !CGPreflightScreenCaptureAccess() {
             writeJSONLine(PipeErrorReply(error: VisionRefusal.screenRecordingDenied.rawValue))
@@ -526,6 +568,9 @@ struct VisionPeer {
 
         let session = VisionDesktopSession(pid: pid, windowID: windowID, scratchDir: scratchDir)
         session.startPhysicalMonitor()
+        if enableOverlay {
+            session.enableOverlay()
+        }
 
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -546,10 +591,20 @@ struct VisionPeer {
                         screenRecording: CGPreflightScreenCaptureAccess(),
                         postEvent: CGPreflightPostEventAccess(),
                         accessibility: AXIsProcessTrusted(),
-                        windowId: UInt32(windowID),
+                        windowId: UInt32(session.windowID),
                         backingScale: session.currentBackingScale(),
-                        canvasAxActionableCount: countActionableCanvasAXNodes(pid: pid)
+                        canvasAxActionableCount: countActionableCanvasAXNodes(pid: session.pid)
                     ))
+                case "list_windows":
+                    writeJSONLine(WindowListReply(
+                        windows: listVisibleAppWindows(ownerContains: req.ownerContains)
+                    ))
+                case "switch_window":
+                    guard let newPID = req.pid, let newWID = req.windowId else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    try await session.switchTarget(pid: newPID, windowID: CGWindowID(newWID))
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: 0))
                 case "benchmark_capture":
                     let report = try await session.benchmarkCapturePaths(
                         samples: req.samples ?? 30,
@@ -564,7 +619,8 @@ struct VisionPeer {
                         mode: mode,
                         captureScale: req.captureScale,
                         imageFormat: fmt,
-                        jpegQuality: req.jpegQuality ?? 0.80
+                        jpegQuality: req.jpegQuality ?? 0.80,
+                        maxDimension: req.maxDimension
                     )
                     writeJSONLine(PipeObserveReply(
                         observation: obs.id.uuidString.lowercased(),
@@ -635,6 +691,15 @@ struct VisionPeer {
                         throw VisionRefusal.invalidRequest
                     }
                     let ms = try await session.typeText(observationID: obsID, text: text)
+                    writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
+                case "paste_text":
+                    guard let obsStr = req.observation,
+                          let obsID = UUID(uuidString: obsStr),
+                          let text = req.text
+                    else {
+                        throw VisionRefusal.invalidRequest
+                    }
+                    let ms = try await session.pasteText(observationID: obsID, text: text)
                     writeJSONLine(PipeClickReply(verified: true, dispatchVerifyMs: ms))
                 case "hotkey":
                     guard let obsStr = req.observation,

@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import CoreGraphics
 import Foundation
@@ -21,6 +22,7 @@ final class PhysicalInputMonitor: @unchecked Sendable {
     private struct State {
         var armed = false
         var interrupted = false
+        var lastEscNs: UInt64 = 0
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -53,7 +55,13 @@ final class PhysicalInputMonitor: @unchecked Sendable {
                 }
                 let tag = event.getIntegerValueField(.eventSourceUserData)
                 if tag != hachiSyntheticEventTag {
-                    monitor.recordPhysicalEvent()
+                    if type == .keyDown,
+                       event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape)
+                    {
+                        monitor.recordEscapePress()
+                    } else {
+                        monitor.recordPhysicalEvent()
+                    }
                 }
                 return Unmanaged.passUnretained(event)
             },
@@ -121,6 +129,26 @@ final class PhysicalInputMonitor: @unchecked Sendable {
 
     func simulatePhysicalInput() {
         recordPhysicalEvent()
+    }
+
+    func simulateDoubleEsc() {
+        recordEscapePress()
+        recordEscapePress()
+    }
+
+    private func recordEscapePress() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        state.withLock { s in
+            if s.armed {
+                s.interrupted = true
+            }
+            if s.lastEscNs > 0 && (now - s.lastEscNs) <= 1_000_000_000 {
+                s.interrupted = true
+                s.lastEscNs = 0
+            } else {
+                s.lastEscNs = now
+            }
+        }
     }
 
     private func recordPhysicalEvent() {
@@ -309,6 +337,58 @@ final class StatefulQuartzExecutor {
             usleep(8_000)
             offset = end
         }
+    }
+
+    /// Pastes exact text via Cmd+V while saving and restoring the user's NSPasteboard,
+    /// avoiding macOS Cocoa auto-correct and period-substitution mangling.
+    func pasteText(
+        _ text: String,
+        isSecureInput: () -> Bool,
+        isInterrupted: () -> Bool
+    ) throws {
+        if isSecureInput() {
+            throw VisionRefusal.secureInputActive
+        }
+        if isInterrupted() {
+            releaseAll()
+            throw VisionRefusal.userInterrupted
+        }
+        guard !text.isEmpty else {
+            throw VisionRefusal.invalidRequest
+        }
+
+        let pb = NSPasteboard.general
+        let saved: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).map { item in
+            var dict: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    dict[type] = data
+                }
+            }
+            return dict
+        }
+        defer {
+            pb.clearContents()
+            if !saved.isEmpty {
+                let restored: [NSPasteboardItem] = saved.map { dict in
+                    let item = NSPasteboardItem()
+                    for (type, data) in dict {
+                        item.setData(data, forType: type)
+                    }
+                    return item
+                }
+                pb.writeObjects(restored)
+            }
+        }
+
+        pb.clearContents()
+        guard pb.setString(text, forType: .string) else {
+            throw VisionRefusal.nativeError
+        }
+        usleep(12_000)
+        try hotkey("cmd+v", isSecureInput: isSecureInput, isInterrupted: isInterrupted)
+        // Give the target app time to read NSPasteboard before restoring the user's clipboard.
+        usleep(65_000)
     }
 
     func hotkey(

@@ -106,11 +106,22 @@ func findSCWindow(windowID: CGWindowID) async throws -> SCWindow {
 func makeWindowStreamConfiguration(
     window: SCWindow,
     captureScale: Double,
-    fps: Int32 = 30
+    fps: Int32 = 30,
+    maxDimension: Int? = nil
 ) -> SCStreamConfiguration {
     let config = SCStreamConfiguration()
-    config.width = max(1, Int((Double(window.frame.width) * captureScale).rounded()))
-    config.height = max(1, Int((Double(window.frame.height) * captureScale).rounded()))
+    var width = Double(window.frame.width) * captureScale
+    var height = Double(window.frame.height) * captureScale
+    if let cap = maxDimension, cap > 0 {
+        let longest = max(width, height)
+        if longest > Double(cap) {
+            let ratio = Double(cap) / longest
+            width *= ratio
+            height *= ratio
+        }
+    }
+    config.width = max(1, Int(width.rounded()))
+    config.height = max(1, Int(height.rounded()))
     config.pixelFormat = kCVPixelFormatType_32BGRA
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
@@ -123,11 +134,16 @@ func makeWindowStreamConfiguration(
 func captureOnDemand(
     window: SCWindow,
     captureScale: Double,
-    sequence: UInt64
+    sequence: UInt64,
+    maxDimension: Int? = nil
 ) async throws -> CapturedFrame {
     let started = DispatchTime.now().uptimeNanoseconds
     let filter = SCContentFilter(desktopIndependentWindow: window)
-    let config = makeWindowStreamConfiguration(window: window, captureScale: captureScale)
+    let config = makeWindowStreamConfiguration(
+        window: window,
+        captureScale: captureScale,
+        maxDimension: maxDimension
+    )
     let image = try await SCScreenshotManager.captureImage(
         contentFilter: filter,
         configuration: config
@@ -156,16 +172,23 @@ final class WarmWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unche
     private var stream: SCStream?
     private let window: SCWindow
     private let captureScale: Double
+    private let maxDimension: Int?
 
-    init(window: SCWindow, captureScale: Double) {
+    init(window: SCWindow, captureScale: Double, maxDimension: Int? = nil) {
         self.window = window
         self.captureScale = captureScale
+        self.maxDimension = maxDimension
         super.init()
     }
 
     func start() async throws {
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        let config = makeWindowStreamConfiguration(window: window, captureScale: captureScale, fps: 30)
+        let config = makeWindowStreamConfiguration(
+            window: window,
+            captureScale: captureScale,
+            fps: 30,
+            maxDimension: maxDimension
+        )
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
