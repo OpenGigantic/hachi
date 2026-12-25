@@ -10373,3 +10373,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Look at the values where they are used instead of guessing from the text of a question where they come from.
   Try the advice of a message with the question that caused it.
 - Locked by: `test_each_place_where_the_order_matters_is_found`, `test_other_texts_with_points_are_no_versions`, and `test_the_column_with_the_lost_order_is_named` in `tests/unit/tools/test_order_of_codes.py`, and `test_dates_that_are_put_together_are_not_sorted`, `test_the_advice_for_an_inner_select_is_right`, `test_the_column_itself_can_be_sorted_beside_a_written_date`, and `test_the_days_of_two_columns_can_be_sorted` in `tests/unit/tools/test_written_dates.py`.
+
+### BB-982: On a busy computer, an arrow key did nothing in a menu
+
+- Symptom: In the menus of the setup, an arrow key moved nothing if the program had to wait for the processor at the wrong moment.
+  With Ctrl and an arrow, the `1` inside the key's code chose the first row.
+- Root cause: An arrow key arrives as Escape and two more bytes, for which the menu waits 50 ms.
+  It looked at the clock before it looked at the terminal, so after a longer pause it took the bytes that were already there for other keys.
+- Fix: `_read_escape_tail` looks at the terminal at least once, also after its deadline.
+- Avoid: A deadline limits how long to wait for something, and doesn't say that nothing has arrived.
+  Look first, then give up.
+- Locked by: `test_a_key_that_is_there_is_read_after_a_wait` in `tests/unit/cli/test_menu_keys.py`.
