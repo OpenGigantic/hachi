@@ -11376,3 +11376,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   If that changes the answer, the question is refused with `date(...)` for days and `datetime(...)` for moments.
 - Avoid: Two forms of one date in a file, or in a file and its question, are compared by what they mean.
 - Locked by: `tests/unit/tools/test_days_beside_times.py`.
+
+
+### BB-1033: No bill of 10.10 and 1.92 made 12.02
+
+- Symptom: `WHERE net + tax <> total` found nearly every bill, `to_number(stop) - to_number(start) = 8` missed most shifts of eight hours, and `COUNT(DISTINCT ...)` of their lengths counted some of them twice.
+- Root cause: A computer can't store most decimals exactly, so a calculation gives 12.020000000000001 or 7.999999999999998, and SQLite compares each digit.
+- Fix: A question that compares, counts, ranks, or cuts what it calculates runs again with six decimals at these places.
+  If that changes the answer, the question is refused, and the advice names the value to put into `ROUND(..., 6)`.
+  Numbers that are so small that the digits between the sixth and the eighth matter are left alone.
+- Avoid: Compare calculated decimals only after rounding, also in tests.
+- Locked by: `tests/unit/tools/test_tiny_errors.py`.

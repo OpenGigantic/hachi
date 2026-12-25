@@ -47,11 +47,10 @@ def find_operations(sql: str) -> Iterator[Operation]:
 
     In ``a - b * c``, these are a and b, and b and c.
     """
-    found = [word for word in WORD.finditer(sql) if not word[0].startswith(("--", "/*"))]
-    words = _mark_names(["", *(word[0].lower() for word in found), "", ""])
+    words, spans = read_words(sql)
 
     def show(first: int | None, last: int | None) -> tuple[int, int] | None:
-        return (found[first - 1].start(), found[last - 1].end()) if first and last else None
+        return (spans[first][0], spans[last][1]) if first and last else None
 
     for place, word in enumerate(words):
         if word in _SIGNS and words[place + 1] != ">":  # -> takes a value out of JSON.
@@ -61,9 +60,20 @@ def find_operations(sql: str) -> Iterator[Operation]:
                 yield Operation(word, show(first, place - 1), show(place + 1, last), is_sorted)
         elif word in _ADDS_ROWS and words[place + 1] == "(":
             first = place + 2 + (words[place + 2] == "distinct")
-            last = _find_partner(words, place + 1, 1) - 1
+            last = find_partner(words, place + 1, 1) - 1
             if first <= last and not _has_a_sign(words[first : last + 1]):
                 yield Operation(word, show(first, last), None)
+
+
+def read_words(sql: str) -> tuple[list[str], list[tuple[int, int]]]:
+    """Return the words of a question in lower case, and where they are.
+
+    The first word and the last two are empty. A name such as ``end`` in ``end - 5`` gets quotes,
+    so that it isn't the end of a ``CASE``.
+    """
+    found = [word for word in WORD.finditer(sql) if not word[0].startswith(("--", "/*"))]
+    words = _mark_names(["", *(word[0].lower() for word in found), "", ""])
+    return words, [(0, 0), *(word.span() for word in found), *[(len(sql), len(sql))] * 2]
 
 
 def put_around(sql: str, spans: Mapping[tuple[int, int], int], function: str) -> str:
@@ -87,7 +97,7 @@ def put_around(sql: str, spans: Mapping[tuple[int, int], int], function: str) ->
 
 
 def _mark_names(words: list[str]) -> list[str]:
-    """Return the words of a question, with quotes around names such as ``end`` in ``end - 5``.
+    """Return the words with quotes around such a name.
 
     SQLite takes such a word for a name where a value has to begin. ``CASE ... END``,
     ``LIMIT 5 OFFSET 2``, and ``SUM(x) OVER w`` have it behind a value.
@@ -114,7 +124,7 @@ def _is_a_value(word: str) -> bool:
     return (word[:1].isalnum() or word[:1] in tuple("\"'`[_$")) and word not in _NO_VALUE
 
 
-def _find_partner(words: Sequence[str], place: int, step: int) -> int:
+def find_partner(words: Sequence[str], place: int, step: int) -> int:
     """Return where the bracket or CASE at *place* ends, or begins if *step* is -1, or 0."""
     begin, end = ("case", "end") if words[place] in {"case", "end"} else ("(", ")")
     depth = 0
@@ -130,11 +140,11 @@ def _find_start(words: Sequence[str], last: int) -> int:
     """Return where the value that ends at *last* begins, or 0 if there is none."""
     word = words[last]
     if word == "end":
-        first = _find_partner(words, last, -1)
+        first = find_partner(words, last, -1)
     elif words[last - 1] == "over" and _is_a_value(word):
         first = _find_start(words, last - 2)
     elif word == ")":
-        first = _find_partner(words, last, -1)
+        first = find_partner(words, last, -1)
         if words[first - 1] in _BEHIND_A_CALL:
             first = _find_start(words, first - 2)
         elif first and _is_a_value(words[first - 1]):
@@ -152,7 +162,7 @@ def _find_end(words: Sequence[str], first: int) -> int:
     """Return where the value that begins at *first* ends, or 0 if there is none."""
     last, word = first, words[first]
     if word in {"case", "("}:
-        last = _find_partner(words, first, 1)
+        last = find_partner(words, first, 1)
     elif word == "." and words[first + 1].isdecimal():
         last = first + 1
     elif not _is_a_value(word):
@@ -161,10 +171,10 @@ def _find_end(words: Sequence[str], first: int) -> int:
         while words[last + 1] == ".":
             last += 2
         if words[last + 1] == "(":
-            last = _find_partner(words, last + 1, 1)
+            last = find_partner(words, last + 1, 1)
     while last and words[last + 1] in _BEHIND_A_CALL:
         has_a_bracket = words[last + 2] == "("
-        last = _find_partner(words, last + 2, 1) if has_a_bracket else last + 2
+        last = find_partner(words, last + 2, 1) if has_a_bracket else last + 2
     if last and words[last + 1] == words[last + 2] == "|":
         return _find_end(words, last + 3)
     return last
