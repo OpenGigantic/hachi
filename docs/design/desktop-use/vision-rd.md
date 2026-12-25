@@ -121,6 +121,28 @@ All three modules pass strict mypy (`mypy-strict-gate.ini`), stay under the 600-
 - `DesktopApprovalScope.allow_full_display` defaults to `False`, requiring explicit opt-in before `DesktopVisionSession.observe_display` can capture the whole screen.
 - `src/hachi/tools/desktop_tools.py` exposes four opt-in `ToolRegistry` tools (`desktop_list_windows`, `desktop_observe`, `desktop_act`, `desktop_stop`), blocked in `sandbox` tier and returning structured JSON with ADR-0011 receipt ids.
 
+## Phase 6: true reasoning execution inside Hachi's ExecutionLoop
+
+### Engine and native upgrades
+
+- `src/hachi/core/llm/_multimodal.py`: preserves canonical base64 `image` blocks inside `tool_result` for `OpenAICompatibleClient`, adds optional `reasoning_effort` and `thinking` request flags, and caps `estimate_block_chars` for base64 images so `MemoryManager` does not trigger false compaction on visual turns.
+- `src/hachi/core/agent/_image_window.py`: keeps only the latest two image blocks when building each outgoing `ExecutionLoop` request while leaving persisted history untouched.
+- `VisionSession.swift` and `VisionPeer.swift`: add `launch_app` (`NSWorkspace`), native 2x Retina `inspect_region` crops with direct sub-region click mapping, `wait` settle semantics, and `symbolic_hotkey` navigation.
+  `--native-checks` now verifies 16 deterministic checks.
+- `src/hachi/core/devices/_desktop_vision_ops.py` and `src/hachi/tools/desktop_tools.py`: add opt-in `inline_images=True` (`ToolResultBlocks`), `desktop_inspect`, `launch_app`, `symbolic_hotkey`, `wait`, default center coordinates for `scroll`, and ordered fail-fast `actions` batches with settled post-batch frame capture.
+
+### Measured before vs after on cold-desktop calculator (zero hints)
+
+Goal: `"Open the macOS Calculator app, compute 27 * 14 by clicking its on-screen buttons, and tell me the displayed result."`
+
+| Run | Mode | Result | Turns | Elapsed (s) | Input tokens |
+|:--|:--|:--|--:|--:|--:|
+| Step 1 baseline | `thinking=off`, single-step, no eviction | Timeout after `=` | 26 | 41.76 | 220,697 |
+| Step 1 baseline | `reasoning_effort=low`, `max_tokens=1024` | Truncated at step 13 | 13 | 24.67 | 60,908 |
+| Phase 6 `ExecutionLoop` | `reasoning_effort=low`, batches + N=2 eviction | Exact `378` (8 receipts) | 4 | 6.95 | 3,304 |
+
+Phase 6 cut cold-desktop latency by 6.0x (41.76 s to 6.95 s), turns by 6.5x (26 to 4), and input tokens by 66.8x (220,697 to 3,304) with zero missed clicks.
+
 ## Next R&D priorities
 
 - Record native Swift helper packaging, signing, and notarization in an ADR (`DU-05`, per ADR-0006) and connect Hachi's push-to-talk speech interface (`DU-02`).

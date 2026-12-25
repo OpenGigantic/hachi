@@ -114,6 +114,26 @@ class DesktopClickRequest:
     verify_visual_change: bool = True
 
 
+@dataclass(frozen=True, slots=True)
+class DesktopInspectRegionRequest:
+    """Parameters for a high-resolution Retina crop of the active observation."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    observation: UUID | None = None
+    image_format: Literal["png", "jpeg"] = "jpeg"
+    jpeg_quality: float = 0.85
+
+
+class DesktopWaitResult(_WireFrame):
+    """Reply returned by a settle wait on the warm capture stream."""
+
+    changed: bool
+    elapsed_ms: float
+
+
 class DesktopStepProposal(BaseModel):
     """Validated vision-model proposal for one desktop action step."""
 
@@ -325,6 +345,21 @@ class DesktopVisionTransport(Protocol):
 
     def hotkey(self, *, observation: UUID, combo: str) -> DesktopActionResult:
         """Dispatch a keyboard hotkey chord."""
+
+    def launch_app(self, *, app: str) -> DesktopWindowSummary:
+        """Launch or activate a macOS application and switch target to its window."""
+
+    def inspect_region(
+        self,
+        request: DesktopInspectRegionRequest,
+    ) -> DesktopVisionObservation:
+        """Capture a high-resolution Retina crop of a sub-region of the active observation."""
+
+    def wait(self, *, timeout_ms: int = 500) -> DesktopWaitResult:
+        """Wait for a warm-stream repaint or until timeout while checking preemption."""
+
+    def symbolic_hotkey(self, *, observation: UUID, name: str) -> DesktopActionResult:
+        """Dispatch a semantic macOS navigation shortcut mapped locally."""
 
     def release(self) -> DesktopActionResult:
         """Release all held mouse buttons and modifier keys."""

@@ -7,17 +7,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from hachi.core.agent import ToolRegistry
+from hachi.core.agent import ToolRegistry, ToolResultBlocks
 from hachi.core.devices import (
     DesktopActionResult,
     DesktopApprovalScope,
     DesktopClickRequest,
     DesktopDisplaySummary,
+    DesktopInspectRegionRequest,
     DesktopObserveRequest,
     DesktopSessionConfig,
+    DesktopVisionError,
     DesktopVisionObservation,
     DesktopVisionSession,
     DesktopVisionStatus,
+    DesktopWaitResult,
     DesktopWindowFrame,
     DesktopWindowSummary,
     InMemoryReceiptSink,
@@ -134,6 +137,18 @@ class _ToolFakeTransport:
     def hotkey(self, *, observation: UUID, combo: str) -> DesktopActionResult:
         return DesktopActionResult(verified=True, dispatch_verify_ms=15.0)
 
+    def launch_app(self, *, app: str) -> DesktopWindowSummary:
+        return self.windows[0]
+
+    def inspect_region(self, request: DesktopInspectRegionRequest) -> DesktopVisionObservation:
+        return self._obs("crop", int(request.width * 2), int(request.height * 2))
+
+    def wait(self, *, timeout_ms: int = 500) -> DesktopWaitResult:
+        return DesktopWaitResult(changed=True, elapsed_ms=12.5)
+
+    def symbolic_hotkey(self, *, observation: UUID, name: str) -> DesktopActionResult:
+        return DesktopActionResult(verified=True, dispatch_verify_ms=11.0)
+
     def release(self) -> DesktopActionResult:
         return DesktopActionResult(verified=True, dispatch_verify_ms=1.0)
 
@@ -151,6 +166,7 @@ def _build_registry(
     *,
     allow_full_display: bool = False,
     tier: str = "guided",
+    inline_images: bool = False,
 ) -> tuple[ToolRegistry, InMemoryReceiptSink]:
     registry = ToolRegistry()
     sink = InMemoryReceiptSink()
@@ -163,7 +179,12 @@ def _build_registry(
         config=DesktopSessionConfig(scope=scope, session_id="tool-test"),
         receipt_sink=sink,
     )
-    register_desktop_tools(registry, session=session, gate=_StubGate(tier=tier))
+    register_desktop_tools(
+        registry,
+        session=session,
+        gate=_StubGate(tier=tier),
+        inline_images=inline_images,
+    )
     return registry, sink
 
 
@@ -243,3 +264,109 @@ class TestDesktopTools:
         assert str(switch_err["receipt_id"]).startswith("rcpt_")
         assert len(sink.receipts) == 1
         assert sink.receipts[0].effect_status == "denied"
+
+    def test_inline_images_batch_launch_inspect_and_default_scroll(self, tmp_path: Path) -> None:
+        registry, sink = _build_registry(
+            tmp_path,
+            allow_full_display=True,
+            inline_images=True,
+        )
+
+        # Unapproved launch_app records a denied receipt.
+        denied_launch = _exec(registry, "desktop_act", {"action": "launch_app", "app": "Keychain"})
+        assert denied_launch["ok"] is False
+        assert denied_launch["code"] == "desktop.app_not_approved"
+        assert len(sink.receipts) == 1
+
+        # Approved launch_app returns ToolResultBlocks with settled frame.
+        launched = registry.execute(
+            ToolCall(
+                id="call-launch",
+                name="desktop_act",
+                input={"action": "launch_app", "app": "Spotify"},
+            )
+        )
+        assert isinstance(launched, ToolResultBlocks)
+        assert launched.blocks[1]["type"] == "image"
+        launch_meta = json.loads(launched.blocks[0]["text"].splitlines()[0])
+        assert launch_meta["ok"] is True
+        obs_id = launch_meta["observation"]
+
+        # High-resolution desktop_inspect returns a 2x Retina crop block.
+        cropped = registry.execute(
+            ToolCall(
+                id="call-inspect",
+                name="desktop_inspect",
+                input={"x": 100, "y": 100, "width": 200, "height": 80, "observation": obs_id},
+            )
+        )
+        assert isinstance(cropped, ToolResultBlocks)
+        crop_meta = json.loads(cropped.blocks[0]["text"].splitlines()[0])
+        assert crop_meta["image_width"] == 400
+        assert crop_meta["image_height"] == 160
+        crop_obs = crop_meta["observation"]
+
+        # Ordered batch (click + scroll without x/y + symbolic_hotkey + wait) records 3 receipts
+        # and returns one settled frame.
+        batched = registry.execute(
+            ToolCall(
+                id="call-batch",
+                name="desktop_act",
+                input={
+                    "observation": crop_obs,
+                    "actions": [
+                        {"action": "click", "x": 50, "y": 40},
+                        {"action": "scroll", "delta_y": -120},
+                        {"action": "symbolic_hotkey", "name": "spotlight"},
+                        {"action": "wait", "timeout_ms": 150},
+                    ],
+                },
+            )
+        )
+        assert isinstance(batched, ToolResultBlocks)
+        batch_meta = json.loads(batched.blocks[0]["text"].splitlines()[0])
+        assert batch_meta["ok"] is True
+        assert batch_meta["completed"] == 3
+        assert len(sink.receipts) == 5
+
+    def test_batch_stops_fail_fast_on_transport_refusal(self, tmp_path: Path) -> None:
+        class _FailSecondTransport(_ToolFakeTransport):
+            def __init__(self, tmp: Path) -> None:
+                super().__init__(tmp)
+                self.clicks = 0
+
+            def click(self, request: DesktopClickRequest) -> DesktopActionResult:
+                self.clicks += 1
+                if self.clicks == 2:
+                    raise DesktopVisionError("target moved", code="desktop.target_moved")
+                return super().click(request)
+
+        registry = ToolRegistry()
+        sink = InMemoryReceiptSink()
+        session = DesktopVisionSession(
+            _FailSecondTransport(tmp_path),
+            config=DesktopSessionConfig(
+                scope=DesktopApprovalScope(approved_owners=frozenset({"Spotify"})),
+                session_id="batch-fail-fast",
+            ),
+            receipt_sink=sink,
+        )
+        register_desktop_tools(registry, session=session, inline_images=False)
+        obs = _exec(registry, "desktop_observe", {"scope": "window"})
+        out = _exec(
+            registry,
+            "desktop_act",
+            {
+                "observation": obs["observation"],
+                "auto_observe": False,
+                "actions": [
+                    {"action": "click", "x": 100, "y": 100},
+                    {"action": "click", "x": 200, "y": 200},
+                    {"action": "click", "x": 300, "y": 300},
+                ],
+            },
+        )
+        assert out["ok"] is False
+        assert out["code"] == "desktop.target_moved"
+        assert out["stopped_index"] == 1
+        assert out["completed"] == 1

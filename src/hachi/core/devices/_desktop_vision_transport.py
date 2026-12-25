@@ -17,10 +17,12 @@ from hachi.core.devices._desktop_vision_protocol import (
     DesktopActionResult,
     DesktopClickRequest,
     DesktopDisplaySummary,
+    DesktopInspectRegionRequest,
     DesktopObserveRequest,
     DesktopVisionError,
     DesktopVisionObservation,
     DesktopVisionStatus,
+    DesktopWaitResult,
     DesktopWindowSummary,
 )
 
@@ -45,6 +47,10 @@ class _DisplayListReply(_WireFrame):
     displays: tuple[DesktopDisplaySummary, ...]
 
 
+class _LaunchAppReply(_WireFrame):
+    window: DesktopWindowSummary
+
+
 class _RefusedReply(_WireFrame):
     error: Literal[
         "screen_recording_denied",
@@ -67,15 +73,19 @@ _WIRE_REPLY: TypeAdapter[
     DesktopVisionStatus
     | DesktopVisionObservation
     | DesktopActionResult
+    | DesktopWaitResult
     | _WindowListReply
     | _DisplayListReply
+    | _LaunchAppReply
     | _RefusedReply
 ] = TypeAdapter(
     DesktopVisionStatus
     | DesktopVisionObservation
     | DesktopActionResult
+    | DesktopWaitResult
     | _WindowListReply
     | _DisplayListReply
+    | _LaunchAppReply
     | _RefusedReply
 )
 
@@ -228,6 +238,46 @@ class DesktopVisionPipeTransport:
         """Dispatch a keyboard hotkey chord."""
         return self._obs_action("hotkey", observation, combo=combo)
 
+    def launch_app(self, *, app: str) -> DesktopWindowSummary:
+        """Launch or activate a macOS application and switch target to its window."""
+        reply = self._exchange({"v": 1, "op": "launch_app", "app": app})
+        if not isinstance(reply, _LaunchAppReply):
+            raise self._invalid_reply()
+        return reply.window
+
+    def inspect_region(
+        self,
+        request: DesktopInspectRegionRequest,
+    ) -> DesktopVisionObservation:
+        """Capture a high-resolution Retina crop of the active observation."""
+        req: dict[str, object] = {
+            "v": 1,
+            "op": "inspect_region",
+            "x": request.x,
+            "y": request.y,
+            "width": request.width,
+            "height": request.height,
+            "image_format": request.image_format,
+            "jpeg_quality": request.jpeg_quality,
+        }
+        if request.observation is not None:
+            req["observation"] = str(request.observation)
+        reply = self._exchange(req)
+        if not isinstance(reply, DesktopVisionObservation):
+            raise self._invalid_reply()
+        return reply
+
+    def wait(self, *, timeout_ms: int = 500) -> DesktopWaitResult:
+        """Wait for a warm-stream repaint or until timeout."""
+        reply = self._exchange({"v": 1, "op": "wait", "timeout_ms": timeout_ms})
+        if not isinstance(reply, DesktopWaitResult):
+            raise self._invalid_reply()
+        return reply
+
+    def symbolic_hotkey(self, *, observation: UUID, name: str) -> DesktopActionResult:
+        """Dispatch a semantic macOS navigation shortcut mapped locally."""
+        return self._obs_action("symbolic_hotkey", observation, name=name)
+
     def release(self) -> DesktopActionResult:
         """Release all held mouse buttons and modifier keys."""
         return self._expect_action({"v": 1, "op": "release"})
@@ -292,8 +342,10 @@ class DesktopVisionPipeTransport:
         DesktopVisionStatus
         | DesktopVisionObservation
         | DesktopActionResult
+        | DesktopWaitResult
         | _WindowListReply
         | _DisplayListReply
+        | _LaunchAppReply
     ):
         if self._closed:
             raise DesktopVisionError(
