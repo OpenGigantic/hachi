@@ -232,6 +232,15 @@ def _read_env_file(project_dir: Path | None) -> dict[str, str]:
     return values
 
 
+def _runtime_env_override(value: str | None) -> dict[str, Any]:
+    if value is None:
+        return {}
+    normalized = value.strip().lower()
+    if not normalized:
+        return {}
+    return {"runtime": {"turn_decision_backend": normalized}}
+
+
 def _env_overrides(
     project_dir: Path | None,
     base_provider: dict[str, Any] | None = None,
@@ -309,7 +318,7 @@ def _env_overrides(
         except ValueError:
             pass
 
-    return result
+    return _deep_merge(result, _runtime_env_override(env_get("HACHI_TURN_DECISION_BACKEND")))
 
 
 def _project_config(project_dir: Path | None, *, strict: bool = False) -> dict[str, Any]:
@@ -401,6 +410,10 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     if not payload.get("limits"):
         payload.pop("limits", None)
         doc.pop("limits", None)
+    runtime = payload.get("runtime") or {}
+    if runtime.get("turn_decision_backend", "python") == "python":
+        payload.pop("runtime", None)
+        doc.pop("runtime", None)
     for key, value in payload.items():
         doc[key] = value
 

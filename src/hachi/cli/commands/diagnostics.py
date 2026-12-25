@@ -7,9 +7,11 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from hachi.cli.commands.onboarding import _run_quickstart_wizard
+from hachi.core.agent import describe_turn_decision_backend
 from hachi.core.config import OnboardingService, get_hachi_paths, load_effective_config, read_env
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
@@ -120,6 +122,7 @@ def doctor(
         "onboarding_needs_setup": service.needs_setup(),
         "secret_backend": store.healthcheck(),
         "memory_backend": describe_backend(cfg.memory),
+        "turn_decision_backend": describe_turn_decision_backend(getattr(cfg, "runtime", None)),
         "environment_detection": service.detect_environment(),
     }
     live_probe_msg: str | None = None
@@ -160,6 +163,8 @@ def doctor(
         f"{'[green]✓[/green]' if not checks['onboarding_needs_setup'] else '[yellow]![/yellow]'} "
         f"Permissions tier: [bold]{cfg.permissions.tier}[/bold]",
         f"[cyan]•[/cyan] Skills: {skills_health}",
+        f"[cyan]•[/cyan] Turn decision backend: "
+        f"[bold]{escape(str(checks['turn_decision_backend']))}[/bold]",
     ]
     if live_probe_msg is not None:
         mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"

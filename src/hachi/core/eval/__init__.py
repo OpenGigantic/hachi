@@ -18,10 +18,12 @@ from hachi.core._lazy_exports import lazy_exports
 if TYPE_CHECKING:
     from hachi.core.eval.corpus import DEFAULT_REPLAY_SUITE
     from hachi.core.eval.replay import (
+        ReplayCase,
         ReplayEvent,
         ReplayModelRequest,
         ReplayTrace,
         ScriptedLLMClient,
+        ToolSpec,
         capture_replay_trace,
         compare_replay_traces,
     )
@@ -45,7 +47,9 @@ _EXPORTS = {
     "run_case": "runner",
     "DEFAULT_SUITE": "runner",
     "DEFAULT_REPLAY_SUITE": "corpus",
+    "ReplayCase": "replay",
     "ReplayEvent": "replay",
+    "ToolSpec": "replay",
     "ReplayModelRequest": "replay",
     "ReplayTrace": "replay",
     "ScriptedLLMClient": "replay",
@@ -66,10 +70,12 @@ __all__ = [
     "run_case",
     "DEFAULT_SUITE",
     "DEFAULT_REPLAY_SUITE",
+    "ReplayCase",
     "ReplayEvent",
     "ReplayModelRequest",
     "ReplayTrace",
     "ScriptedLLMClient",
+    "ToolSpec",
     "capture_replay_trace",
     "compare_replay_traces",
 ]

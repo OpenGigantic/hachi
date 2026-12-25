@@ -6,9 +6,14 @@ version = 4
 name = "hachi-og-native"
 version = "0.0.0"
 dependencies = [
+ "hachi-og-parser",
  "hachi-turn-decision",
  "pyo3",
 ]
+
+[[package]]
+name = "hachi-og-parser"
+version = "0.0.0"
 
 [[package]]
 name = "hachi-turn-decision"

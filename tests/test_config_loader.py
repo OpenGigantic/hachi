@@ -9,6 +9,7 @@ from hachi.core.config import (
     set_env,
     set_env_default,
     unset_env,
+    write_global_config,
 )
 
 
@@ -211,3 +212,78 @@ def test_set_env_default_keeps_a_value_that_is_already_set(monkeypatch) -> None:
     assert set_env_default("HACHI_TEST_ENV_DEFAULT_EMPTY", "1") == ""
     assert read_env("HACHI_TEST_ENV_DEFAULT") == "1"
     monkeypatch.delenv("HACHI_TEST_ENV_DEFAULT")
+
+
+def test_runtime_turn_decision_backend_defaults_to_python(monkeypatch, tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    monkeypatch.delenv("HACHI_TURN_DECISION_BACKEND", raising=False)
+
+    cfg = load_effective_config(paths=paths)
+
+    assert cfg.runtime.turn_decision_backend == "python"
+
+
+def test_runtime_turn_decision_backend_toml_and_env_override(monkeypatch, tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    paths.config_dir.mkdir(parents=True, exist_ok=True)
+    (paths.config_dir / "settings.toml").write_text(
+        '[runtime]\nturn_decision_backend = "native"\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("HACHI_TURN_DECISION_BACKEND", raising=False)
+    cfg_from_toml = load_effective_config(paths=paths)
+    assert cfg_from_toml.runtime.turn_decision_backend == "native"
+
+    monkeypatch.setenv("HACHI_TURN_DECISION_BACKEND", "python")
+    cfg_overridden = load_effective_config(paths=paths)
+    assert cfg_overridden.runtime.turn_decision_backend == "python"
+
+
+def test_runtime_turn_decision_backend_env_loads_without_toml(monkeypatch, tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    monkeypatch.setenv("HACHI_TURN_DECISION_BACKEND", "native")
+
+    cfg = load_effective_config(paths=paths)
+
+    assert cfg.runtime.turn_decision_backend == "native"
+
+
+def test_write_global_config_omits_default_runtime_and_clears_existing(
+    monkeypatch, tmp_path: Path
+) -> None:
+    paths = _paths(tmp_path)
+    monkeypatch.delenv("HACHI_TURN_DECISION_BACKEND", raising=False)
+
+    cfg = load_effective_config(paths=paths)
+    target = write_global_config(cfg, paths=paths)
+    assert "[runtime]" not in target.read_text(encoding="utf-8")
+
+    cfg.runtime.turn_decision_backend = "native"
+    write_global_config(cfg, paths=paths)
+    native_text = target.read_text(encoding="utf-8")
+    assert "[runtime]" in native_text
+    assert 'turn_decision_backend = "native"' in native_text
+
+    cfg.runtime.turn_decision_backend = "python"
+    write_global_config(cfg, paths=paths)
+    reset_text = target.read_text(encoding="utf-8")
+    assert "[runtime]" not in reset_text
+
+
+def test_runtime_turn_decision_backend_normalizes_values_and_keeps_invalid_for_admission(
+    monkeypatch, tmp_path: Path
+) -> None:
+    paths = _paths(tmp_path)
+    paths.config_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv("HACHI_TURN_DECISION_BACKEND", raising=False)
+
+    (paths.config_dir / "settings.toml").write_text(
+        '[runtime]\nturn_decision_backend = " NATIVE "\n', encoding="utf-8"
+    )
+    assert load_effective_config(paths=paths).runtime.turn_decision_backend == "native"
+
+    (paths.config_dir / "settings.toml").write_text(
+        '[runtime]\nturn_decision_backend = "rust"\n', encoding="utf-8"
+    )
+    assert load_effective_config(paths=paths).runtime.turn_decision_backend == "rust"
