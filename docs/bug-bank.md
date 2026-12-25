@@ -9502,3 +9502,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_amounts.py` takes the brackets around the number, with the currency on either side of them.
 - Avoid: Try each way to write an amount with the currency before it, behind it, inside, and outside.
 - Locked by: `tests/unit/tools/test_amounts_in_brackets.py`.
+
+### BB-905: A search for people without an address found nobody
+
+- Symptom: `SELECT name FROM data WHERE email = ''` answered "No rows." for a table in which two addresses are empty.
+- Root cause: `query_file` reads an empty cell as NULL, and NULL equals nothing.
+  Only columns of numbers were checked for that.
+- Fix: `_amount_conditions.py` refuses the comparison in each column with empty cells, also with `TRIM`, `LENGTH(...) = 0`, and `IN`, and says to use `IS NULL`.
+  In a column of names, only the empty text counts as empty, because "n/a" is a text there.
+- Avoid: If a value is changed while a file is read, look at each question that names the value as it is in the file.
+- Locked by: `test_an_empty_text_is_looked_for_as_a_missing_one` in `tests/unit/tools/test_conditions_about_amounts.py`.

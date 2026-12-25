@@ -188,3 +188,47 @@ def test_a_debit_keeps_its_sign_in_to_number(ask: Ask) -> None:
     cleaned = "to_number(REPLACE(REPLACE(amount, ' CR', ''), ' DR', ''))"
 
     assert "Use to_number(amount)" in ask(table, f"SELECT SUM({cleaned}) FROM data")
+
+
+_PEOPLE = "id,name,email,note\n1,Ann,a@x.com,n/a\n2,Ben,,\n3,Cem,c@x.com,ok\n4,Dora,,-\n"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "email = ''",
+        "'' = email",
+        "TRIM(email) = ''",
+        "LENGTH(email) = 0",
+        "LENGTH(TRIM(email)) = 0",
+        "email IN ('', 'none')",
+        "email LIKE ''",
+    ],
+)
+def test_an_empty_text_is_looked_for_as_a_missing_one(ask: Ask, condition: str) -> None:
+    """BB-905: an empty cell is NULL, so ``email = ''`` found nobody without an address."""
+    sql = f"SELECT name FROM data WHERE {condition}"
+
+    assert "are empty here. Use email IS NULL." in ask(_PEOPLE, sql)
+    assert ask(_PEOPLE, "SELECT name FROM data WHERE email IS NULL") == "Ben / Dora"
+
+
+@pytest.mark.parametrize(
+    ("condition", "names"),
+    [
+        ("email IS NULL OR email = ''", "Ben / Dora"),
+        ("COALESCE(email, '') = ''", "Ben / Dora"),
+        ("email <> ''", "Ann / Cem"),
+        ("LENGTH(email) > 0", "Ann / Cem"),
+        ("note = 'n/a'", "Ann"),
+        ("note = '-'", "Dora"),
+    ],
+)
+def test_a_right_question_about_empty_texts_is_answered(
+    ask: Ask, condition: str, names: str
+) -> None:
+    assert ask(_PEOPLE, f"SELECT name FROM data WHERE {condition}") == names
+
+
+def test_a_column_without_empty_cells_can_be_compared_with_an_empty_text(ask: Ask) -> None:
+    assert ask(_PEOPLE, "SELECT COUNT(*) FROM data WHERE name = ''") == "0"

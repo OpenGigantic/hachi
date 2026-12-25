@@ -88,12 +88,18 @@ def _negates_twice(sql: str, name: str) -> bool:
 
 
 def _find_empty_text(sql: str, column: Column) -> str | None:
-    """Return the text of an empty cell that a question looks for in a column of numbers."""
+    """Return the text of an empty cell that a question looks for."""
     is_number = column.is_number or column.is_amount
-    if not column.gaps or not is_number or _asks_for_null(sql, column.name):
+    gaps = column.gaps if is_number else column.gaps & {""}  # In a name, n/a is a text.
+    if not gaps or _asks_for_null(sql, column.name):
         return None
     texts = _find_texts_beside(sql, column.name)
-    return next((text for text in texts if text.strip().lower() in column.gaps), None)
+    texts += re.findall(
+        rf"\blength\s*\((?:\s*trim\s*\()?\s*{write_pattern(column.name)}[\s)]*(?:=|==|<=)\s*0()\b",
+        sql,
+        re.IGNORECASE,
+    )
+    return next((text for text in texts if text.strip().lower() in gaps), None)
 
 
 def _asks_for_null(sql: str, name: str) -> bool:
@@ -103,8 +109,10 @@ def _asks_for_null(sql: str, name: str) -> bool:
 def _find_texts_beside(sql: str, name: str) -> list[str]:
     """Return the texts of which a question asks whether a column has them."""
     column = rf"(?:\b(?:trim|lower|upper)\s*\(\s*)*{write_pattern(name)}[\s)]*"
-    is_one = r"(?:==?|\bis\s+not\b|\bis\b|\blike\b|\bglob\b|(?<!\bnot )\bin\s*\((?:[^()]*,)?)"
+    is_one = r"(?:==?|\bis\s+not\b|\bis\b|\blike\b|\bglob\b)"
     texts = re.findall(rf"{column}{is_one}\s*'([^']*)'", sql, re.IGNORECASE)
+    for listed in re.findall(rf"{column}(?<!\bnot )\bin\s*\(([^()]*)\)", sql, re.IGNORECASE):
+        texts += re.findall("'([^']*)'", listed)
     texts += re.findall(rf"'([^']*)'\s*==?\s*{column}", sql, re.IGNORECASE)
     return texts + re.findall(rf"\bcase\s+{column}when\s*'([^']*)'", sql, re.IGNORECASE)
 
