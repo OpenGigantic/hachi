@@ -9939,3 +9939,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   Where most cells are plain numbers, units that don't go together are only remarks.
 - Avoid: Read a short word together with its neighbors.
 - Locked by: `test_an_m_is_a_minute_or_a_month_beside_others`, `test_a_break_of_45m_is_not_overlooked`, `test_an_m_stays_a_meter_where_another_column_has_meters`, and `test_stray_units_among_numbers_are_only_remarks`.
+
+### BB-942: 9 of an unknown unit were more than 130
+
+- Symptom: `ORDER BY x DESC LIMIT 1` over `9 sofás` and `130 sofás` gave the 9, without a word.
+- Root cause: Only units on a list count, and no list has all of them.
+  A column with others was compared by letters.
+- Fix: If there is one word behind the number in all odd cells of a column, it's the unit there.
+  `to_number` reads such cells, and a question that goes by their letters is sent back if that changes the answer.
+  Several words, as in `7 Samurai` and `12 Monkeys`, and single letters, as in the room `12 B`, are no unit.
+- Avoid: Test a rule that leans on a list with the list taken away.
+  With 14 units left on it, 53 of 2,460 answers were wrong without a word instead of 82.
+- Locked by: `test_a_column_has_a_unit_that_nobody_listed` and `test_a_unit_is_the_only_word_behind_the_numbers` in `tests/unit/tools/test_units_by_their_column.py`.

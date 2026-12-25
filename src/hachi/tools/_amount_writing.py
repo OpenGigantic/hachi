@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 _CODE = re.compile(r"\+?0[0-9]|[0-9]+-$|.*\+$")  # A phone number, 2- as a grade, and 18+.
 _ROOM = re.compile(r"R[0-9]{1,3}")  # Or a route or a result, but R1200 is an amount in rand.
 _TWO_DECIMALS = re.compile(r"[.,][0-9]{1,2}$")
+# One letter can be a building or a class, as in 12 B.
+_BEFORE_A_WORD = re.compile(r"[-\u2212]?[0-9][0-9.,'\u2019\s]*(?P<word>[^\W\d_]{2,}\.?)")
+_MOST_WORDS = 10
+_LEAST_WORDS = 3
 _MOST_KEPT = 100_000
 _MOSTLY_PLAIN = 0.7  # Beside 312 and 184, "96 s." and "150 str." are numbers of pages, too.
 
@@ -31,7 +35,10 @@ class AmountFinder:
 
     Attributes:
         others: How many texts are no amount that can be read.
+        odd: How many of them have a digit.
+        strange: The words of those that have one behind a number, such as ``bol.``.
         other: The first one of them.
+        odd_one: The first one with a digit.
         has_ratios: Whether one of them is a ratio or a score, such as ``16:9``.
         open_clock: The first time that can be hours or minutes, such as ``59:12``.
         has_full_clocks: Whether it has others, such as ``1:02:45`` and ``9:30 AM``.
@@ -50,7 +57,10 @@ class AmountFinder:
     """
 
     others: int = 0
+    odd: int = 0
+    strange: Counter[str] = field(default_factory=Counter)
     other: str = ""
+    odd_one: str = ""
     has_ratios: bool = False
     open_clock: str = ""
     has_full_clocks: bool = False
@@ -71,9 +81,7 @@ class AmountFinder:
         """Count a text that isn't a plain number."""
         as_point, as_comma = read_both_ways(cell)
         if as_point is None and as_comma is None:
-            self.others += 1
-            self.other = self.other or cell
-            self.has_ratios = self.has_ratios or is_ratio(cell)
+            self._add_other(cell)
             return
         if (whole := read_whole(cell)) and not whole.unit:
             self.has_full_clocks = self.has_full_clocks or not whole.is_open
@@ -98,6 +106,16 @@ class AmountFinder:
             self.with_comma += has_comma(as_point, as_comma)
             self.with_point += not has_comma(as_point, as_comma)
 
+    def _add_other(self, cell: str) -> None:
+        self.others += 1
+        self.other = self.other or cell
+        self.has_ratios = self.has_ratios or is_ratio(cell)
+        if any(map(str.isdigit, cell)):
+            self.odd += 1
+            self.odd_one = self.odd_one or cell
+        if (found := _BEFORE_A_WORD.fullmatch(cell)) and len(self.strange) < _MOST_WORDS:
+            self.strange[found["word"].lower()] += 1
+
     def is_readable(self) -> bool:
         """Return whether all texts are amounts that can be compared with each other."""
         is_clear = not (self.only_point and self.only_comma)
@@ -107,6 +125,18 @@ class AmountFinder:
         can_compare = are_of_one_kind(self.known_units) and is_known
         is_clear = is_clear and not self.mixes_clocks
         return not self.others and not self.has_codes and can_compare and is_clear
+
+    @property
+    def own_words(self) -> tuple[str, ...]:
+        """The word that is behind the number in each odd text, if there is nothing else.
+
+        It is a unit that nobody has listed. There can be a second form, such as its plural.
+        """
+        if self.odd < _LEAST_WORDS or self.odd != self.strange.total() or self.known_units:
+            return ()
+        first, *more = sorted(self.strange, key=len)
+        is_one = not more or (len(more) == 1 and more[0].startswith(first))
+        return (*more, first) if is_one else ()
 
     @property
     def mixes_clocks(self) -> bool:

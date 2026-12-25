@@ -20,7 +20,6 @@ from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from hachi.tools._amount_conditions import asks_for_words, write_pattern
-from hachi.tools._amounts import is_amount
 from hachi.tools._column_uses import find_meanings, find_uses
 from hachi.tools._file_table import choose_kind, quote, show_name
 from hachi.tools._parts_of_amounts import read_whole
@@ -204,7 +203,7 @@ def _find_limit(each: QuotedText, amounts: AmountReader) -> str:
     inside = each.text
     if not inside and _ASKS_FOR_A_SIZE.search(each.found.string, 0, each.found.start()):
         return "-9e999"
-    is_number = is_amount(inside) and not isinstance(_find_number(inside, amounts), str)
+    is_number = bool(inside) and not isinstance(_find_number(inside, amounts), str)
     return f"{_READ}({each.found[0]})" if is_number else ""
 
 

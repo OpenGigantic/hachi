@@ -99,3 +99,38 @@ def test_stray_units_among_numbers_are_only_remarks(ask: Ask) -> None:
     assert ask(table, "SELECT id FROM data ORDER BY x DESC LIMIT 1") == "5"
     assert ask(table, "SELECT COUNT(*) FROM data WHERE x > 100") == "6"
     assert ask(table, "SELECT SUM(to_number(x)) FROM data") == "2596"
+
+
+_ROWS = ("9 sofás", "12 sofás", "1 sofá", "130 sofás", "por definir")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT id FROM data ORDER BY x DESC LIMIT 1",
+        "SELECT COUNT(*) FROM data WHERE x > 10",
+        "SELECT MAX(x) FROM data",
+    ],
+)
+def test_a_column_has_a_unit_that_nobody_listed(ask: Ask, sql: str) -> None:
+    """BB-942: 9 of an unknown unit were more than 130."""
+    assert "Use to_number(x), which is 9 for '9 sofás'" in ask(_table(_ROWS), sql)
+
+
+@pytest.mark.parametrize(
+    ("cells", "sql", "rows"),
+    [
+        (_ROWS, "SELECT id FROM data ORDER BY to_number(x) DESC LIMIT 1", "4"),
+        (_ROWS, "SELECT COUNT(*) FROM data WHERE to_number(x) > 10", "2"),
+        (_ROWS, "SELECT id FROM data WHERE x = '9 sofás'", "1"),
+        (_ROWS, "SELECT COUNT(DISTINCT x) FROM data", "5"),
+        (("7 Samurai", "12 Monkeys", "9 Songs"), "SELECT MAX(x) FROM data", "9 Songs"),
+        (("7 Oak Ave", "12 Oak Ave", "9 Oak Ave"), "SELECT MAX(x) FROM data", "9 Oak Ave"),
+        (("7 B", "12 B", "9 B"), "SELECT MAX(x) FROM data", "9 B"),
+        (("9 am", "10 am", "5 pm"), "SELECT MAX(x) FROM data", "9 am"),
+    ],
+)
+def test_a_unit_is_the_only_word_behind_the_numbers(
+    ask: Ask, cells: Sequence[str], sql: str, rows: str
+) -> None:
+    assert ask(_table(cells), sql).split(" / ")[0] == rows

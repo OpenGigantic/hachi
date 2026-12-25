@@ -223,6 +223,8 @@ class Column:
     def has_unlike_amounts(self) -> bool:
         """Whether it goes by letters although each value is an amount: ``64,5%`` and ``92.5%``."""
         writing = self.writing
+        if self.seems_a_number and writing.own_words:
+            return True
         is_clear = bool(writing.only_point and writing.only_comma) or writing.mixes_clocks
         return self.seems_a_number and is_clear and not writing.others and not writing.has_codes
 
@@ -276,6 +278,8 @@ class Column:
             self.writing.units[None] += self.numbers
         if self.writing.mixes_measures or self.writing.is_named_only:
             self.amount, self.amounts = "", 0
+        elif self.writing.own_words:
+            self.amount = self.writing.odd_one
 
     def _can_have_three_decimals(self, usual: Sign) -> bool:
         """Return whether each cell is like 52.520, which can be a latitude or a weight."""

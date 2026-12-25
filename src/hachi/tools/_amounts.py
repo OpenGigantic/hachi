@@ -49,6 +49,7 @@ _IN_BRACKETS = re.compile(r"([^0-9()]*)\(([^()]*[0-9][^()]*)\)([^0-9()]*)")  # $
 _MOST_DIGITS = 15  # Of more, a number loses the last ones, so two ids would be the same.
 _THREE_DIGITS = re.compile(r"[.,][0-9]{3}(?![0-9])")
 _NO_VALUE = frozenset({"", "-", "n/a", "na", "nan", "none", "null"})
+_WORD = re.compile(r"\s*[^\W\d_]+\.?$")  # A unit that only its column knows.
 _WRONG_SIGN = (
     "The second value of to_number is the sign before the decimals, '.' or ',', or a unit "
     "such as 'kg'. Without it, to_number(price) is mostly enough."
@@ -198,6 +199,7 @@ class AmountReader:
         self.keeps_units_apart = False
         self.quoted: Collection[str] = ()
         self._units: dict[str, tuple[str, list[Unit]]] = {}  # Each column and its units.
+        self._words: tuple[str, ...] = ()  # Units that aren't listed, from the columns.
         self._meant: dict[Unit, Unit | None] = {}  # An m that is a minute, for example.
         self._seen: set[Unit] = set()  # Those of the amounts that became numbers.
         self._known: dict[str, float | None] = {}  # What can be read in two ways, by its column.
@@ -242,6 +244,7 @@ class AmountReader:
         known = self._units.setdefault(name.lower(), (name, []))[1]
         known += [unit for unit in writing.known_units if unit not in known]
         self._meant |= writing.find_meanings([unit for unit in writing.units if unit])
+        self._words += writing.own_words
 
     def find_unit_of(self, amount: str) -> Unit | None:
         """Return the unit of an amount, by what its column means with it."""
@@ -387,6 +390,9 @@ class AmountReader:
             text: The text.
             is_from_question: Whether it can be a number that SQLite made a text to compare it.
         """
+        if self._words and text.lower().endswith(self._words):
+            word = next(word for word in self._words if text.lower().endswith(word))
+            text = text[: -len(word)].rstrip()
         decimal = next(iter(self._decimals)) if len(self._decimals) == 1 else None
         is_undecided = text in self._undecided and not _divides_thousands(text, decimal)
         if text in self._known or is_undecided:
@@ -432,7 +438,7 @@ def describe_reading(name: str, amount: str, decimal: Sign | None, *, is_unclear
     if is_unclear and read_whole(amount):
         return describe_clock(name, amount)
     shown = repr(amount[:_MOST_CHARS_SHOWN])
-    as_point, as_comma = read_both_ways(amount)
+    as_point, as_comma = read_both_ways(amount if is_amount(amount) else _WORD.sub("", amount))
     if is_unclear and decimal is None and as_point is not None and as_comma is not None:
         return (
             f"to_number({name}, ',') if {shown} is {as_comma:.15g}, or to_number({name}, '.') if "
