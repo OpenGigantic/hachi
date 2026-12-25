@@ -53,19 +53,60 @@ def test_a_point_that_the_question_replaces_does_no_harm(ask: Ask) -> None:
     assert ask(_PADDED, sql) == "50"
 
 
+def _write(name: str, cells: str) -> str:
+    return f"id;{name}\n" + "".join(f"{n};{cell}\n" for n, cell in enumerate(cells.split("|")))
+
+
 @pytest.mark.parametrize(
-    ("table", "total"),
+    ("name", "cells", "total"),
     [
-        ("item,price\nA,7.30\nB,15.15\nC,8.00\n", "30.45"),
-        ("item,from,to\nA,7.30,9.15\nB,15.15,20.45\n", "22.45"),
-        ("task,time\nA,7.30\nB,1.75\nC,8.00\n", "17.05"),
-        ("task,time\nA,7.50\nB,1.25\nC,8.00\n", "16.75"),
-        ("run,time\nA,7.3\nB,15.15\n", "22.45"),
-        ("code,start\nA,7.30\nB,x\n", "7.3"),
+        ("dauer", "7.50 h|8.25 h|8.00 h", "23.75"),
+        ("hours", "0.50 hrs|1.25 hrs", "1.75"),
+        ("Std", "7.30 h|8.15 h", "15.45"),
+        ("time", "9.58|10.15|10.05", "29.78"),
+        ("lap time", "1.45|1.52", "2.97"),
+        ("Zeit", "7.50|8.25|1.15", "16.9"),
+        ("open", "12.45|12.30|13.05", "37.8"),
+        ("start_price", "12.45|12.35|13.05", "37.85"),
+        ("end balance", "12.45|12.35", "24.8"),
+        ("start", "0.15|0.35", "0.5"),
+        ("beginn", "7.30|x|8.15", "15.45"),
+        ("code", "01.10|02.20|03.35", "6.65"),
+        ("dosis", "07.50|08.25", "15.75"),
+        ("price", "7.30|15.15|8.00", "30.45"),
     ],
 )
-def test_other_numbers_stay_numbers(ask: Ask, table: str, total: str) -> None:
-    name = table.split("\n", 1)[0].split(",")[1]
-    answer = ask(table, f'SELECT SUM(to_number("{name}")) FROM data')
+def test_other_numbers_stay_numbers(ask: Ask, name: str, cells: str, total: str) -> None:
+    """Hours, prices, and seconds look like times, too."""
+    answer = ask(_write(name, cells), f'SELECT SUM(to_number("{name}")) FROM data')
 
-    assert answer.split(" / ")[0] == total
+    assert answer.split(" ")[0] == total
+
+
+def test_the_ends_of_a_range_stay_numbers(ask: Ask) -> None:
+    table = "item,from,to\nA,7.30,9.15\nB,15.15,20.45\n"
+
+    assert ask(table, 'SELECT SUM("to" - "from") FROM data') == "7.15"
+
+
+@pytest.mark.parametrize(
+    ("name", "cells"),
+    [
+        ("beginn", "7.30 Uhr||8.00 Uhr|9.15 Uhr"),
+        ("beginn", "07.30|-|08.00|09.15"),
+        ("beginn", "07.30|off|08.00|09.15"),
+        ("beginn", "7.30 Uhr|frei|8 Uhr|9.15 Uhr"),
+        ("Termin", "7.30 Uhr|8 Uhr|9.15 Uhr"),
+        ("begin", "7:30|8.00|9.15"),
+        ("start", "7.30 h|8.00 h|9.15 h"),
+        ("mulai", "07.30 WIB|08.00 WIB|09.15 WIB"),
+        ("Shift start", "07.30|08.00|09.15"),
+        ("time", "7.30am|8.00am|9.15am"),
+    ],
+)
+def test_gaps_and_words_among_times(ask: Ask, name: str, cells: str) -> None:
+    table = _write(name, cells)
+
+    assert ask(table, f'SELECT SUM(to_number("{name}")) FROM data').split(" ")[0] == "24.75"
+    late = f'SELECT COUNT(*) FROM data WHERE to_number("{name}") >= 8'
+    assert ask(table, late).split(" ")[0] == "2"

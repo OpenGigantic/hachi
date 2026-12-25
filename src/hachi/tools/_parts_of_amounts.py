@@ -21,6 +21,11 @@ _CLOCK = re.compile(
     r"(?:\s?(?:min)?\s?/\s?(?:km|mi|mile))?"  # In a race, that is how fast somebody was.
     r"(?P<word>\s?(?i:uhr|hrs|hs|h|wib|wita|wit))?"
 )
+_NAMES_A_CLOCK = re.compile(  # What makes 7.30 a time, and not a number.
+    r"(?P<hour>[0-9]{1,2})(?:(?:\.(?P<minutes>[0-5][0-9]))?(?P<word>\s?(?:uhr|wib|wita|wit))"
+    r"|\.(?P<past>[0-5][0-9])(?P<half>\s?[ap]\.?m\.?))",
+    re.IGNORECASE,
+)
 _HOURS_WITH_MINUTES = re.compile(r"([-\u2212]?)([0-9]{1,3})\s?[hH]\s?([0-5][0-9])")  # 8h30
 _PART = re.compile(r"([0-9]{1,9}(?:\.[0-9]{1,6})?)\s?([^\W\d_]+)")
 _PARTS = re.compile(rf"(?P<minus>[-\u2212]?)(?P<parts>{_PART.pattern}(?:,?\s?{_PART.pattern})+)")
@@ -114,6 +119,9 @@ def read_whole(cell: str) -> Whole | None:
     """
     if ":" in cell:
         return _read_clock(cell)
+    if clock := _NAMES_A_CLOCK.fullmatch(cell):
+        minutes, word = clock["minutes"] or clock["past"] or "00", clock["word"] or clock["half"]
+        return _read_clock(f"{clock['hour']}:{minutes}{word}")
     if hours := _HOURS_WITH_MINUTES.fullmatch(cell):
         number = int(hours[2]) + int(hours[3]) / 60
         return Whole(-number if hours[1] else number, find_unit("h"))

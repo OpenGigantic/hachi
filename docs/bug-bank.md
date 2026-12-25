@@ -10112,11 +10112,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   `replace(beginn, '.', ':')`, which is right, was refused with the advice to use 7.3.
   `7:30 Uhr` and `7h30` had no number at all.
 - Root cause: A time was only known with a colon, and anything else with a point was a number.
-- Fix: A column whose cells can all be times with a point gets a colon in the table if something shows that they are: a word such as `Uhr` or `am`, a zero in front, or its name and its minutes.
-  `7:30 Uhr` and `7h30` are read, too.
+- Fix: `7.30 Uhr`, `7.30am`, `7:30 Uhr`, and `7h30` are read as times.
+  `07.30` and `7.30` alone get a colon in the table if the name of the column speaks for times of day, such as `Beginn`, and its cells do so, too: by a zero in front, a colon in others, or only quarters of an hour in two such columns.
   A question that looks for the point is sent back.
-- Avoid: Collect how people write a time in each country, as for dates and amounts.
-- Locked by: `test_the_hours_of_a_time_sheet`, `test_a_point_in_the_question_is_corrected`, `test_a_point_that_the_question_replaces_does_no_harm`, and `test_other_numbers_stay_numbers` in `tests/unit/tools/test_pointed_clocks.py`.
+  The first version of this fix took one sign as enough, and turned `7.50 h`, prices below `open`, and seconds below `time` into times.
+- Avoid: Before a fix reads a value in a new way, collect the values that look the same and mean something else.
+  A comparison on files without them shows no harm, and proves nothing.
+- Locked by: `test_the_hours_of_a_time_sheet`, `test_a_point_in_the_question_is_corrected`, `test_a_point_that_the_question_replaces_does_no_harm`, `test_other_numbers_stay_numbers`, `test_the_ends_of_a_range_stay_numbers`, and `test_gaps_and_words_among_times` in `tests/unit/tools/test_pointed_clocks.py`.
 
 ### BB-960: A join of two price lists only ended with "ask for less"
 
