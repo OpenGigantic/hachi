@@ -6,15 +6,24 @@ It reads a text up to the first sign that is no part of a number, and it sorts t
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from hachi.tools._amounts import is_amount, read_amount, read_unit
 from hachi.tools._file_table import THOUSANDS
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from hachi.tools._units import Unit
 
 _READ_AS_IT_IS = re.compile(r"[-+]?(?P<number>[0-9]+(?:\.[0-9]+)?)\s*[^-0-9.,'()]*")
 _FIRST_NUMBER = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _DECIMALS = re.compile(r"[.,](?![0-9]{3}(?![0-9]))[0-9]+(?=[^0-9]*$)")
 _TELLS_APART = re.compile(
     r"\b(?:case|iif|like|glob|instr|substr|substring)\b|-\s*\(?(?:cast|replace)\b", re.IGNORECASE
+)
+_TEXTS_TO_LOOK_FOR = re.compile(
+    r"(?:\b(?:like|glob)\b|[=<>]|\bin\s*\(|\binstr\s*\([^()]*,)\s*'([^']*)'", re.IGNORECASE
 )
 _UNIT_IN_A_CONDITION = re.compile(
     r"(?:\b(?:where|and|or|on|when|case|having)|\biif\s*\()\s*\(?\s*unit_of\s*\(", re.IGNORECASE
@@ -65,6 +74,13 @@ def minds_the_sign(sql: str, amount: str) -> bool:
     mark = "dr" if read_unit(amount).upper() == "DR" else amount[0]
     is_named = any(mark in text.lower() for text in re.findall("'[^']*'", sql))
     return "abs(" in sql.lower() or (is_named and bool(_TELLS_APART.search(sql)))
+
+
+def tells_units_apart(sql: str, units: Collection[Unit]) -> bool:
+    """Return whether a question looks for one of some units, for example with ``LIKE '%kg'``."""
+    names = [unit.name.lower() for unit in units]
+    texts = [text.lower() for text in _TEXTS_TO_LOOK_FOR.findall(sql)]
+    return keeps_units_apart(sql) or any(name in text for text in texts for name in names)
 
 
 def keeps_units_apart(sql: str) -> bool:

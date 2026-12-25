@@ -15,13 +15,14 @@ from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Literal
 
-from hachi.tools._amounts import find_unit_of, is_amount
+from hachi.tools._amounts import describe_mix, find_unit_of, is_amount
 from hachi.tools._misread_amounts import (
     holds_a_number,
     is_misread,
     minds_the_sign,
     read_like_sqlite,
     read_shape,
+    tells_units_apart,
 )
 from hachi.tools._select_items import WORD, find_ordered_items, read_new_names
 
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 
     from hachi.tools._amounts import AmountReader, Value
     from hachi.tools._file_table import Column
+    from hachi.tools._units import Unit
 
 _MISREAD = "SQLite doesn't read the amount {amount!r} as a number. Use {advice}."
 _SORTED_WRONG = (
@@ -477,16 +479,27 @@ class _Look:
         is_other = isinstance(cell, str) and number is not None and abs(number) != abs(found)
         if number is not None and number < 0 < found and not minds_the_sign(self.sql, amount):
             is_other = True
-        is_mixed = is_amount(text) and self.reader.find_mix(find_unit_of(text)) is not None
-        if is_misread(text) or is_other or is_mixed:
+        if mix := self._find_mix(text, amount):
+            self.mistake = describe_mix(*mix)
+            raise ValueError
+        if is_misread(text) or is_other:
             advice = self._advise(self.places[place])
-            if (
-                number is not None and not is_mixed
-            ):  # The first amount of the column can have another sign.
+            if number is not None:  # The first amount of the column can have another sign.
                 advice = f"{advice.partition(', which')[0]}, which is {number:.15g} for {amount!r}"
             self.mistake = _MISREAD.format(amount=text, advice=advice)
             raise ValueError  # The rest of the question isn't needed.
         return value
+
+    def _find_mix(self, text: str, amount: str) -> tuple[str, list[Unit]] | None:
+        """Return the column of an amount if it would be added up with ones in other units.
+
+        Args:
+            text: The value.
+            amount: The amount in the file, from which the question can have removed the unit.
+        """
+        mix = self.reader.find_mix(find_unit_of(amount)) if is_amount(amount) else None
+        has_its_unit = find_unit_of(text) is not None
+        return mix if mix and (has_its_unit or not tells_units_apart(self.sql, mix[1])) else None
 
     def at_sorted(self, place: int, value: Value) -> Value:
         """Pass on a value, and note how it is written."""

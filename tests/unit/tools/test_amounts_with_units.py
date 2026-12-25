@@ -66,8 +66,19 @@ def test_units_of_the_same_kind_are_converted(ask: Ask, table: str) -> None:
 def test_different_units_are_not_added_up(ask: Ask, table: str, sql: str) -> None:
     refused = ask(table, sql)
 
-    assert refused.startswith("Error")
+    assert refused.startswith("Error: weight has amounts in g and kg.")
     assert "Use to_number(weight, 'kg'), which converts all of them" in refused
+
+
+def test_units_that_a_question_removes_itself_are_not_added_up(ask: Ask) -> None:
+    bare = "CAST(REPLACE(REPLACE(weight, ' kg', ''), ' g', '') AS REAL)"
+    grams = f"CASE WHEN weight LIKE '%kg' THEN {bare} * 1000 ELSE {bare} END"
+
+    refused = ask(_MIXED, f"SELECT SUM({bare}) FROM data")
+
+    assert "Use to_number(weight, 'kg'), which converts all of them" in refused
+    assert ask(_MIXED, f"SELECT SUM({grams}) FROM data") == "4000"
+    assert ask(_MIXED, f"SELECT SUM({bare}) FROM data WHERE weight LIKE '%kg'") == "3.5"
 
 
 def test_the_advice_can_be_followed(ask: Ask) -> None:
