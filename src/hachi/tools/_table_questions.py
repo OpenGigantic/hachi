@@ -6,7 +6,8 @@ import re
 import sqlite3
 import sys
 from contextlib import closing, contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -28,6 +29,7 @@ from hachi.tools._line_questions import find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
 from hachi.tools._question_mistakes import LINES, find_mistake
 from hachi.tools._second_answer import find_lost_values
+from hachi.tools._stopped_clock import stop_the_clock
 from hachi.tools._unit_sums import only_adds_up
 
 if TYPE_CHECKING:
@@ -418,6 +420,7 @@ class _Desk:
     def compare_answers(self, finding: Finding) -> str:
         """Return what to change if SQLite compares amounts or dates letter by letter."""
         checks = (find_lost_values, find_misread_dates)
+        finding = replace(finding, sql=stop_the_clock(finding.sql, datetime.now(UTC)))
         return next(filter(None, (self._compare(finding, find) for find in checks)), "")
 
     def _compare(self, finding: Finding, find: Check) -> str:

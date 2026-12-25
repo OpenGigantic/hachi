@@ -14,7 +14,7 @@ from hachi.tools._column_uses import KEEPS_THE_VALUE, find_meanings, find_uses
 from hachi.tools._date_forms import DAY_FIRST, MONTH_FIRST
 from hachi.tools._file_table import choose_kind, quote, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
-from hachi.tools._second_answer import COMPARES_ALL, are_same, copy_the_rest
+from hachi.tools._second_answer import COMPARES_ALL, IS_RANDOM, are_same, copy_the_rest
 from hachi.tools._select_items import WORD
 
 if TYPE_CHECKING:
@@ -43,7 +43,6 @@ _NO_DATE_FIRST = (
 _OR = " or "
 _READS_DATES = frozenset({"to_date", "strftime", "date", "time", "datetime", "julianday"})
 _TAKES_THE_LAST = re.compile(r"\border\s+by\b.*\bdesc\b.*\blimit\b", re.IGNORECASE | re.DOTALL)
-_IS_RANDOM = re.compile(r"\brandom(?:blob)?\s*\(", re.IGNORECASE)
 _READ_BY_FORM = re.compile(r"\bto_date\s*\(\s*(?:[^(),\"]|\"[^\"]*\")+,\s*'([^']*)'", re.IGNORECASE)
 
 
@@ -79,7 +78,7 @@ def find_misread_dates(
     dated = _find_date_columns(finding)
     texts = _find_other_forms(finding.sql, dates, find_meanings(finding, dated))
     columns, uses = _find_used_columns(finding, dated, is_open=bool(texts))
-    if not columns or _IS_RANDOM.search(finding.sql):
+    if not columns or IS_RANDOM.search(finding.sql):
         return ""
     copy_the_rest(db, other, finding)
 

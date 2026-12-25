@@ -46,11 +46,7 @@ COMPARES_ALL = re.compile(
     r"\b(?:natural|using|distinct|union|except|intersect)\b|\(\s*select\s+(?:\w+\s*\.\s*)?\*",
     re.IGNORECASE,
 )
-_CHANGES_EACH_TIME = re.compile(
-    r"\brandom(?:blob)?\s*\(|'now'|\bcurrent_(?:date|time|timestamp)\b"
-    r"|\b(?:date|time|datetime|julianday|unixepoch)\s*\(\s*\)",
-    re.IGNORECASE,
-)
+IS_RANDOM = re.compile(r"\brandom(?:blob)?\s*\(", re.IGNORECASE)
 _NAMES_A_UNIT = re.compile(r"\bunit_of\s*\(|\bto_number\s*\([^()]*,\s*'[^.,']", re.IGNORECASE)
 _MOST_COLUMNS_NAMED = 3
 _READ = "read_amount"  # Written as digits, the number for 0:20 wouldn't be exactly the same.
@@ -71,7 +67,7 @@ def find_lost_values(
         sqlite3.Error: If one of the answers takes too long.
     """
     columns = _find_number_columns(finding)
-    if not columns or _CHANGES_EACH_TIME.search(finding.sql):
+    if not columns or IS_RANDOM.search(finding.sql):
         return ""
     meanings = find_meanings(finding, columns)
     uses = find_uses(finding.sql, meanings)

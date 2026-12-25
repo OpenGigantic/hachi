@@ -9678,3 +9678,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Ask what a value is compared with before you say what it is.
   In a pattern that repeats, each character must fit only one branch.
 - Locked by: `tests/unit/tools/test_dates_beside_versions.py`.
+
+### BB-920: Amounts weren't checked in a question that asked for today
+
+- Symptom: `SELECT SUM(CEIL(price)) FROM data WHERE to_date(sent) < date('now')` gave 1189 instead of 2423 for amounts such as "1,234.50".
+  Without the condition on today, the same question was refused with the right advice.
+  A question with `strftime('%f', 'now')` was refused, although it was right.
+- Root cause: The check calculates an answer twice and compares both.
+  Each one asked for the time at its own moment, so the check for amounts left such questions out, and the one for dates found a difference that was none.
+- Fix: Both answers are calculated at the same moment.
+  `stop_the_clock` writes it in place of `'now'`, `CURRENT_DATE`, `date()`, and the like.
+- Avoid: Before a check leaves a kind of question out, count how many people ask that kind.
+  What changes from one answer to the next can often be held still.
+- Locked by: `tests/unit/tools/test_questions_about_today.py`.
