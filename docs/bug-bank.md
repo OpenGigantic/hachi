@@ -10640,3 +10640,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   A closing bracket counts only if its opening one was found.
 - Avoid: In a pattern, tie an optional closing bracket to the opening one.
 - Locked by: `tests/unit/tools/test_numbers_beside_texts.py`.
+### BB-1005: A first and a last name in small letters were not found
+
+- Symptom: `LOWER(TRIM(first)) || ' ' || LOWER(TRIM(last)) = 'Ann Abel'` found nothing and said nothing.
+  The same was true with the name on the left side, and behind `WHEN` in a `CASE`.
+- Root cause: A pattern had to recognize that every part goes through `LOWER`.
+  It didn't know a function inside of another one, or the other order of the two sides.
+- Fix: The question also runs with the name in small letters, and with a name that is nowhere.
+  If the name of the question finds as little as the second one, and small letters find something, the answer says so.
+  If only a part goes through `LOWER`, the advice is `COLLATE NOCASE`.
+- Avoid: Whether a condition can be true is something to try, and not to read from its form.
+- Locked by: `test_names_that_are_put_together_in_small_letters` in `tests/unit/tools/test_codes_without_separators.py`.

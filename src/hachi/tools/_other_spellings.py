@@ -32,12 +32,14 @@ _ARE_MORE = (
     "here. For all of them, {advice}. For {text} only, {only}."
 )
 _NEVER = "{function}(...) never gives {text}, because of its {letters} letters. Write {better}."
+_IS_MIXED = (
+    "Nothing here is {text}, because {function}(...) changes the letters of a part of it. Write "
+    "{text} COLLATE NOCASE."
+)
+_NO_TEXT = "\1"  # Is at the end of no cell.
 _LETTERS = {"lower": "capital", "upper": "small"}
 _IS_EQUAL = re.compile(r"(?:(?P<is_not><>|!=|\bis\s+not)|==?|\bis)\s*$", re.IGNORECASE)
-_IS_LISTED = re.compile(r"\s*(?:(?:not|in)\b\s*\(?\s*)*(?:'[^']*'\s*,\s*)*", re.IGNORECASE)
 _IS_EXACT = re.compile(r"\s*collate\b", re.IGNORECASE)
-_PIECE = r"(?:{}\s*\([^()]*\)|'[^']*')"
-_IS_PUT_TOGETHER = r"(?<!\|)(?<!\|\s){0}(?:\s*\|\|\s*{0})+\s*(?:[<>!=]+|\bis\b|\bnot\b|\bin\s*\()"
 _MOST_SHOWN = 6
 _MANY_DIGITS = 7
 _ENOUGH_DIGITS = 5  # Room 1-12 isn't room 112, but 114 55 is the postal code 11455.
@@ -72,9 +74,10 @@ def find_other_spellings(
     limit()
     known: dict[str, _Cells] = {}
     for each in texts:
-        is_all = each.function in _LETTERS and (not each.is_joined or _is_in_one_size(each))
-        if is_all and (mistake := _find_never(each)):
-            return mistake
+        if each.function in _LETTERS:
+            find = _find_lost_name(db, each) if each.is_joined else _find_never(each)
+            if find:
+                return find
         columns = [
             (quote(table.name), column)
             for table in finding.used_tables
@@ -101,20 +104,36 @@ def _holds_texts(column: Column) -> bool:
     return not (column.is_number or column.is_date or column.is_code)
 
 
-def _is_in_one_size(each: QuotedText) -> bool:
-    """Return whether a text beside ``LOWER(first) || ' ' || LOWER(last)`` has to be small."""
-    piece = _PIECE.format(each.function)
-    front = each.found.string[: each.found.start()]
-    *_, last = [None, *re.finditer(_IS_PUT_TOGETHER.format(piece), front, re.IGNORECASE)]
-    if last is None or not _IS_LISTED.fullmatch(front, last.end()):
-        return False
-    signs = "".join(re.findall(r"'([^']*)'", last[0]))
-    return signs == (signs.lower() if each.function == "lower" else signs.upper())
+def _find_lost_name(db: sqlite3.Connection, each: QuotedText) -> str:
+    """Return what to change in ``LOWER(first) || ' ' || LOWER(last) = 'Ann Lee'``.
+
+    The text can be right if the question only changes a part of it, as in
+    ``first || ' ' || LOWER(last) = 'Ann lee'``. So the question also runs with a text that is
+    nowhere, and with the one that would be right.
+    """
+    sql, (start, end) = each.found.string, each.found.span()
+
+    def _is_like(text: str, other: str) -> bool:
+        asked = (show_rows(db.execute(sql[:start] + new + sql[end:])) for new in (text, other))
+        return are_same(*asked, is_ordered=False)
+
+    nowhere, mistake = _write(each.text + _NO_TEXT), _find_never(each)
+    if not mistake or not _is_like(each.found[0], nowhere):
+        return ""
+    if not _is_like(_write(_change_letters(each)), nowhere):
+        return mistake
+    if not _is_like(f"{each.found[0]} COLLATE NOCASE", nowhere):
+        return _IS_MIXED.format(text=each.found[0], function=each.function.upper())
+    return ""
+
+
+def _change_letters(each: QuotedText) -> str:
+    return each.text.lower() if each.function == "lower" else each.text.upper()
 
 
 def _find_never(each: QuotedText) -> str:
     """Return what to change in ``LOWER(city) = 'Paris'``, which is never true."""
-    better = each.text.lower() if each.function == "lower" else each.text.upper()
+    better = _change_letters(each)
     if better == each.text:
         return ""
     function, letters = each.function.upper(), _LETTERS[each.function]
