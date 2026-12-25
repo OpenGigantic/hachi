@@ -10202,3 +10202,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A name that an inner `SELECT` gives to a calculation no longer counts as the column.
 - Avoid: In a question with several `SELECT`, a name can stand for something else in each.
 - Locked by: `test_a_new_name_can_be_a_truth_value` and `test_a_text_that_is_passed_on_is_no_truth_value` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-968: Dates that a question writes were sorted as texts
+
+- Symptom: `SELECT strftime('%d.%m.%Y', due) AS day ... ORDER BY day` put 24.12.2024 behind 02.04.2025, and `WHERE day >= '20.03.2025'` left out April.
+  With `AS due` instead, `WHERE due = '05.03.2025'` found nothing without a word.
+- Root cause: `strftime` gives texts, and only a form that begins with the year has the order of the days.
+  The check for dates in another form took a new name for the written date everywhere, but `WHERE` only knows the column if both have the same name.
+- Fix: A question that sorts, compares, or takes the largest of such texts is sent back with `date(due)` as the way to do it.
+  Whether a name stands for the column or the written date depends on the brackets of its `SELECT`.
+- Avoid: Check what a question does with the values that it makes itself, and not only with those of the file.
+- Locked by: `test_written_dates_are_not_sorted`, `test_written_dates_are_not_compared`, `test_the_last_written_date_is_not_asked_for`, `test_a_condition_beside_the_new_name_is_about_the_column`, `test_written_dates_can_be_shown_and_found`, and `test_the_advice_is_right_for_dates_that_have_that_form_in_the_file` in `tests/unit/tools/test_written_dates.py`.

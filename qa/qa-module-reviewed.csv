@@ -702,3 +702,4 @@ tests/unit/tools/test_dotted_numbers.py,Files & Workspace
 tests/unit/tools/test_pointed_clocks.py,Files & Workspace
 tests/unit/tools/test_total_rows.py,Files & Workspace
 tests/unit/tools/test_signs_in_texts.py,Files & Workspace
+tests/unit/tools/test_written_dates.py,Files & Workspace
