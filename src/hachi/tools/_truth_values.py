@@ -10,12 +10,15 @@ import re
 from typing import TYPE_CHECKING
 
 from hachi.tools._amount_conditions import write_pattern
+from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._select_items import read_new_names
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Callable
 
+    from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
 
@@ -24,6 +27,8 @@ _IS_A_TEXT = (
     "{name} = {yes}. To count these rows, use SUM({name} = {yes})."
 )
 _NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_SEE = "_see_truth"
+_DIGIT = re.compile(r"[0-9]")
 _YES = frozenset({"true", "yes", "y", "t", "x", "ja", "oui", "si", "s\u00ed", "sim", "да", "tak"})
 _CHOOSES = frozenset({"case", "iif"})
 _SELECTS = re.compile(r"\bselect\b", re.IGNORECASE)
@@ -40,7 +45,7 @@ _IS_BARE = (
 
 def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
     """Return what to change if a question takes a column of texts for truth values."""
-    code = _NOT_CODE.sub("''", finding.sql)
+    code = _leave_out_texts(finding.sql)
     calculated = _find_calculated(finding.sql)
     for table in finding.used_tables:
         for column in table.columns:
@@ -53,10 +58,87 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
                 continue
             texts = _read_texts(db, table, column)
             if texts and (is_true or len(texts) <= _MOST_VALUES):
-                yes = next((text for text in texts if text.lower() in _YES), texts[0])
-                shown = " and ".join(map(repr, texts[:_MOST_VALUES]))
-                return _IS_A_TEXT.format(name=show_name(column.name), texts=shown, yes=repr(yes))
+                return _advise(show_name(column.name), texts)
     return ""
+
+
+def find_hidden_truth_value(
+    db: sqlite3.Connection, _: sqlite3.Connection, finding: Finding, limit: Callable[[], object]
+) -> str:
+    """Return what to change if a text stands for a truth value under a new name.
+
+    In a question with several ``SELECT``, the wording doesn't tell what ``paid`` is in each of
+    them. So the question runs once more, and a function looks at the values in these places.
+
+    Args:
+        db: The database with the tables.
+        finding: The question.
+        limit: Limits how long this can take.
+
+    Raises:
+        sqlite3.Error: If the question takes too long.
+    """
+    if len(_SELECTS.findall(finding.sql)) < len(("inner", "outer")):
+        return ""
+    code = _leave_out_texts(finding.sql)
+    for table in finding.used_tables:
+        for column in table.columns:
+            if column.numbers or column.is_date or column.amount:
+                continue
+            names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
+            uses = {name: _find_uses(name, code) for name in names}
+            if (
+                not any(uses.values())
+                or not 0 < len(_read_texts(db, table, column)) <= _MOST_VALUES
+            ):
+                continue
+            for places in filter(None, uses.values()):
+                if texts := _see_texts(db, finding.sql, places, limit):
+                    return _advise(finding.sql[slice(*places[0])], texts)
+    return ""
+
+
+def _find_uses(name: str, code: str) -> list[tuple[int, int]]:
+    """Return where a name stands for a truth value."""
+    pattern = write_pattern(name)
+    uses = f"(?=({'|'.join((_IS_TRUE, _IS_ONE, _IS_BARE)).replace('{name}', pattern)}))"
+    found = {
+        each.span()
+        for use in re.finditer(uses, code, re.IGNORECASE)
+        for each in re.compile(pattern).finditer(code, *use.span(1))
+    }
+    return sorted(found)
+
+
+def _see_texts(
+    db: sqlite3.Connection, sql: str, places: list[tuple[int, int]], limit: Callable[[], object]
+) -> list[str]:
+    """Return a few texts that are in one of these places while the question runs."""
+    texts: dict[str, None] = {}
+
+    def _see(value: Value) -> Value:
+        if isinstance(value, str) and len(texts) <= _MOST_VALUES and not _DIGIT.search(value):
+            texts[value] = None
+        return value
+
+    for start, end in reversed(places):
+        sql = f"{sql[:start]}{_SEE}({sql[start:end]}){sql[end:]}"
+    db.create_function(_SEE, 1, _see)
+    limit()
+    for _ in db.execute(sql):
+        pass
+    return list(texts)
+
+
+def _advise(name: str, texts: list[str]) -> str:
+    yes = next((text for text in texts if text.lower() in _YES), texts[0])
+    shown = " and ".join(map(repr, texts[:_MOST_VALUES]))
+    return _IS_A_TEXT.format(name=name, texts=shown, yes=repr(yes))
+
+
+def _leave_out_texts(sql: str) -> str:
+    """Return a question of the same length, with only quotes for its texts and comments."""
+    return _NOT_CODE.sub(lambda found: "'" * len(found[0]), sql)
 
 
 def _find_calculated(sql: str) -> set[str]:
@@ -86,4 +168,4 @@ def _read_texts(db: sqlite3.Connection, table: Table, column: Column) -> list[st
         f"WHERE {name} IS NOT NULL LIMIT {_MOST_VALUES + 1}"
     )
     texts = [cell for (cell,) in db.execute(sql)]
-    return [] if any(re.search(r"[0-9]", str(text)) for text in texts) else list(map(str, texts))
+    return [] if any(_DIGIT.search(str(text)) for text in texts) else list(map(str, texts))

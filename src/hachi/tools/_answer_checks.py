@@ -17,6 +17,7 @@ from hachi.tools._other_spellings import find_other_spellings
 from hachi.tools._second_answer import find_lost_values
 from hachi.tools._split_spellings import find_split_spellings
 from hachi.tools._total_rows import find_total_rows
+from hachi.tools._truth_values import find_hidden_truth_value
 from hachi.tools._words_among_dates import find_words_among_dates
 from hachi.tools._words_for_no_value import find_words_for_no_value
 
@@ -34,4 +35,5 @@ CHECKS = (
     find_other_spellings,
     find_split_spellings,
     find_total_rows,
+    find_hidden_truth_value,
 )

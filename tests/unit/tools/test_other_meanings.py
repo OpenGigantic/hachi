@@ -222,6 +222,7 @@ _PAID_OR_NOT = "owner,paid\nAna,Yes\nAna,No\nBen,Yes\n"
         ("SELECT AVG(paid) FROM (SELECT IIF(paid = 'Yes', 1.0, 0) AS paid FROM data)", "0.666"),
         ("SELECT COUNT(*) FROM (SELECT paid = 'Yes' AS Paid FROM data) WHERE paid = 1", "2"),
         ("SELECT SUM(paid) FROM (SELECT COUNT(*) AS paid FROM data GROUP BY owner)", "3"),
+        ("SELECT SUM(p) FROM (SELECT paid LIKE 'y%' AS p FROM data)", "2"),
     ],
 )
 def test_a_new_name_can_be_a_truth_value(ask: Ask, sql: str, rows: str) -> None:
@@ -236,7 +237,22 @@ def test_a_new_name_can_be_a_truth_value(ask: Ask, sql: str, rows: str) -> None:
         "SELECT SUM(paid) FROM (SELECT paid FROM data)",
         "SELECT SUM(paid) FROM (SELECT COALESCE(paid, 'No') AS paid FROM data)",
         "SELECT owner, (SELECT SUM(paid) FROM data) AS total FROM data",
+        "SELECT owner, SUM(paid) AS paid FROM data WHERE owner >= (SELECT MIN(owner) FROM data) "
+        "GROUP BY owner",
+        "WITH t AS (SELECT * FROM data) SELECT SUM(paid) AS paid FROM t",
+        "SELECT SUM(paid) FROM (SELECT UPPER(paid) AS paid FROM data)",
+        "WITH t AS (SELECT paid = 'Yes' AS paid FROM data) SELECT SUM(d.paid) FROM data AS d, t",
+        "SELECT SUM(p) FROM (SELECT paid AS p FROM data)",
+        "SELECT COUNT(*) FROM (SELECT paid AS p FROM data) WHERE NOT p",
     ],
 )
 def test_a_text_that_is_passed_on_is_no_truth_value(ask: Ask, sql: str) -> None:
     assert "SQLite takes no text for true" in ask(_PAID_OR_NOT, sql)
+
+
+def test_the_advice_names_the_texts_that_are_there(ask: Ask) -> None:
+    """The inner SELECT writes Y and N, so a comparison with Yes finds nothing."""
+    inner = "SELECT CASE paid WHEN 'Yes' THEN 'Y' ELSE 'N' END AS Done FROM data"
+
+    assert "use SUM(Done = 'Y')" in ask(_PAID_OR_NOT, f"SELECT SUM(Done) FROM ({inner})")
+    assert ask(_PAID_OR_NOT, f"SELECT SUM(Done = 'Y') FROM ({inner})") == "2"

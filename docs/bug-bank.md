@@ -10299,3 +10299,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When you make a check quieter, run the questions that it refused rightly before, too.
   Ask about the place in question, and not whether the question has such a thing somewhere.
 - Locked by: `test_a_text_without_its_hyphen_is_found`, `test_all_dashes_are_named`, `test_the_advice_keeps_the_rest_of_a_list`, `test_the_advice_for_a_second_spelling_fits_the_question`, and `test_lower_alone_never_gives_a_capital_letter` in `tests/unit/tools/test_signs_in_texts.py`.
+
+### BB-976: Nobody had paid as soon as a question had a second part
+
+- Symptom: `SELECT member, SUM(active) AS active FROM data WHERE fee >= (SELECT AVG(fee) FROM data) GROUP BY member` gave 0 for everybody, where the cells of `active` are `yes` and `no`.
+  The same happened with `WITH t AS (SELECT * FROM data)` in front, with `UPPER(paid) AS paid` in an inner `SELECT`, and with a new name such as `paid AS p`.
+- Root cause: The fix of BB-967 read from the wording which names are calculated.
+  It took the names of the outer `SELECT` for those of an inner one, and `UPPER(paid)` for a number.
+- Fix: The question runs a second time with a function around each place that needs a truth value, and that function sees which values are there.
+  Only a text is refused, and the advice names the texts that arrive there.
+- Avoid: What a name stands for in a question with several parts is for SQLite to say.
+  Look at the values in the place in question instead of reading the wording.
+- Locked by: `test_a_text_that_is_passed_on_is_no_truth_value`, `test_a_new_name_can_be_a_truth_value`, and `test_the_advice_names_the_texts_that_are_there` in `tests/unit/tools/test_other_meanings.py`.
