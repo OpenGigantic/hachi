@@ -10936,3 +10936,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   A sum over cells that happen to have one unit is then converted, too.
 - Avoid: A change for one kind of column has to leave the other kinds as they were.
 - Locked by: `tests/unit/tools/test_mixed_units_stay_sizes.py`, `tests/unit/tools/test_groups_in_two_units.py`, and `tests/unit/tools/test_sums_side_by_side.py`.
+
+### BB-1044: 7.20 counted as 7.2 hours beside 8:10
+
+- Symptom: In a column `Von` with 8:10, 7.20, and 9:05, `SUM(to_number(Bis) - to_number(Von))` was off by a few minutes for each row with a point.
+- Root cause: BB-964 stopped changing such cells, because a point alone doesn't tell that something is a time.
+  Beside cells with a colon, it does.
+- Fix: If a column named like a time has both signs, the point becomes a colon in the table, also in the other columns named like it.
+  This was so before BB-964.
+- Avoid: When a rule is made narrower, keep the cases that it had right for another reason.
+- Locked by: `tests/unit/tools/test_mixed_signs_in_times.py`.

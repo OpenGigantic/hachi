@@ -162,6 +162,17 @@ class PointedClockFinder:
             words & _BEGINS_OR_ENDS or (words & _CAN_BE_A_TIME and is_sure) or is_other_half
         )
 
+    def has_both_signs(self, name: str) -> bool:
+        """Return whether ``7.20`` is beside ``8:10`` below a name that can have times."""
+        return len(self.signs) > 1 and self.can_be_beside_them(name)
+
+    def can_be_beside_them(self, name: str) -> bool:
+        """Return whether these are times, too, if another column has them for certain."""
+        words = set(_WORDS.findall(name.lower()))
+        has_steps = all(minute % _MINUTES_OF_A_PLAN == 0 for minute in self.minutes)
+        is_named = words & _BEGINS_OR_ENDS or (words & _CAN_BE_A_TIME and has_steps)
+        return bool(self.can_be and self.texts < self.cells and is_named)
+
     @property
     def is_like_a_clock(self) -> bool:
         """Whether each hour has two digits, and one of them begins with a zero."""
@@ -205,6 +216,10 @@ def find_certain_clocks(names: Sequence[str], finders: Sequence[PointedClockFind
     """
     pointed = {place: finder for place, finder in enumerate(finders) if "." in finder.signs}
     certain = {place for place, finder in pointed.items() if finder.can_be and finder.has_word}
+    if any(finder.has_both_signs(names[place]) for place, finder in pointed.items()):
+        certain |= {
+            place for place, finder in pointed.items() if finder.can_be_beside_them(names[place])
+        }
     padded = {
         place: finder
         for place, finder in pointed.items()

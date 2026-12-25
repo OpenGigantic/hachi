@@ -27,6 +27,26 @@ _NUMBERS = "Name,Beginn,Ende\nA,8.45,11.30\nB,6.30,9.45\nC,11.45,21.00\nD,8.15,1
             "SELECT Trip, to_number(Beginn) AS h FROM data",
             "T0 | 8.23333333333333 / T1 | 20 / T2 | 9.11666666666667",
         ),
+        (_WITH_H, "SELECT MIN(to_number(Beginn)) FROM data", "6.75"),
+        (_NUMBERS, "SELECT MIN(to_number(Beginn)) FROM data", "6.5"),
+    ],
+)
+def test_a_time_with_a_point_isnt_shown_as_a_number(
+    ask: Ask, table: str, sql: str, rows: str
+) -> None:
+    advice = "to_number(Beginn, 'h:mm')"
+
+    assert f"Use {advice} for the hours" in ask(table, sql)
+    assert ask(table, sql.replace("to_number(Beginn)", advice)) == rows
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "rows"),
+    [
+        (_PADDED, "SELECT Trip, Beginn FROM data", "T0 | 08.14 / T1 | 20.00 / T2 | 09.07"),
+        (_PADDED, "SELECT to_number(Beginn) FROM data WHERE Trip = 'T1'", "20"),
+        (_PADDED, "SELECT Trip FROM data ORDER BY to_number(Beginn) LIMIT 1", "T0"),
+        (_PADDED, "SELECT MIN(to_number(Beginn, '.')) FROM data", "8.14"),
         (_AMONG_COLONS, "SELECT MIN(to_number(Start)) FROM data", "7.75"),
         (
             _AMONG_COLONS,
@@ -39,27 +59,6 @@ _NUMBERS = "Name,Beginn,Ende\nA,8.45,11.30\nB,6.30,9.45\nC,11.45,21.00\nD,8.15,1
             "UNION ALL SELECT 'last', MAX(to_number(Start)) FROM data",
             "first | 7.75 / last | 9.25",
         ),
-        (_WITH_H, "SELECT MIN(to_number(Beginn)) FROM data", "6.75"),
-        (_NUMBERS, "SELECT MIN(to_number(Beginn)) FROM data", "6.5"),
-    ],
-)
-def test_a_time_with_a_point_isnt_shown_as_a_number(
-    ask: Ask, table: str, sql: str, rows: str
-) -> None:
-    name = "Start" if "Start" in table else "Beginn"
-    advice = f"to_number({name}, 'h:mm')"
-
-    assert f"Use {advice} for the hours" in ask(table, sql)
-    assert ask(table, sql.replace(f"to_number({name})", advice)) == rows
-
-
-@pytest.mark.parametrize(
-    ("table", "sql", "rows"),
-    [
-        (_PADDED, "SELECT Trip, Beginn FROM data", "T0 | 08.14 / T1 | 20.00 / T2 | 09.07"),
-        (_PADDED, "SELECT to_number(Beginn) FROM data WHERE Trip = 'T1'", "20"),
-        (_PADDED, "SELECT Trip FROM data ORDER BY to_number(Beginn) LIMIT 1", "T0"),
-        (_PADDED, "SELECT MIN(to_number(Beginn, '.')) FROM data", "8.14"),
         (_AMONG_COLONS, "SELECT MAX(to_number(Start)) FROM data", "9.25"),
         (_NUMBERS, "SELECT MIN(Beginn), MAX(Beginn) FROM data", "6.3 | 11.45"),
         ("Item,From\nTea,7.30\nRice,8.45\n", 'SELECT MIN(to_number("From")) FROM data', "7.3"),
@@ -67,4 +66,5 @@ def test_a_time_with_a_point_isnt_shown_as_a_number(
     ],
 )
 def test_other_numbers_with_a_point_are_shown(ask: Ask, table: str, sql: str, rows: str) -> None:
+    """So are times that have a colon in the other cells of their column."""
     assert ask(table, sql) == rows
