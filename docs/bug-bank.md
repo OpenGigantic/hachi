@@ -10395,3 +10395,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: If a line of code only runs from some version of Python on, find out what users of the older ones get.
   Run the full suite with the oldest version, too.
 - Locked by: `test_a_mistyped_name_in_double_quotes_is_no_text`, `test_names_in_double_quotes_are_found`, and `test_a_value_that_is_taken_for_a_column_is_named` in `tests/unit/tools/test_file_query.py`.
+
+### BB-984: Beside 03/14/2026, a date with points got the wrong month
+
+- Symptom: In a column of American dates, `to_date` read `12.03.2026` as the third of December, without a word, so the fees of March were too low.
+  With `03/14/2026` and `25.03.2026` in one column, the message asked what `03/09/2026` is, although nothing was open.
+  The order that it proposed then counted for all dates of the column, also for the clear ones.
+- Root cause: Hachi learned one order for a whole column.
+  But people who write 03/14/2026 don't write 03.14.2026, so a date with slashes says little about one with points.
+- Fix: `DateFinder.find_order` counts the dates by the sign between their numbers.
+  The ones with the same sign tell what comes first, or else the others.
+  A date with points beside American ones is asked for, and the order in the question counts only for the dates that are open.
+- Avoid: Before the cells of a column decide about another one, ask whether they were written in the same way.
+- Locked by: `test_the_dates_with_the_same_sign_tell_what_comes_first`, `test_a_date_with_points_beside_american_ones_is_asked_for`, `test_a_date_with_points_in_the_question_is_asked_for_too`, and `test_a_wrong_order_is_still_refused_if_all_dates_are_clear` in `tests/unit/tools/test_dates_with_two_signs.py`.

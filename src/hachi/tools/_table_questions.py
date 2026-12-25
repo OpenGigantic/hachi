@@ -459,8 +459,8 @@ def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader, dates: Da
     db.execute(f"CREATE TABLE {quote(table.name)} ({kinds})")
     for column in table.columns:
         amounts.learn_units(show_name(column.name), column.writing)
-        if column.is_date and column.dates.order:
-            dates.learn_order(column.dates.order)
+        if column.is_date:
+            dates.learn_orders(column.dates)
         dates.offsets |= column.dates.offsets
     places = ", ".join("?" * len(table.columns))
     sql = f"INSERT INTO {quote(table.name)} VALUES ({places})"  # noqa: S608 (quoted)
@@ -486,8 +486,8 @@ def _note_cells(
                 if place in units:
                     amounts.learn_plain(cell, units[place])
         for place, column in dated:
-            if (cell := row[place]) and column.dates.opened:
-                dates.learn(cell, column.dates.order)
+            if (cell := row[place]) and column.dates.has_open_dates:
+                dates.learn(cell, column.dates)
         yield row
 
 

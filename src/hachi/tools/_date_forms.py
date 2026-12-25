@@ -122,14 +122,14 @@ class Reading(NamedTuple):
     Attributes:
         day_first: The date if the day comes first, as ``2026-02-28`` or ``2026-02-28 14:30``.
         month_first: The date if the month comes first.
-        has_points: Whether it is like ``3.4.2026``. Then the day is first, if nothing tells.
+        sign: What is between the numbers of a date such as ``3.4.2026``, or empty.
         can_be_a_version: Whether it is like ``3.4.26``, but not like ``03.04.26``.
         offset: How far its time is from UTC, as ``+05:30``, or empty if it doesn't say so.
     """
 
     day_first: str
     month_first: str
-    has_points: bool = False
+    sign: str = ""
     can_be_a_version: bool = False
     offset: str = ""
 
@@ -182,10 +182,10 @@ def _read_day(parts: dict[str, str | None], time: str) -> Reading | None:
     day_first = _write(year, two, one, time)
     if "sign" not in parts:
         return Reading(day_first, day_first, offset=offset)
-    has_points = parts["sign"] == "."
-    is_padded = has_whole_year or "0" in (first[0], second[0])
+    sign = parts["sign"] or ""
+    can_be_a_version = sign == "." and not has_whole_year and "0" not in (first[0], second[0])
     month_first = _write(year, one, two, time)
-    return Reading(day_first, month_first, has_points, has_points and not is_padded, offset)
+    return Reading(day_first, month_first, sign, can_be_a_version, offset)
 
 
 def _read_time(parts: dict[str, str | None]) -> str | None:

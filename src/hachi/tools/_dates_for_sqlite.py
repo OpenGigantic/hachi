@@ -11,6 +11,7 @@ import sqlite3
 from typing import TYPE_CHECKING, NamedTuple
 
 from hachi.tools._amount_conditions import write_pattern
+from hachi.tools._date_forms import read_date
 from hachi.tools._dates import write_out_date
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._parts_of_amounts import read_whole
@@ -128,7 +129,9 @@ def _advise(dates: DateReader, column: Column, cell: str, columns: list[Column])
         together = f"julianday(to_date({days[0]})) + to_number({name}) / 24.0" if days else ""
         return f"{use}, or {together} for a day with its time" if together else use
     # to_date itself would add a remark about a cell such as 12a.
-    day = dates.find_date(write_out_date(cell.strip()), column.dates.order)
+    text = write_out_date(cell.strip())
+    reading = read_date(text)
+    day = dates.find_date(text, column.dates.find_order(reading.sign) if reading else None)
     is_known = day and day != cell
     return f"to_date({name}), which is {day!r} for {cell!r}" if is_known else ""
 

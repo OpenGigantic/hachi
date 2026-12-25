@@ -15,6 +15,7 @@ slate, and a session-scoped fixture drains the dict once after the whole run.
 from __future__ import annotations
 
 import atexit
+import gc
 import os
 import shutil
 import signal
@@ -28,6 +29,8 @@ from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
 
 from tests.network import no_outside_connections, stay_on_this_computer
+
+_MANY_OPEN_FILES = 200
 
 # Test hermeticity: no test may call a real server. One of them sent a message to a model
 # provider, and Hachi's own handling of the refusal let it pass (BB-645).
@@ -252,6 +255,19 @@ def _restore_stop_signals() -> Iterator[None]:
     for number, handler in before.items():
         if handler is not None and signal.getsignal(number) is not handler:
             signal.signal(number, handler)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _close_forgotten_files() -> Iterator[None]:
+    """Close the files that tests left open, before there are too many (BB-985).
+
+    Many tests don't close the databases that they open. Python does so once it collects them, but
+    with coverage that came so late that later tests failed at the limit of 1,024 files.
+    """
+    yield
+    folder = Path("/dev/fd")  # Windows has none.
+    if folder.is_dir() and len(os.listdir(folder)) > _MANY_OPEN_FILES:
+        gc.collect()
 
 
 @pytest.fixture(autouse=True, scope="session")
