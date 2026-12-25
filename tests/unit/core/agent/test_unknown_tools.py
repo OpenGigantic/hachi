@@ -16,11 +16,11 @@ _TOOLS = {
 _TEXTS = {"create_schedule": "Run a task later. Use it for reminders."}
 
 
-def _call(name: str, tools: dict[str, list[str]]) -> str:
+def _call(name: str, tools: dict[str, list[str]], texts: dict[str, str] = _TEXTS) -> str:
     registry = ToolRegistry()
     for group, names in tools.items():
         for each in names:
-            text = _TEXTS.get(each, "")
+            text = texts.get(each, "")
             schema = {"name": each, "description": text, "input_schema": {"type": "object"}}
             registry.register(schema, lambda: "done", group=group)
     return str(registry.execute(ToolCall(id="1", name=name, input={})))
@@ -43,6 +43,24 @@ def test_a_word_from_the_description_finds_the_tool() -> None:
 
     assert "delete_schedule (group 'schedule'), create_schedule (group 'schedule')." in answer
     assert "delegate_task" not in answer
+
+
+@pytest.mark.parametrize(
+    ("name", "first"),
+    [
+        ("list_files", "find_files"),
+        ("list_reminders", "list_schedules, create_schedule"),
+        ("change_reminder", "create_schedule, list_schedules"),
+    ],
+)
+def test_what_a_tool_is_about_counts_more_than_what_it_does(name: str, first: str) -> None:
+    """BB-869: the first ones listed servers and roles, or set the model."""
+    others = ["list_roles", "list_skills", "list_servers", "set_agent_config", "set_goal"]
+    texts = _TEXTS | {"list_schedules": "List the reminders and other tasks."}
+
+    answer = _call(name, {"core": ["find_files", *others], "schedule": list(texts)}, texts)
+
+    assert f"Similar ones are: {first}" in answer
 
 
 def test_tools_that_are_always_there_need_no_group() -> None:

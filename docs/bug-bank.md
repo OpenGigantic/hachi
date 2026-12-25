@@ -9140,3 +9140,11 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Words are compared by how they begin, a fact from another message that says the same is named with its id, and `hachi memory forget` lists what is still saved.
 - Avoid: If something is left after a deletion, name it, and don't claim more about it than was checked.
 - Locked by: `test_a_fact_in_other_words_can_be_forgotten_too`, `test_the_same_fact_from_another_message_is_named`, and `test_forgetting_names_the_facts_that_are_still_saved`.
+
+### BB-869: The advice for list_files named servers and roles
+
+- Symptom: For `list_files`, the answer named `list_attachments`, `list_mcp_servers`, and `list_roles`, but not `find_files`.
+- Root cause: BB-856 counted the first word of a guessed name like the others, but "list" doesn't say what a tool is about.
+- Fix: The first word counts half.
+- Avoid: Try such advice with several guessed names and the real tools of a session.
+- Locked by: `test_what_a_tool_is_about_counts_more_than_what_it_does`.

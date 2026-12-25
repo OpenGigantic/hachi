@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 _MOST_NAMES = 5
 _BETWEEN_WORDS = re.compile(r"_|(?<=[a-z])(?=[A-Z])")
 _LEAST_LETTERS = 4
+_FIRST_WORD = 0.5  # How much it counts, beside the others.
+_IN_TEXT = 0.4  # How much a word in a description counts, beside one in a name.
 
 
 def answer_unknown_tool(
@@ -22,7 +24,8 @@ def answer_unknown_tool(
     """Tell a model that guessed the *name* of a tool which similar ones there are (BB-844).
 
     A tool also fits if its description has a word of the guessed name, such as "reminder" for
-    a schedule. A word in the name counts more, and so does one that few tools have.
+    a schedule. A word in the name counts more, and so does one that few tools have. The first
+    word counts least, because "list" and "set" don't say what a tool is about.
 
     Args:
         name: What the model called.
@@ -35,9 +38,10 @@ def answer_unknown_tool(
     in_texts = {tool: _find_words(words, read_words(descriptions.get(tool, ""))) for tool in groups}
     shared = Counter(word for held in in_texts.values() for word in held)
     shared += Counter(word for held in in_names.values() for word in held)
+    weights = dict.fromkeys(words, 1.0) | dict.fromkeys(words[: len(words) > 1], _FIRST_WORD)
     scores = {
-        tool: len(in_names[tool])
-        + sum(1 / shared[word] for word in (*in_names[tool], *in_texts[tool]))
+        tool: sum(weights[word] + 1 / shared[word] for word in in_names[tool])
+        + sum(weights[word] * _IN_TEXT + 1 / shared[word] for word in in_texts[tool])
         for tool in groups
     }
     similar = sorted(filter(scores.get, scores), key=lambda tool: (-scores[tool], tool))
