@@ -9490,6 +9490,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The checks took every quote and bracket off both ends of a name, also the bracket that belongs to it, so they didn't find the column.
   A column called `by` was found in the word BY of SQL.
 - Fix: `unquote` in `_select_items.py` takes off one pair of quotes, and `read_column_name` leaves out the words of SQL.
+  SQLite takes some of them, such as `end` and `with`, as a column without quotes, so the word before tells which one it is.
 - Avoid: `strip` with a set of signs takes off as many as there are.
   Read a quoted name with one function, and test names with quotes and brackets.
 - Locked by: `tests/unit/tools/test_names_of_columns.py`.
@@ -9520,7 +9521,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   Without one, `to_number` took the text for a number of SQLite, which has a point before the decimals.
 - Fix: `AmountReader.learn` also notes that a text can be read in two ways, and then the question has to say which sign is before the decimals.
   If another column of the file has 1.200,50, that tells it, also in a file with commas or tabs between the cells.
-- Avoid: "Not known" is a third state.
+  These texts are kept apart from those of the columns that tell, because the same 1.200 can be in both.
+- Avoid: "Not known" is a third state, and no conflict either.
   Keep it, instead of leaving out the note, or a default takes its place.
 - Locked by: `tests/unit/tools/test_unclear_amounts.py`.
 

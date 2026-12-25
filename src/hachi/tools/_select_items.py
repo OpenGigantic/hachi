@@ -30,11 +30,18 @@ _WORDS_THAT_ARE_NO_NAMES = frozenset({"end", "null", "true", "false"})
 _SORTERS = frozenset({"order", "group"})
 _OPERATORS = frozenset({"union", "except", "intersect"})
 _WORDS_OF_AN_ORDER = frozenset({"by", "asc", "desc", "nulls", "first", "last"})
-_WORDS_OF_SQL = frozenset(
-    {"select", "from", "where", "group", "order", "by", "having", "limit", "offset", "as", "on"}
-    | {"case", "when", "then", "else", "end", "and", "or", "not", "is", "in", "between", "like"}
-    | {"glob", "asc", "desc", "nulls", "over", "partition", "with", "union", "join", "distinct"}
+_NEVER_A_NAME = frozenset(  # SQLite takes these as a name only in quotes.
+    {"select", "from", "where", "group", "order", "having", "limit", "as", "on", "case", "when"}
+    | {"then", "else", "and", "or", "not", "is", "in", "between", "union", "join", "distinct"}
 )
+# These can be a column without quotes. Then they are where a value begins, and not behind one.
+_ALSO_A_NAME = frozenset(
+    {"by", "end", "offset", "like", "glob", "asc", "desc", "nulls", "over", "partition", "with"}
+)
+_BEFORE_A_VALUE = frozenset("(,.=<>!+-*/%|") | {
+    *("select", "distinct", "by", "where", "and", "or", "not", "case", "when", "then", "else"),
+    *("having", "between", "on", "in", "like", "glob", "is"),
+}
 _NUMBER_MAKERS = frozenset({"to_number", "sum", "avg", "total", "count", "abs", "round", "length"})
 _CALCULATES = frozenset("+-*/%")
 _TO_A_NUMBER = re.compile(r"\bas\s+(?:int|real|num|dec|float|double)[^()]*\)$", re.IGNORECASE)
@@ -243,12 +250,18 @@ def unquote(name: str) -> str:
     return name[1:-1] if name[:1] == "[" and name[-1:] == "]" else name
 
 
-def read_column_name(word: str) -> str:
+def read_column_name(word: str, before: str, after: str) -> str:
     """Return the name in a word of a question in lower case, or nothing for a word of SQL.
 
-    A column can be called ``by`` too, but then a question has it in quotes.
+    Args:
+        word: The word.
+        before: The word in front of it, in lower case.
+        after: The one behind it.
     """
-    return "" if word.lower() in _WORDS_OF_SQL else _read_name(word)
+    text = word.lower()
+    if text in _NEVER_A_NAME or (text in _ALSO_A_NAME and before not in _BEFORE_A_VALUE):
+        return ""
+    return "" if text == "partition" and after == "by" else _read_name(word)
 
 
 def _read_name(name: str) -> str:

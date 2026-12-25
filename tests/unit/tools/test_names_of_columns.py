@@ -46,3 +46,18 @@ def test_an_order_by_amounts_works_under_any_name(ask: Ask, name: str) -> None:
     assert ask(table, f"SELECT {column} FROM data ORDER BY {column} DESC LIMIT 1") == "2,000.00"
     totals = f"SELECT grp, SUM(to_number({column})) AS s FROM data GROUP BY grp ORDER BY s DESC"
     assert ask(table, totals) == "A | 2150.5 / B | 2080"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["by", "end", "offset", "like", "glob", "asc", "desc", "nulls", "over", "partition", "with"],
+)
+def test_a_word_of_sql_can_be_a_column_without_quotes(ask: Ask, name: str) -> None:
+    """SQLite takes ``SUM(end)`` and ``ORDER BY by``, so the amounts there are looked at too."""
+    table, _ = _write(name)
+
+    assert f"Use to_number({name})" in ask(table, f"SELECT SUM({name}) FROM data")
+    assert ask(table, f"SELECT SUM(to_number({name})) FROM data") == "4230.5"
+    assert ask(table, f"SELECT {name} FROM data ORDER BY {name} DESC LIMIT 1") == "2,000.00"
+    kinds = f"CASE WHEN to_number({name}) > 900 THEN 1 ELSE 0 END"
+    assert ask(table, f"SELECT SUM({kinds}) FROM data") == "3"

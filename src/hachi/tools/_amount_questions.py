@@ -193,7 +193,9 @@ def _find_places(sql: str, names: _Names) -> Iterator[Place]:
             brackets.append(_open_bracket(texts, number, bracket, names))
         elif word == ")" and len(brackets) > 1:
             brackets.pop()
-        elif read_column_name(word) in names.wanted and texts[number + 1] not in ("(", "."):
+        elif read_column_name(word, *texts[number - 1 : number + 2 : 2]) in names.wanted and texts[
+            number + 1
+        ] not in ("(", "."):
             first = number
             while texts[first - 1] == ".":
                 first -= 2

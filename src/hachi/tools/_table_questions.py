@@ -63,7 +63,9 @@ _PART_IS_TEXT = (
 )
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
 _SORTS_UP = re.compile(r"\border\s+by\s+to_number\([^()]*\)(?!\s*(?:desc|nulls)\b)", re.IGNORECASE)
-_KEEPS_WORDS = re.compile(r"\b(?:coalesce|ifnull)\s*\(\s*to_number\b", re.IGNORECASE)
+_KEEPS_WORDS = re.compile(
+    r"\b(?:coalesce|ifnull)\s*\(\s*to_number\s*\(([^(),]+)\)\s*,\s*\1\s*\)", re.IGNORECASE
+)
 _QUOTED = re.compile(r"'([^']*)'")
 _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)

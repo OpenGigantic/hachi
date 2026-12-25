@@ -147,6 +147,14 @@ def _has_comma(as_point: float, as_comma: float) -> bool:
     return abs(as_point) > abs(as_comma)
 
 
+def _divides_thousands(cell: str, decimal: Sign | None) -> bool:
+    """Return whether ``1.200`` is 1200, if *decimal* is before the decimals elsewhere."""
+    as_point, as_comma = _read_both_ways(cell)
+    if decimal is None or as_point is None or as_comma is None:
+        return False
+    return _has_comma(as_point, as_comma) == (decimal == ".")
+
+
 @dataclass(slots=True)
 class AmountFinder:
     """Finds out from the amounts of a column how it writes them.
@@ -273,6 +281,7 @@ class AmountReader:
         self._units: dict[str, tuple[str, list[Unit]]] = {}  # Each column and its units.
         self._seen: set[Unit] = set()  # Those of the amounts that became numbers.
         self._known: dict[str, float | None] = {}  # What can be read in two ways, by its column.
+        self._undecided: set[str] = set()  # The same, but in columns that don't tell.
         self._decimals: set[Sign] = set()
         self._places: dict[str, _Place] = {}
 
@@ -290,7 +299,10 @@ class AmountReader:
         as_point, as_comma = _read_both_ways(cell)
         if as_point is None or as_comma is None or as_point == as_comma:
             return
-        value: float | None = as_point if decimal == "." else as_comma if decimal else None
+        if not decimal:
+            self._undecided.add(cell)
+            return
+        value = as_point if decimal == "." else as_comma
         if self._known.setdefault(cell, value) != value:
             self._known[cell] = None
             self.has_conflicts = True
@@ -422,11 +434,13 @@ class AmountReader:
             text: The text.
             is_from_question: Whether it can be a number that SQLite made a text to compare it.
         """
-        if text in self._known:
-            if self._known[text] is None:
-                self._note_unclear(text)
-            return self._known[text]
         decimal = next(iter(self._decimals)) if len(self._decimals) == 1 else None
+        is_undecided = text in self._undecided and not _divides_thousands(text, decimal)
+        if text in self._known or is_undecided:
+            value = self._known.get(text)
+            if value is None:
+                self._note_unclear(text)
+            return value
         is_written = decimal == "," and (not is_from_question or text in self.quoted)
         if NUMBER.fullmatch(text) and not is_written:
             return float(text)

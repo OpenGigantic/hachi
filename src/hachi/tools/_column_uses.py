@@ -137,13 +137,18 @@ class _Reader:
     def _find_columns(self, word: str, number: int) -> frozenset[str]:
         """Return the columns in a name, or in what a word of an ``ORDER BY`` stands for."""
         place = self._found[number - 1].start()
-        words = [word] if self._words[number + 1] != "(" else []
+        before, after = self._words[number - 1], self._words[number + 1]
+        names = [read_column_name(word, before, after)] if after != "(" else []
         if self._is_in_order[-1] and place in self._ordered:
-            words = WORD.findall(self._sql[slice(*self._ordered[place])])
+            words = WORD.findall(self._sql[slice(*self._ordered[place])].lower())
+            around = ["", *words, ""]
+            names = [
+                read_column_name(each, around[place], around[place + 2])
+                for place, each in enumerate(words)
+            ]
         elif self._is_in_order[-1] and self._is_unknown(word, number):
             return frozenset().union(*self._meanings.values())
-        found = (self._meanings.get(read_column_name(each), frozenset()) for each in words)
-        return frozenset().union(*found)
+        return frozenset().union(*(self._meanings.get(name, frozenset()) for name in names))
 
     def _is_unknown(self, word: str, number: int) -> bool:
         """Return whether nothing tells what a word of an ``ORDER BY`` stands for.

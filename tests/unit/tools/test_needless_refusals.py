@@ -136,6 +136,8 @@ def test_a_number_written_in_two_ways_is_one_group_and_keeps_the_words(ask: Ask)
     assert f"Use {advice}, which keeps words such as 'S'" in refused
     by_number = f"SELECT {advice} AS s, COUNT(*) FROM data GROUP BY s"
     assert ask(table, by_number) == "1 | 3 / 2 | 1 / S | 2"
+    without_words = "SELECT AVG(COALESCE(to_number(size), 0)) FROM data"
+    assert "found no number in 'S'" in ask(table, without_words)
 
 
 def test_a_quick_question_is_not_refused_because_its_check_is_slow(ask: Ask) -> None:

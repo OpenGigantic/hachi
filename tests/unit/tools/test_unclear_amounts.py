@@ -62,3 +62,23 @@ def test_decimals_of_an_english_file_stay_decimals(ask: Ask) -> None:
     table = "name,volume,price\nA,3.500,12.50\nB,1.250,9.99\n"
 
     assert ask(table, "SELECT SUM(volume) FROM data") == "4.75"
+
+
+def test_a_column_that_does_not_tell_makes_no_other_one_unclear(ask: Ask) -> None:
+    """``1.200 €`` is in both files, and only the first one has decimals too."""
+    clear, unclear = 'id,rent\n1,1.200 €\n2,"2.500,50 €"\n', "id,pay\n1,1.200 €\n2,4.200 €\n"
+    asked = 'SELECT {} FROM data JOIN "b.csv" b ON b.id = data.id'
+
+    assert ask(clear, asked.format("SUM(to_number(rent))"), b=unclear) == "3700.5"
+    assert ask(clear, asked.format("MAX(rent)"), b=unclear) == "2.500,50 €"
+    assert ask(unclear, asked.format("SUM(to_number(rent))"), b=clear) == "3700.5"
+    assert ask(clear, asked.format("SUM(to_number(pay))"), b=unclear) == "5400"
+
+
+def test_the_decimal_point_of_another_column_does_not_settle_it(ask: Ask) -> None:
+    table = 'id,price,rent\n1,"1,200.50",1.200 €\n2,"2,500.00",4.200 €\n'
+
+    assert "Use to_number(..., ',') if '1.200 €' is 1200" in ask(
+        table, "SELECT SUM(to_number(rent)) FROM data"
+    )
+    assert ask(table, "SELECT SUM(to_number(price)) FROM data") == "3700.5"
