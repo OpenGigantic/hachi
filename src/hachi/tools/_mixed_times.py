@@ -6,6 +6,7 @@ numbers they are 45 and 0.75, so nobody can add them up before the question says
 
 from __future__ import annotations
 
+import re
 from statistics import median
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -16,6 +17,7 @@ from hachi.tools._units import HOUR
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+_PAST = re.compile(r"\.[0-5][0-9]$")  # In 7.45, but not in 7.5 and 7.75.
 _TIMES_AS_LARGE = 6  # Between 1, for 8 beside 7:30, and 60, for 45 beside 0:45.
 
 
@@ -67,6 +69,11 @@ def find_unlike_number(cells: Iterable[str], numbers: Iterable[str]) -> UnlikeNu
     is_open = {cell: whole.is_open for cell in times if (whole := read_whole(cell))}
     time = max(times, key=lambda cell: is_open.get(cell, False))
     return UnlikeNumber(max(sizes, key=lambda number: sizes[number]), time)
+
+
+def have_decimal_hours(numbers: Iterable[str]) -> bool:
+    """Return whether one of the numbers beside times can't be a time, such as 7.5 and 7.75."""
+    return any("." in number and not _PAST.search(number) for number in numbers)
 
 
 def _find_hours(cell: str) -> float:

@@ -44,6 +44,8 @@ class AmountFinder:
         open_clock: The first time that can be hours or minutes, such as ``59:12``.
         has_full_clocks: Whether it has others, such as ``1:02:45`` and ``9:30 AM``.
         unlike: A number that has another unit than the times, such as 45 beside ``0:45``.
+        has_decimal_hours: Whether there are numbers such as 7.5 and 7.75 beside the times, so that
+            7.25 isn't 25 minutes past seven.
         only_point: How many can only be read with a point before the decimals.
         only_comma: How many can only be read with a comma there.
         with_comma: How many are like ``1,200``, which could be 1200 or 1.2.
@@ -67,6 +69,7 @@ class AmountFinder:
     open_clock: str = ""
     has_full_clocks: bool = False
     unlike: UnlikeNumber | None = None
+    has_decimal_hours: bool = False
     only_point: int = 0
     only_comma: int = 0
     with_comma: int = 0

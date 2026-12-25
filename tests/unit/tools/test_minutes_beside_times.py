@@ -108,11 +108,16 @@ def test_numbers_as_large_as_the_times_are_added(
     assert ask(text, "SELECT SUM(to_number(pause)) FROM data") == total
 
 
-def test_decimals_beside_times_stay_decimals(ask: Ask) -> None:
-    """With 'h:mm', 7.25 beside 7:30 was 7 hours and 25 minutes."""
-    text = _write("7.25", "7:30", "8")
-
-    assert ask(text, "SELECT SUM(to_number(pause, 'h:mm')) FROM data") == "22.75"
+@pytest.mark.parametrize(
+    ("cells", "total"),
+    [
+        pytest.param(("7.25", "7:30", "7.75", "8"), "30.5", id="decimals"),
+        pytest.param(("7.15", "7h30", "7.45", "8"), "30.5", id="times with a point"),
+    ],
+)
+def test_decimals_beside_times_stay_decimals(ask: Ask, cells: tuple[str, ...], total: str) -> None:
+    """With 'h:mm', 7.25 beside 7.75 was 7 hours and 25 minutes."""
+    assert ask(_write(*cells), "SELECT SUM(to_number(pause, 'h:mm')) FROM data") == total
 
 
 def test_the_same_time_is_the_same_number(ask: Ask) -> None:

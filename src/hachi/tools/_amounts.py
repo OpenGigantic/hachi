@@ -256,7 +256,7 @@ class AmountReader:
             self._undecided.add(cell)
         elif whole and whole.is_open and writing.has_unclear_times:
             self._undecided.add(cell)
-        elif is_number and not writing.has_other_times:
+        elif is_number and writing.has_decimal_hours:
             self._hours.add(cell)
 
     def learn_plain(self, cell: str, unit: Unit | None) -> None:
@@ -400,11 +400,11 @@ class AmountReader:
             if unit is None and text in self._unlike:
                 self._note_unclear(text, "")
                 return None
-            is_open = unit is None and text not in self._hours
-            unit = unit or (self._beside.get(text) if is_open else wanted)
-            if unit is None:
-                return None if text in self._beside else convert_clock(text, form)
-            return _convert(float(text), unit, wanted)
+            unit = unit or (wanted if text in self._hours else self._beside.get(text, wanted))
+            is_open = not plain and text not in self._hours
+            if is_open and (unit is None or unit == wanted):
+                return convert_clock(text, form) if unit else None
+            return _convert(float(text), unit or wanted, wanted)
         clock = convert_clock(text, form)
         unit = self.find_unit_of(text)
         is_clock = clock is not None and form == HOURS_FIRST  # 7.30 h can be half past seven.

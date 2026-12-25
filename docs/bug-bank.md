@@ -10272,3 +10272,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `AmountReader.learn_plain` notes the unit that all other amounts of the column have, and the number is converted from it.
 - Avoid: If a value gets its meaning from its column, note that while the column is read.
 - Locked by: `test_a_number_without_a_unit_has_that_of_its_column` in `tests/unit/tools/test_minutes_beside_times.py`.
+
+### BB-974: The highest version of Python was 3.9 again
+
+- Symptom: In a column `python` with 3.9, 3.10, 3.8, 3.11.2, and 3.12, `MAX` gave 3.9.
+  In a bill of quantities, `OZ = '1.10'` also found 1.1, and a list from 0.1 to 1.10 below `Section` was sorted as numbers.
+- Root cause: The fix of BB-969 asked for two points in half of the cells, and took any cell below 1 as a sign of numbers.
+  Of 1,461 random columns of versions, 1,237 were taken for numbers or texts.
+  The tests of BB-969 looked for a remark in a text that never holds it, so they passed on the wrong code, too.
+- Fix: One cell with two points is enough again, unless the others look like prices or the name is a measure.
+  A 1.10 beside a 1.9 in a column that rises from place to place is a sign of a list, also below 1.
+- Avoid: Before you tighten a rule, count on random columns of both kinds how often it is right.
+  See each new test fail for the reason that its name gives.
+- Locked by: `test_one_odd_cell_makes_no_versions` and `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.

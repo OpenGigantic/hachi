@@ -22,7 +22,7 @@ from hachi.tools._amounts import (
 from hachi.tools._dates import DateFinder
 from hachi.tools._dotted_numbers import DottedFinder, names_a_version
 from hachi.tools._lines_above import ROWS_TO_LOOK_AT, count_lines_above, find_given_separator
-from hachi.tools._mixed_times import find_unlike_number
+from hachi.tools._mixed_times import find_unlike_number, have_decimal_hours
 from hachi.tools._pointed_clocks import PointedClockFinder, find_pointed_clocks
 from hachi.tools._units import describe_conversion
 
@@ -486,6 +486,7 @@ def _look_at_times(table: Table) -> None:
             cells = [row.cells[place].strip() for row in table.rows()]
             numbers = [cell for cell in cells if NUMBER.fullmatch(cell)]
             column.writing.unlike = find_unlike_number(cells, numbers)
+            column.writing.has_decimal_hours = have_decimal_hours(numbers)
 
 
 def _find_lines_above(table: Table) -> list[str]:
