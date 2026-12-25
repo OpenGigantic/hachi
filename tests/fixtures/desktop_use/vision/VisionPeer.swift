@@ -839,6 +839,9 @@ struct VisionPeer {
         session.startPhysicalMonitor()
         if enableOverlay || enableOrb {
             session.overlay.enable(showAuroraOrb: enableOrb)
+            session.overlay.onUserResumeRequested = {
+                session.releaseInput()
+            }
             session.overlay.onUserStopRequested = {
                 session.releaseInput()
             }

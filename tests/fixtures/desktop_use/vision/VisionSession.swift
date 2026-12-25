@@ -300,6 +300,38 @@ private func axStringAttr(_ element: AXUIElement, _ attr: CFString) -> String? {
     return value as? String
 }
 
+/// Raises the specific window of a multi-window app matching `windowID`'s CG bounds (BB-362).
+private func raiseAXWindowMatchingBounds(axApp: AXUIElement, windowID: CGWindowID) {
+    guard let targetRect = currentCGWindowBounds(windowID: windowID) else { return }
+    var windowsRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+          let axWindows = windowsRef as? [AXUIElement]
+    else { return }
+    for win in axWindows {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posVal = posRef, let sizeVal = sizeRef,
+              CFGetTypeID(posVal) == AXValueGetTypeID(),
+              CFGetTypeID(sizeVal) == AXValueGetTypeID()
+        else { continue }
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        AXValueGetValue(posVal as! AXValue, .cgPoint, &pt)
+        AXValueGetValue(sizeVal as! AXValue, .cgSize, &sz)
+        if abs(pt.x - targetRect.origin.x) <= 4.0 &&
+           abs(pt.y - targetRect.origin.y) <= 4.0 &&
+           abs(sz.width - targetRect.width) <= 4.0 &&
+           abs(sz.height - targetRect.height) <= 4.0
+        {
+            _ = AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+            return
+        }
+    }
+}
+
 @MainActor
 final class VisionDesktopSession {
     private(set) var pid: pid_t
@@ -372,6 +404,7 @@ final class VisionDesktopSession {
         if AXIsProcessTrusted() {
             let axApp = AXUIElementCreateApplication(newPID)
             _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            raiseAXWindowMatchingBounds(axApp: axApp, windowID: newWindowID)
         }
         let deadline = DispatchTime.now().uptimeNanoseconds + 2_500_000_000
         while DispatchTime.now().uptimeNanoseconds < deadline {
@@ -1008,12 +1041,38 @@ final class VisionDesktopSession {
         let deadline = DispatchTime.now().uptimeNanoseconds + 6_000_000_000
         while DispatchTime.now().uptimeNanoseconds < deadline {
             if let win = listVisibleAppWindows(ownerContains: nil).first(where: { $0.pid == launchedPID }) {
-                try await switchTarget(pid: win.pid, windowID: CGWindowID(win.windowId))
-                return win
+                let wid = CGWindowID(win.windowId)
+                try await switchTarget(pid: win.pid, windowID: wid)
+                let settledBounds = await waitForStableWindowBounds(windowID: wid, timeoutMs: 650)
+                return WindowSummary(
+                    pid: win.pid,
+                    windowId: win.windowId,
+                    owner: win.owner,
+                    title: win.title,
+                    bounds: settledBounds ?? win.bounds
+                )
             }
             try await Task.sleep(nanoseconds: 40_000_000)
         }
         throw VisionRefusal.wrongWindow
+    }
+
+    /// Waits until two consecutive bounds samples match so macOS open/resize animations
+    /// do not trip DisplayFrameFence right after launch_app (BB-361).
+    private func waitForStableWindowBounds(windowID: CGWindowID, timeoutMs: Int) async -> WindowRect? {
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+        var previous: WindowRect?
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            if let rect = currentCGWindowBounds(windowID: windowID) {
+                let current = WindowRect(cgRect: rect)
+                if let prev = previous, prev == current {
+                    return current
+                }
+                previous = current
+            }
+            try? await Task.sleep(nanoseconds: 85_000_000)
+        }
+        return previous
     }
 
     /// Captures a high-resolution native Retina crop of a sub-region in the active observation.

@@ -328,9 +328,11 @@ private final class ClickReticleView: NSView {
 @MainActor
 private final class StatusBarMenuTarget: NSObject {
     var onToggleOrb: (() -> Void)?
+    var onResume: (() -> Void)?
     var onStop: (() -> Void)?
 
     @objc func toggleOrb() { onToggleOrb?() }
+    @objc func resumeSession() { onResume?() }
     @objc func stopSession() { onStop?() }
 }
 
@@ -348,6 +350,7 @@ final class VisionOverlayHUD {
     private var enabled = false
     private var orbVisible = false
     private(set) var currentState: HachiOrbState = .idle
+    var onUserResumeRequested: (() -> Void)?
     var onUserStopRequested: (() -> Void)?
 
     func enable(label: String = "Hachi Vision · Armed (Esc×2 to stop)", showAuroraOrb: Bool = false) {
@@ -414,6 +417,10 @@ final class VisionOverlayHUD {
             item.button?.toolTip = "Hachi Desktop & Voice"
             let target = StatusBarMenuTarget()
             target.onToggleOrb = { [weak self] in self?.toggleAuroraOrb() }
+            target.onResume = { [weak self] in
+                self?.setState(.idle, caption: "Resumed")
+                self?.onUserResumeRequested?()
+            }
             target.onStop = { [weak self] in
                 self?.setState(.stopped, caption: "Stopped by menu")
                 self?.onUserStopRequested?()
@@ -426,6 +433,13 @@ final class VisionOverlayHUD {
             )
             toggleItem.target = target
             menu.addItem(toggleItem)
+            let resumeItem = NSMenuItem(
+                title: "Resume Desktop Session",
+                action: #selector(StatusBarMenuTarget.resumeSession),
+                keyEquivalent: ""
+            )
+            resumeItem.target = target
+            menu.addItem(resumeItem)
             let stopItem = NSMenuItem(
                 title: "Stop Desktop Session",
                 action: #selector(StatusBarMenuTarget.stopSession),
