@@ -11,11 +11,19 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
+import pytest
+
 from scripts.verify_dist import verify_dist_dir, verify_sdist, verify_wheel
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 HASHED_ASSET = "assets/index-B0a1C2d3.js"
+NATIVE_MARKERS = (
+    "native/Cargo.toml",
+    "native/Cargo.lock",
+    "native/pyproject.toml",
+    "native/rust-toolchain.toml",
+)
 
 
 def _build_fake_wheel(
@@ -50,7 +58,12 @@ def _build_fake_wheel(
 
 
 def _build_fake_sdist(
-    dest: Path, *, empty: bool = False, webui: bool = True, asset_name: str = HASHED_ASSET
+    dest: Path,
+    *,
+    empty: bool = False,
+    webui: bool = True,
+    asset_name: str = HASHED_ASSET,
+    extra_member: str | None = None,
 ) -> Path:
     sdist = dest / "hachi_og-0.1.0.tar.gz"
     with tarfile.open(sdist, "w:gz") as tf:
@@ -71,6 +84,8 @@ def _build_fake_sdist(
                 info = tarfile.TarInfo(f"hachi_og-0.1.0/{name}")
                 info.size = len(data)
                 tf.addfile(info, BytesIO(data))
+        if extra_member is not None:
+            tf.addfile(tarfile.TarInfo(f"hachi_og-0.1.0/{extra_member}"))
     return sdist
 
 
@@ -106,6 +121,15 @@ def test_verify_wheel_accepts_the_bundled_web_ui(tmp_path: Path) -> None:
     assert verify_wheel(whl) == []
 
 
+@pytest.mark.parametrize("marker", NATIVE_MARKERS)
+def test_verify_wheel_rejects_a_native_project_marker(tmp_path: Path, marker: str) -> None:
+    whl = _build_fake_wheel(tmp_path)
+    with zipfile.ZipFile(whl, "a") as zf:
+        zf.writestr(marker, "")
+
+    assert verify_wheel(whl) == [f"{whl.name}: leaked native Rust project marker {marker}"]
+
+
 def test_verify_sdist_rejects_a_missing_web_ui(tmp_path: Path) -> None:
     """The wheel built from the sdist takes the UI from it, so the sdist needs it too."""
     sdist = _build_fake_sdist(tmp_path, webui=False)
@@ -119,9 +143,17 @@ def test_verify_sdist_rejects_a_web_ui_without_a_hashed_asset(tmp_path: Path) ->
     assert any("no hashed asset" in e for e in errors)
 
 
+@pytest.mark.parametrize("marker", NATIVE_MARKERS)
+def test_verify_sdist_rejects_a_native_project_marker(tmp_path: Path, marker: str) -> None:
+    sdist = _build_fake_sdist(tmp_path, extra_member=marker)
+    member = f"hachi_og-0.1.0/{marker}"
+
+    assert verify_sdist(sdist) == [f"{sdist.name}: leaked native Rust project marker {member}"]
+
+
 def test_verify_dist_dir_passes_for_healthy_artifacts(tmp_path: Path) -> None:
     _build_fake_wheel(tmp_path, empty=False)
-    _build_fake_sdist(tmp_path, empty=False)
+    _build_fake_sdist(tmp_path, extra_member="pyproject.toml")
     assert verify_dist_dir(tmp_path) == []
 
 
@@ -155,3 +187,38 @@ def test_the_wheel_bundles_the_web_ui_from_frontend_dist() -> None:
     assert "[tool.hatch.build.hooks.custom]" in pyproject
     assert 'path = "hatch_build.py"' in pyproject
     assert "hachi/webui/dist" in hook
+
+
+def test_host_artifacts_exclude_the_native_project() -> None:
+    """The host wheel and sdist stay independent of the optional Rust build."""
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    build_section = pyproject.split("[tool.hatch.build]", 1)[1].split(
+        "[tool.hatch.build.targets.wheel]", 1
+    )[0]
+    assert '"/native"' in build_section
+
+
+def test_native_project_pins_the_toolchain_and_bindings() -> None:
+    """The native wheel builds with the reviewed compiler, PyO3, and maturin versions."""
+    cargo = (REPO_ROOT / "native" / "Cargo.toml").read_text(encoding="utf-8")
+    lock = (REPO_ROOT / "native" / "Cargo.lock").read_text(encoding="utf-8")
+    pyproject = (REPO_ROOT / "native" / "pyproject.toml").read_text(encoding="utf-8")
+    toolchain = (REPO_ROOT / "native" / "rust-toolchain.toml").read_text(encoding="utf-8")
+    assert 'version = "=0.28.3"' in cargo
+    assert 'features = ["abi3-py311"]' in cargo
+    assert 'requires = ["maturin==1.12.6"]' in pyproject
+    assert 'channel = "1.98.1"' in toolchain
+    assert 'name = "pyo3"\nversion = "0.28.3"' in lock
+
+
+def test_ci_builds_and_verifies_host_and_native_distributions() -> None:
+    """CI verifies clean installs of both wheels on each supported interpreter."""
+    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "host-dist:" in text
+    assert "native-wheel:" in text
+    assert "scripts/verify_dist.py dist" in text
+    assert "uvx --from maturin==1.12.6 maturin build" in text
+    assert "uv python install 3.11 3.12 3.13 3.14" in text
+    assert "scripts/verify_native.py --product" in text
+    assert "scripts/verify_native.py --native --product" in text
+    assert "needs.native-wheel.result == 'success'" in text

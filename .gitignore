@@ -12,6 +12,9 @@ build/
 *.whl
 .eggs/
 
+# Local Rust build output is not source.
+/native/target/
+
 # ==========================================
 # Virtual Environments
 # ==========================================

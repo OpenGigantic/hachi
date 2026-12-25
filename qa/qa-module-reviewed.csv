@@ -402,6 +402,7 @@ tests/unit/og_engine/test_engine_passes.py,Agent Orchestration
 tests/unit/og_engine/test_parse_node_blocks.py,Agent Orchestration
 tests/unit/og_engine/test_search_order.py,Search & Retrieval
 tests/unit/og_engine/test_serialize_blocks.py,Agent Orchestration
+tests/unit/scripts/test_verify_native.py,QA Infrastructure
 tests/unit/test_sdk_imports.py,API & Gateway
 tests/unit/tools/test_delegation_log.py,Agent Orchestration
 tests/unit/tools/test_keyword_memory_tools.py,Memory & Context
