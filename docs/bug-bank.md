@@ -11057,3 +11057,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   `to_number` gives the number of the cell only if the question uses no column with several units without a function.
 - Avoid: A check that gives up has to be as rare as a check that is wrong, so count how often it does.
 - Locked by: `tests/unit/tools/test_one_number_in_two_columns.py`.
+
+### BB-1056: An inch sign in the name of a column switched checks off
+
+- Symptom: `WHERE VAT > 0.15 AND [Size (")] > 20` answered, although 20% is 20 here and not 0.2.
+- Root cause: BB-1041 left out the quotes in texts and comments, but not the one in a name in square brackets or backticks.
+- Fix: A quote in such a name doesn't count.
+- Avoid: SQLite has four ways to quote, so a pattern for quotes needs each of them.
+- Locked by: `test_an_inch_sign_in_a_name_leaves_the_checks_on` in `tests/unit/tools/test_inch_signs.py`.
