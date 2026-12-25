@@ -689,3 +689,4 @@ tests/unit/tools/test_empty_cells_first.py,Files & Workspace
 tests/unit/tools/test_words_for_no_value.py,Files & Workspace
 tests/unit/tools/test_units_of_many_languages.py,Files & Workspace
 tests/unit/tools/test_odd_cells_among_numbers.py,Files & Workspace
+tests/unit/tools/test_months_in_questions.py,Files & Workspace

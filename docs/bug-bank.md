@@ -9863,3 +9863,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `m2`, `m3`, `km2`, and `sq ft` are read like `m²`, `m³`, `km²`, and `ft²`.
 - Avoid: Try units as people type them, not as a standard writes them.
 - Locked by: `test_the_amounts_of_many_languages_are_read` in `tests/unit/tools/test_units_of_many_languages.py`.
+
+### BB-935: A question for the month 2026-03 was sent back
+
+- Symptom: `strftime('%Y-%m', to_date(due)) = '2026-03'` was refused with the advice to write `'2026-03-01'`, which finds nothing.
+  That is the most natural way to ask for a month.
+- Root cause: Since BB-918, `2026-03` counts as a date, the first day of the month.
+  The check took each date beside `strftime` for a whole day.
+- Fix: Beside `'%Y-%m'`, a date in the question is compared by its month, so `2026-03` is right and `03/2026` is sent back.
+- Avoid: Follow each advice literally in a test, with the question that a person would ask most often.
+- Locked by: `test_a_month_is_compared_with_a_month` and `test_a_month_in_another_form_is_not_overlooked` in `tests/unit/tools/test_months_in_questions.py`.

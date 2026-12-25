@@ -25,7 +25,7 @@ from hachi.tools._select_items import WORD, asks_for_all_columns
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable, Collection, Iterator, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from hachi.tools._amounts import Value
     from hachi.tools._column_uses import Meanings, Uses
@@ -57,11 +57,13 @@ class _OtherForm(NamedTuple):
         text: The date.
         day: What to write instead, in quotes. That is one of two if it can be two days.
         columns: What it is compared with, unless a function reads that as a date.
+        length: How many letters of the day are compared, or None for all. ``'%Y-%m'`` gives seven.
     """
 
     text: str
     day: str
     columns: frozenset[str]
+    length: int | None = None
 
 
 def find_misread_dates(
@@ -94,7 +96,11 @@ def find_misread_dates(
         return check.is_same(db, other)
 
     # What the question looks at as a text, such as LIKE '%2026', stays as it is.
-    places = {place for place, text in texts.items() if text.columns.isdisjoint(uses.as_texts)}
+    places = {
+        place: text.length
+        for place, text in texts.items()
+        if text.columns.isdisjoint(uses.as_texts)
+    }
     is_open = any(column.dates.is_open for column in columns)
     is_open = is_open or any(_OR in text.day for text in texts.values())
     orders = _find_orders(finding.sql) if is_open else (None,)
@@ -146,12 +152,14 @@ def _find_other_forms(sql: str, dates: DateReader, meanings: Meanings) -> dict[i
     for each in read_quoted_texts(sql):
         text = each.text
         orders = (None,) if dates.find_date(text) else (DAY_FIRST, MONTH_FIRST)
-        days = [dates.find_date(text, order) for order in orders]
+        is_month = each.function == "strftime" and each.form.lower() == "%y-%m"
+        length = len("2026-02") if is_month else None
+        days = [dates.find_date(text, order)[:length] for order in orders]
         if days[0] and text not in days and _is_beside_a_date(each, meanings):
             is_text = each.function not in _READS_DATES and each.inside not in _READS_DATES
             columns = meanings.get(each.name, frozenset()) if is_text else frozenset()
             day = _OR.join(f"'{day}'" for day in days)
-            found[each.found.start()] = _OtherForm(text, day, columns)
+            found[each.found.start()] = _OtherForm(text, day, columns, length)
     return found
 
 
@@ -183,7 +191,7 @@ class _Check:
     """Compares the answer of a question with that on a copy whose dates can be sorted."""
 
     def __init__(
-        self, finding: Finding, uses: Uses, order: Order | None, *, places: Collection[int]
+        self, finding: Finding, uses: Uses, order: Order | None, *, places: Mapping[int, int | None]
     ) -> None:
         """Take the question, and how to read its dates.
 
@@ -191,7 +199,8 @@ class _Check:
             finding: The question.
             uses: What it does with the columns of dates.
             order: What comes first in dates that can be two days.
-            places: Where the question has dates in another form.
+            places: Where the question has dates in another form, and how many letters of the day
+                it compares, or None for all.
         """
         self._sql = finding.sql
         self._dates = finding.dates
@@ -250,7 +259,8 @@ class _Check:
         parts, done = [], 0
         for found in WORD.finditer(sql):
             if found.start() in self._places:
-                parts += [sql[done : found.start()], f"'{self._write_text(found[0][1:-1])}'"]
+                day = self._write_text(found[0][1:-1])[: self._places[found.start()]]
+                parts += [sql[done : found.start()], f"'{day}'"]
                 done = found.end()
         return "".join([*parts, sql[done:]])
 
