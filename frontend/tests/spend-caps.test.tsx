@@ -1,4 +1,4 @@
-// BB-349: what the web UI says about spend caps, against a gateway that stores them.
+// BB-1349: what the web UI says about spend caps, against a gateway that stores them.
 
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -119,7 +119,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Sidebar: today's spend (BB-349)", () => {
+describe("Sidebar: today's spend (BB-1349)", () => {
   it('says there is no daily cap when none is set', async () => {
     await openSidebar();
 
@@ -164,7 +164,7 @@ describe("Sidebar: today's spend (BB-349)", () => {
   });
 });
 
-describe('Settings: spend caps (BB-349)', () => {
+describe('Settings: spend caps (BB-1349)', () => {
   it('shows that no cap is set', async () => {
     await openSpendSettings();
 
@@ -255,7 +255,7 @@ describe('Settings: spend caps (BB-349)', () => {
   });
 });
 
-describe('Live run spend (BB-349)', () => {
+describe('Live run spend (BB-1349)', () => {
   it.each([
     [null, 'spent $0.00, no per-task cap'],
     [2, 'spent $0.00 of $2.00'],

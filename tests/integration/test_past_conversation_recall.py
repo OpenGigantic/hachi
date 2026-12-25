@@ -86,7 +86,7 @@ def test_a_later_message_recalls_what_an_earlier_conversation_said(
 def test_recall_is_for_the_current_message_not_the_previous_one(
     open_session: OpenSession,
 ) -> None:
-    """BB-363: from the second message on, recall answered the message before."""
+    """BB-1363: from the second message on, recall answered the message before."""
     writer = MemoryWriter(memory_dir=get_hachi_paths().memory_dir)
     writer.write_fact("The user keeps the spare key under the blue pot.")
     writer.write_fact("The user's pancake batter needs buttermilk.")

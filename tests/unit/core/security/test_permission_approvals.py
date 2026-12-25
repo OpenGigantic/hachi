@@ -1,4 +1,4 @@
-"""BB-346: which denials a person can approve, and which none can."""
+"""BB-1346: which denials a person can approve, and which none can."""
 
 from __future__ import annotations
 

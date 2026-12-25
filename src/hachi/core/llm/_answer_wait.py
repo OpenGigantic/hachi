@@ -2,7 +2,7 @@
 
 Before a server has sent anything, silence means that it is down, busy, or at another
 address, so the wait is short and nothing repeats it. Once the server has opened its
-answer, a model may think for minutes before the next word, so the wait is long (BB-356).
+answer, a model may think for minutes before the next word, so the wait is long (BB-1356).
 """
 
 from __future__ import annotations

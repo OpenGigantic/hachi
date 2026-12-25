@@ -1,4 +1,4 @@
-"""BB-352: a tool result with a lone surrogate reaches the model repaired.
+"""BB-1352: a tool result with a lone surrogate reaches the model repaired.
 
 A tool can return one from a file name that isn't valid UTF-8, a PDF, or an MCP server.
 """

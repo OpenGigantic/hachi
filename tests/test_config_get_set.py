@@ -202,7 +202,7 @@ class TestConfigSet:
     @pytest.mark.parametrize("value", ["inf", "-inf", "nan", "1e999", "-0.01"])
     @pytest.mark.parametrize("key", ["session_cost_cap_usd", "limits.max_session_cost_usd"])
     def test_a_cap_that_caps_nothing_is_rejected(self, key: str, value: str) -> None:
-        """BB-348: `inf` and `nan` were saved, and no call can ever cross them."""
+        """BB-1348: `inf` and `nan` were saved, and no call can ever cross them."""
         cfg = _real_cfg()
         with _patch_cfg(cfg), _patch_write() as write:
             result = runner.invoke(app, ["config-set", key, "--", value])

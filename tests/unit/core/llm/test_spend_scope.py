@@ -1,4 +1,4 @@
-"""The daily ledger gets each dollar that a session spends once (BB-368)."""
+"""The daily ledger gets each dollar that a session spends once (BB-1368)."""
 
 from __future__ import annotations
 

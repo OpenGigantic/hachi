@@ -8,7 +8,7 @@ Algorithm:
      if empty: candidates ← default_model for text, else registry.by_capability(cap)
   2. resolve each id → ModelDescriptor via registry
      (A11: unknown ids get a synthetic REASONING descriptor so they're usable);
-     drop models that no configured provider serves (BB-366)
+     drop models that no configured provider serves (BB-1366)
   3. hard-filter: context_window, supports_tools, VISION capability, cost cap
   4. drop models whose provider breaker is OPEN
   5. order survivors: explicit config order wins; else by ``prefer``

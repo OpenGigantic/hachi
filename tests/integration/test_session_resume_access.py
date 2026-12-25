@@ -1,4 +1,4 @@
-"""BB-353: who can resume a session after a restart, and with which permissions."""
+"""BB-1353: who can resume a session after a restart, and with which permissions."""
 
 from __future__ import annotations
 

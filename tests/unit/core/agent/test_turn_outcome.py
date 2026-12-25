@@ -25,7 +25,7 @@ from hachi.core.agent import TurnOutcome, read_ending, turn_outcome
     ],
 )
 def test_reply_says_how_the_turn_ended(reply: str, outcome: TurnOutcome) -> None:
-    """BB-354: ``hachi run`` took every one of these for a finished task."""
+    """BB-1354: ``hachi run`` took every one of these for a finished task."""
     assert turn_outcome(reply) is outcome
 
 

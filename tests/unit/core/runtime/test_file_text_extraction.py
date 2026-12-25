@@ -17,7 +17,7 @@ from hachi.core.storage import FileMetaStore, FilePipeline, LocalStorageProvider
 def test_a_pdf_with_a_lone_surrogate_is_extracted(
     isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BB-352: a PDF's own character map can name one, and the extraction failed."""
+    """BB-1352: a PDF's own character map can name one, and the extraction failed."""
     page = SimpleNamespace(extract_text=lambda: "total \ud800 due")
     fake_pypdf = SimpleNamespace(PdfReader=lambda _data: SimpleNamespace(pages=[page]))
     monkeypatch.setitem(sys.modules, "pypdf", fake_pypdf)

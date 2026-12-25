@@ -1,4 +1,4 @@
-"""BB-358: in the sandbox tier, a session runs only the tools that change nothing.
+"""BB-1358: in the sandbox tier, a session runs only the tools that change nothing.
 
 Each test boots a real session on the permissions file that a sandbox user already has.
 The network is off, so a tool that gets past the tier fails to send instead of sending.

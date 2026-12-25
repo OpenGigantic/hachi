@@ -74,7 +74,7 @@ def build_job_context(
 
     # --- LLM client ---
     # Reconstructed from app config so fact-extraction survives a restart.
-    # Goes to the provider that the conversation used, in any process (BB-350).
+    # Goes to the provider that the conversation used, in any process (BB-1350).
     if _llm_client_factory is not None:
         try:
             ctx.llm_client = _llm_client_factory()

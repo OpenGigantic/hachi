@@ -86,7 +86,7 @@ def test_known_spa_route_collisions(client) -> None:
 
     ``/memory``, ``/skills``, ``/approvals`` and ``/integrations`` are each both a
     frontend page and a REST endpoint. API routes are registered first, so API clients
-    keep their answers. A browser's page load gets the web UI instead (BB-351), which
+    keep their answers. A browser's page load gets the web UI instead (BB-1351), which
     ``tests/integration/test_serve_page_navigation.py`` covers.
     """
     for route in COLLIDED_SPA_ROUTES:

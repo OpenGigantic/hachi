@@ -3575,7 +3575,7 @@ for (const logo of logos) {
 - Avoid: Pass `control_plane`, `_require_auth`, and `_check_session_ownership` to every router that exposes session-scoped state or actions, and offload owner lookups to a worker thread.
 - Locked by: `tests/test_approval_session_ownership.py`.
 
-### BB-346: A guided session refused instead of asking for approval
+### BB-1346: A guided session refused instead of asking for approval
 
 - Symptom: In the guided tier, the web UI and the terminal UI never showed an approval request.
   `GET /approvals` was always empty, and every command or path outside the rules was refused.
@@ -3589,7 +3589,7 @@ for (const logo of logos) {
 - Avoid: Mark a denial that must hold with `PermissionResult.refused`, and make a turn prove that a person is there before it waits for one.
 - Locked by: `tests/integration/test_gateway_approvals.py`, `tests/unit/core/security/test_permission_approvals.py`, `tests/unit/tools/test_terminal_approvals.py`, `tests/unit/gateway/test_session_stream.py`, `frontend/src/lib/data/domains/chat_approvals.test.ts`.
 
-### BB-347: Starting Hachi replaced a hand-written provider with a detected or default one
+### BB-1347: Starting Hachi replaced a hand-written provider with a detected or default one
 
 - Symptom: until the setup wizard had run, `hachi serve`, `hachi gateway`, and the terminal UI rewrote a valid `settings.toml`.
   A working custom endpoint became `anthropic`, or `ollama` when the `ollama` command was on `PATH`, and a `sandbox` tier became `guided`.
@@ -3602,7 +3602,7 @@ for (const logo of logos) {
 - Avoid: Never write over a setting because a separate state file doesn't mention it; read the file you are about to change.
 - Locked by: `tests/unit/cli/test_first_run_setup.py`.
 
-### BB-348: Spending caps were checked after the money was spent, and did nothing for unpriced models
+### BB-1348: Spending caps were checked after the money was spent, and did nothing for unpriced models
 
 - Symptom: With a $0.01 session or daily cap, a $0.105 call ran and its reply came back with no warning.
   With a $0.01 turn cap, the call was paid for and its finished answer was thrown away.
@@ -3626,7 +3626,7 @@ for (const logo of logos) {
   When a limit can't be enforced, say so.
 - Locked by: `tests/unit/core/agent/test_spend_caps.py`, `tests/integration/test_session_spend_caps.py`, `tests/unit/gateway/test_spend_limits_update.py`, `tests/test_config_get_set.py`, `tests/test_setup_engine.py`, `tests/test_cli_wizard.py`.
 
-### BB-349: Both UIs showed a $5.00 daily budget when no cap was set
+### BB-1349: Both UIs showed a $5.00 daily budget when no cap was set
 
 - Symptom: With no spending limit saved, the terminal UI and the web UI showed today's spend "of $5.00", so you looked protected when nothing would stop the spending.
   Changing the per-task cap in the web settings also saved that $5.00 as your real daily cap, and there was no way to remove a cap there.
@@ -3655,7 +3655,7 @@ for (const logo of logos) {
 - Avoid: Enforce both `cwd` and command path arguments in `_terminal_path_guard.py` before running terminal commands, always resolve relative paths against the effective `target_cwd` in both guard and executor, and classify delete subcommand flags as `"delete"`.
 - Locked by: `tests/test_terminal_cwd_security.py::TestTerminalCwdEnforcement`, `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_ls_and_mkdir_resolve_relative_paths_against_cwd_not_process_cwd`, and `tests/test_terminal_cwd_security.py::TestGitPermissionBoundaries::test_denies_git_branch_and_tag_delete_when_allow_delete_false`.
 
-### BB-345: The guided tier ran arbitrary code through allowlisted commands
+### BB-1345: The guided tier ran arbitrary code through allowlisted commands
 
 - Symptom: In the default `guided` tier, an agent wrote a `package.json` in an allowed folder, ran `npm run <script>`, and read a file in `~/.ssh`.
   `npx`, `pip download`, `git grep -O<program>`, and `find -delete` got around the rules the same way, and `git status` ran whatever program the repository's own config named.
@@ -3669,7 +3669,7 @@ for (const logo of logos) {
   List the forms that are safe, and assume the agent wrote every config file the program reads.
 - Locked by: `tests/unit/tools/test_guided_command_execution.py`, `tests/unit/core/security/test_command_policy.py`.
 
-### BB-354: `hachi run` exited 0 when the task wasn't finished
+### BB-1354: `hachi run` exited 0 when the task wasn't finished
 
 - Symptom: `hachi run "<task>"` printed a blank line and exited 0 when the model's server sent a web page or an empty reply.
   It also exited 0 when a spending limit, the step limit, or the model's output limit stopped the task, so a script couldn't tell.
@@ -3682,7 +3682,7 @@ for (const logo of logos) {
 - Avoid: Never treat "no exception" as success: check that a reply arrived and that the turn finished before you report it.
 - Locked by: `tests/integration/test_run_exit_status.py`, `tests/unit/core/agent/test_turn_outcome.py`, `tests/unit/gateway/test_provider_reply_errors.py`.
 
-### BB-355: A damaged database stopped the start with a hint about API keys
+### BB-1355: A damaged database stopped the start with a hint about API keys
 
 - Symptom: With a damaged `sessions.db`, `jobs.db`, or `memory_records.db`, `hachi run` said "file is not a database" and told the user to set an API key.
   The gateway started, said it was ready, and then failed each session.
@@ -3696,7 +3696,7 @@ for (const logo of logos) {
   Move a damaged database together with its `-wal` file, or SQLite applies the old log to the new database.
 - Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_damaged_databases.py`.
 
-### BB-356: A silent model server held a turn for three minutes
+### BB-1356: A silent model server held a turn for three minutes
 
 - Symptom: When the server accepted a request and never answered, a turn took 184 seconds, showed nothing, and ignored Stop.
   With an Anthropic model there was no limit at all.
@@ -3712,7 +3712,7 @@ for (const logo of logos) {
   Never pass `None` as a timeout to mean "the default": read what the library does with it.
 - Locked by: `tests/integration/test_silent_model_server.py`, `tests/unit/cli/test_waiting_notice.py`.
 
-### BB-357: `hachi config-validate` crashed on a bad value and accepted misspelled keys
+### BB-1357: `hachi config-validate` crashed on a bad value and accepted misspelled keys
 
 - Symptom: A bad value ended in a traceback, and `max_sesion_cost_usd` passed as "Config OK", so the user had no spending cap and no sign of it.
   `hachi run` answered a bad value with a hint about API keys, and ran on the defaults when the file couldn't be parsed.
@@ -3730,7 +3730,7 @@ for (const logo of logos) {
 - Symptom: With `max_session_cost_usd = -1` or `inf` in `settings.toml`, Hachi started and spent without a limit.
   A daily cap of -1 did the opposite and stopped every turn.
   A cap in an environment variable that wasn't a number, such as `HACHI_MAX_DAILY_COST_USD=lots`, was dropped without a word.
-- Root cause: The rule for caps (BB-348) ran only where a person enters one: the CLI, the setup, and the web UI.
+- Root cause: The rule for caps (BB-1348) ran only where a person enters one: the CLI, the setup, and the web UI.
   The settings model took any number from the file, and `boot_agent` read the variables with a function that skips what it can't parse.
 - Fix: `LimitsSettings` checks its five caps, and `resolve_enforced_caps` checks the variables with the same two functions.
   Every start calls both, and says which file and key, or which variable, to fix.
@@ -3792,7 +3792,7 @@ for (const logo of logos) {
 
 - Symptom: With a damaged `sessions.db`, `hachi session list` and the other commands that read it ended in a traceback.
   `provider.stream_usage = false` and the whole `[eval_reports]` section did nothing, and Hachi called them unknown.
-- Root cause: Only the commands that start a session checked the databases (BB-355).
+- Root cause: Only the commands that start a session checked the databases (BB-1355).
   The code read both settings by name from a plain dict, and the settings models, which drop what they don't know, had no such fields.
 - Fix: Every command runs inside `naming_damaged_databases` in `src/hachi/cli/damaged_databases.py`, which names the damaged database when the command fails on one.
   `ProviderSettings` has `stream_usage`, and `ResolvedConfig` has `eval_reports`.
@@ -3800,7 +3800,7 @@ for (const logo of logos) {
   Don't add a setting that nothing reads.
 - Locked by: `tests/integration/test_damaged_database_start.py`, `tests/unit/core/test_settings_match_the_code.py`.
 
-### BB-358: The sandbox tier could change files, settings, and connected accounts
+### BB-1358: The sandbox tier could change files, settings, and connected accounts
 
 - Symptom: The `sandbox` tier is documented as read-only, but the agent could write to the allowed folder, and tools that send messages, save skills, add schedules, or change settings ran without a permission check.
 - Root cause: The tier's default, and so every generated `device-permissions.og`, said `allow_write=true`, and values in the file win over the tier's defaults.
@@ -3812,7 +3812,7 @@ for (const logo of logos) {
   When a tier restricts tools, list what may run and refuse the rest, at the one place that runs every tool.
 - Locked by: `tests/unit/core/security/test_read_only_tier.py`, `tests/integration/test_sandbox_tier_session.py`.
 
-### BB-360: Some outside text reached the model without the untrusted-content label
+### BB-1360: Some outside text reached the model without the untrusted-content label
 
 - Symptom: Text from the web, email, MCP servers, and channels was labeled as data, but text that the agent read from a file, a terminal command, or a recording was not.
   Neither was most of what GitHub, GitLab, Slack, Notion, Google, and HTTP integrations from skill files returned, what a Python script printed, or the analysis of an image.
@@ -3892,7 +3892,7 @@ for (const logo of logos) {
   Comparing a value with a default isn't enough to tell whose it is, because the values of two tiers can match, so record what the user set (`user_rules`).
 - Locked by: `tests/integration/test_permission_tier_choice.py::TestTheUsersRulesSurvive`.
 
-### BB-351: Refreshing four web UI pages showed the API's error JSON
+### BB-1351: Refreshing four web UI pages showed the API's error JSON
 
 - Symptom: Under `hachi serve`, opening or refreshing `/approvals`, `/integrations`, `/memory`, or `/skills` in a browser showed the JSON of a 401 instead of the page.
   Moving to those pages inside the UI worked.
@@ -3904,7 +3904,7 @@ for (const logo of logos) {
   List a new page in `PAGE_PATHS`.
 - Locked by: `tests/integration/test_serve_page_navigation.py`.
 
-### BB-352: One message with a lone surrogate broke its session for good
+### BB-1352: One message with a lone surrogate broke its session for good
 
 - Symptom: A message with half of a surrogate pair, such as the JSON text `"\ud800"`, returned 500, and so did every later message in that session.
 - Root cause: Python keeps a lone surrogate in a string, but can't encode it as UTF-8, so the request to the model failed.
@@ -3916,7 +3916,7 @@ for (const logo of logos) {
 - Avoid: Pass text from outside Hachi through `repair_text` before you store it, send it, or return it.
 - Locked by: `tests/integration/test_lone_surrogates.py`, `tests/unit/core/llm/test_well_formed_text.py`, `tests/unit/core/agent/test_tool_result_text.py`, `tests/unit/core/runtime/test_file_text_extraction.py`, `tests/unit/gateway/test_json_text_middleware.py`.
 
-### BB-350: Background model calls ignored the provider the user chose
+### BB-1350: Background model calls ignored the provider the user chose
 
 - Symptom: With `ANTHROPIC_API_KEY` in the environment, fact extraction sent chat text to Anthropic even when the configured provider was a local server.
   Without that key, extraction was skipped for every other provider.
@@ -3933,7 +3933,7 @@ for (const logo of logos) {
   Store with a queued job what it needs to reach the same provider later, without secrets.
 - Locked by: `tests/integration/test_background_model_calls.py`, `tests/unit/core/llm/test_background_client.py`.
 
-### BB-366: Chat and images went to providers the user never configured
+### BB-1366: Chat and images went to providers the user never configured
 
 - Symptom: With a local Ollama server as the provider and `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment, whole chats and images went to OpenAI or Anthropic.
   It happened with `gpt-oss:20b`, with a proxy that offers `claude-haiku-4-5`, with the `default_model` in `settings.example.toml`, and with `auto = true`.
@@ -3950,7 +3950,7 @@ for (const logo of logos) {
   Test routing with real sockets and a decoy for every other provider, because a mocked client can't show where the text went.
 - Locked by: `tests/integration/test_chat_provider.py`, `tests/unit/core/llm/test_serving_provider.py`.
 
-### BB-367: Current Claude models cost $0, and images went to a retired one
+### BB-1367: Current Claude models cost $0, and images went to a retired one
 
 - Symptom: Calls to `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, and other current models counted as $0, so the daily and session cost caps never stopped them.
   With `auto = true`, an image on Anthropic went to `claude-opus-4`, which Anthropic has retired.
@@ -3965,7 +3965,7 @@ for (const logo of logos) {
   The file's order decides where images go, so keep a model that every account can use first.
 - Locked by: `tests/unit/core/llm/test_claude_models.py`, `tests/unit/core/agent/test_spend_caps.py::test_the_estimate_uses_the_price_of_a_long_prompt`.
 
-### BB-368: Background calls were missing from the daily spend and ignored the caps
+### BB-1368: Background calls were missing from the daily spend and ignored the caps
 
 - Symptom: Conversation summaries never appeared in the daily spend, and neither did the title of a session with one turn.
   Titles, summaries, and fact extraction still ran, and were paid for, after a session or daily cap was reached.
@@ -4051,6 +4051,41 @@ for (const logo of logos) {
   When a plan changes the provider kind, have it reset `base_url`, `headers`, `api_key_env`, and `api_key_ref` instead of relying on defaults.
 - Locked by: `tests/unit/cli/test_first_run_provider_menu.py` and `tests/unit/core/test_onboarding_provider_headers.py`.
 
+### BB-370: Sub-agents could create and delete schedules
+
+- Symptom: A sub-agent had `create_schedule` and `delete_schedule`, although scheduling is reserved for the main agent.
+  It could also change the user's profile with `core_save_user_profile_structured`.
+- Root cause: `BLOCKED_TOOL_NAMES` in `src/hachi/tools/delegation_tools.py` holds names as text, and nothing compared them with the registered tools.
+  It listed `schedule_task` and two agent profile tools, which don't exist, and missed the three tools above.
+- Fix: The list has the three missing names and no longer has the two agent profile tools.
+  `schedule_task` stays because an older test requires it, and it is the only name without a tool that the new test accepts.
+- Avoid: Test a list of tool names against the tools of a real session, because a wrong name in a blocklist blocks nothing and raises no error.
+- Locked by: `tests/integration/test_sub_agent_tools.py`.
+
+### BB-378: The web UI kept asking to send a message that had been answered
+
+- Symptom: When a saved session couldn't take a message, the web UI sent the message again in a new one.
+  The reply came, but the chat kept the notice that asks you to send your message again, with a "Retry" button.
+- Root cause: `Conversation.tsx` built its message list again only when a message was added or while one was streaming, and this reply arrives in one piece in a message that is already there.
+  `retriedPromptMessages` also left that message marked as failed.
+- Fix: The list follows the text of its last message, streaming or not, and the reply clears the failed mark.
+- Avoid: When you list what a memoized value depends on, include every way its data changes, not only the common one.
+- Locked by: `frontend/tests/expired-session-reply.test.tsx`.
+
+### BB-379: A provider change emptied every live conversation
+
+- Symptom: After you changed the provider in the settings, the next message of an open conversation was answered without its history.
+  The session list showed the conversation as ended and a new one without an owner next to it.
+  A client that followed the events by number saw no more of them.
+- Root cause: The change starts a new agent for each live session, and `_reload_agents` started it without the session's saved conversation.
+  `carry_session` could hand over the messages, but it kept only those stored as plain text, and Hachi's replies are stored as lists of blocks.
+- Fix: A new agent for a live session carries on in the same row, like one after a restart (BB-1353), and every reload uses `carry_session`.
+  It hands over the replies too, and again before the new agent's first turn, because the old agent can still be answering during the change.
+  `end_session` leaves a row alone that a later agent carries on.
+- Avoid: When you replace an object that holds state, list what it holds and test each part after the change, also with a turn running.
+  Check both sides of a conversation, because a test that counts only the user's messages passes without the replies.
+- Locked by: `tests/integration/test_provider_change.py` and `tests/unit/core/sessions/test_session_links.py`.
+
 ### BB-382: Speech sent text and recordings to OpenAI because its key was in the environment
 
 - Symptom: With Ollama or Anthropic as the provider and `OPENAI_API_KEY` in the environment, `speak_text`, `transcribe_audio`, `transcribe_and_summarize`, and the web chat's voice sent what you wrote or said to OpenAI.
@@ -4059,7 +4094,7 @@ for (const logo of logos) {
   A speech address of another company, set without a key, received the OpenAI key.
 - Root cause: Six copies of the key lookup ended with `OPENAI_API_KEY`, whatever the settings said.
 - Fix: `src/hachi/core/providers/_speech_servers.py` chooses the server once, for the tools and the endpoints.
-  A key for speech decides, then the configured OpenAI-compatible provider, which `find_provider_access` finds the way chat does (BB-366).
+  A key for speech decides, then the configured OpenAI-compatible provider, which `find_provider_access` finds the way chat does (BB-1366).
   Without either, the answer names the setting that is missing.
 - Avoid: `stt_provider = "openai"` isn't a choice either, because saving any voice setting writes that default.
   Take a key and its address from the same place.
@@ -4104,17 +4139,6 @@ for (const logo of logos) {
 - Avoid: Work that can outlive a turn must record its own spend when it finishes.
 - Locked by: `tests/integration/test_late_spending.py`.
 
-### BB-370: Sub-agents could create and delete schedules
-
-- Symptom: A sub-agent had `create_schedule` and `delete_schedule`, although scheduling is reserved for the main agent.
-  It could also change the user's profile with `core_save_user_profile_structured`.
-- Root cause: `BLOCKED_TOOL_NAMES` in `src/hachi/tools/delegation_tools.py` holds names as text, and nothing compared them with the registered tools.
-  It listed `schedule_task` and two agent profile tools, which don't exist, and missed the three tools above.
-- Fix: The list has the three missing names and no longer has the two agent profile tools.
-  `schedule_task` stays because an older test requires it, and it is the only name without a tool that the new test accepts.
-- Avoid: Test a list of tool names against the tools of a real session, because a wrong name in a blocklist blocks nothing and raises no error.
-- Locked by: `tests/integration/test_sub_agent_tools.py`.
-
 ### BB-386: The switches for what to ask about first were saved, and nothing read them
 
 - Symptom: "Before sending anything outside your machine" and "Before deleting files" were on in the settings, and Hachi sent and deleted without asking.
@@ -4133,61 +4157,6 @@ for (const logo of logos) {
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
-
-### BB-353: A restart of the gateway ended every conversation for its clients
-
-- Symptom: After a restart, a message sent to a session's id got `unknown_session`, and one sent to the id from the session list got `session_expired`.
-  The web UI said "Session refreshed" and went on in a new conversation without the history.
-- Root cause: The gateway kept the ids it gave to clients in memory only.
-  The conversation was saved under another id, and nothing on disk linked the two.
-- Fix: `src/hachi/core/sessions/_session_links.py` saves the client's id with the conversation.
-  The first message after a restart starts an agent in `src/hachi/gateway/saved_sessions.py` that carries on in the same row, with its cost, title, owner, and surface.
-  Only the saved owner can do that, and everyone else gets the answer for an unknown id.
-- Avoid: An id that you give to a client has to work after a restart, so save it with what it names.
-  Test a restart with a second gateway in the same home, not with the one that still has the session in memory.
-- Locked by: `tests/integration/test_session_resume.py`, `tests/integration/test_session_resume_access.py`, and `tests/unit/core/sessions/test_session_links.py`.
-
-### BB-361: "Always allow" in the web chat saved a rule that nothing reads
-
-- Symptom: The chat's "Always allow" wrote an `always_allow` entry to `settings.toml` and promised never to ask again, but Hachi asked again in the next session.
-  On the run screen it allowed the request only once.
-- Root cause: `icAlwaysAllow` and `runAlwaysAllow` in `frontend/src/lib/store/store.ts` posted to `/sessions/current/permissions/always-allow`, and no permission check reads what that route saves.
-- Fix: Both buttons approve the waiting request for the rest of the session, and the message says so.
-- Avoid: Before a button promises something lasting, find the code that reads what it saves.
-- Locked by: `frontend/src/lib/data/domains/chat_approvals.test.ts`.
-
-### BB-362: The web chat turned underscores inside a word into italics
-
-- Symptom: `run_terminal_command` in a message showed as "runterminalcommand", with "terminal" in italics.
-- Root cause: The inline pattern in `frontend/src/components/ui/Markdown.tsx` matched any pair of underscores, and Markdown counts only those at the edge of a word.
-- Fix: `isInsideWord` in `frontend/src/components/ui/emphasis.ts` leaves those underscores as text, for every alphabet.
-- Avoid: Test text rendering with identifiers and file names, which are what an agent writes most.
-- Locked by: `frontend/src/components/ui/Markdown.test.tsx`.
-
-### BB-363: Recall answered the message before the current one
-
-- Symptom: From the second message on, Hachi recalled facts for your previous message, so a question on a new topic got none that fit.
-  BB-24 describes the same lag for past sessions.
-- Root cause: `_chat_impl_inner` used the search result queued after the last turn and searched again only when there was none.
-- Fix: `recall_for_message` in `src/hachi/core/memory/_recall.py` searches for the current message, and the queued result stands in only when that search fails (ADR-0011).
-- Avoid: Test recall with two messages on different topics, and let background jobs finish between them.
-- Locked by: `tests/integration/test_past_conversation_recall.py`.
-
-### BB-364: A deleted conversation stayed in the interaction log
-
-- Symptom: After you deleted a session, its questions and answers were still in `sessions.db`, for up to 90 days.
-- Root cause: `delete_session` and `delete_sessions_before` removed the session's messages, and `interaction_log` holds a second copy of the same text.
-- Fix: A trigger on `sessions` removes the copy however the session is deleted, and SQLite overwrites the deleted text on disk.
-- Avoid: When you store a second copy of what someone wrote, delete it where the first copy is deleted, and test for the words in the database file.
-- Locked by: `tests/unit/core/sessions/test_turn_search.py`.
-
-### BB-365: Keyword search over memory found no words outside ASCII
-
-- Symptom: A fact saved in a script other than Latin was never found by its own words.
-- Root cause: `_index.py` read only `[A-Za-z0-9]` from the query and used the `ascii` tokenizer, which treats all other letters as part of one word.
-- Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
-- Avoid: Test text search with a script that has combining marks, such as Devanagari.
-- Locked by: `tests/unit/core/test_memory_index_languages.py`.
 
 ### BB-387: Facts disappeared when two Hachi processes saved at once
 
@@ -4223,40 +4192,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   Test a limit with everything that writes to the same place, in the order in which it happens.
 - Locked by: `tests/unit/core/test_memory_profiles.py`.
 
-### BB-378: The web UI kept asking to send a message that had been answered
-
-- Symptom: When a saved session couldn't take a message, the web UI sent the message again in a new one.
-  The reply came, but the chat kept the notice that asks you to send your message again, with a "Retry" button.
-- Root cause: `Conversation.tsx` built its message list again only when a message was added or while one was streaming, and this reply arrives in one piece in a message that is already there.
-  `retriedPromptMessages` also left that message marked as failed.
-- Fix: The list follows the text of its last message, streaming or not, and the reply clears the failed mark.
-- Avoid: When you list what a memoized value depends on, include every way its data changes, not only the common one.
-- Locked by: `frontend/tests/expired-session-reply.test.tsx`.
-
-### BB-379: A provider change emptied every live conversation
-
-- Symptom: After you changed the provider in the settings, the next message of an open conversation was answered without its history.
-  The session list showed the conversation as ended and a new one without an owner next to it.
-  A client that followed the events by number saw no more of them.
-- Root cause: The change starts a new agent for each live session, and `_reload_agents` started it without the session's saved conversation.
-  `carry_session` could hand over the messages, but it kept only those stored as plain text, and Hachi's replies are stored as lists of blocks.
-- Fix: A new agent for a live session carries on in the same row, like one after a restart (BB-353), and every reload uses `carry_session`.
-  It hands over the replies too, and again before the new agent's first turn, because the old agent can still be answering during the change.
-  `end_session` leaves a row alone that a later agent carries on.
-- Avoid: When you replace an object that holds state, list what it holds and test each part after the change, also with a turn running.
-  Check both sides of a conversation, because a test that counts only the user's messages passes without the replies.
-- Locked by: `tests/integration/test_provider_change.py` and `tests/unit/core/sessions/test_session_links.py`.
-
-### BB-398: A sub-agent that a spending cap refused reported success
-
-- Symptom: With the daily cap used up, `delegate_task` returned "Status: success" with the refusal as its result, and `delegate_parallel_tasks` counted it as done.
-  The refusal was saved to memory as the result of the task.
-- Root cause: The sub-agent took every reply of its loop as a finished task, and `delegate_parallel_tasks` wrote `ok` for every report that arrived.
-- Fix: A sub-agent whose first call was refused reports an error, and `delegate_parallel_tasks` reads the status from each report.
-  One that a cap stopped after some calls still reports success, with the reason in its text.
-- Avoid: When a loop ends with a message instead of an exception, check `turn_outcome` before you call the work done.
-- Locked by: `tests/integration/test_refused_sub_agent.py`.
-
 ### BB-395: Asking what was said in a past month found nothing
 
 - Symptom: Hachi answered that it had no record of a conversation from the end of October, though the conversation was stored.
@@ -4265,16 +4200,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The tool uses the word index that recall uses, and takes a first and a last day.
   Days without words, or with words that nothing from those days has, list what the user said then.
 - Avoid: For each question that people ask about their history (what, when, who), check that the tool has a parameter for it.
-- Locked by: `tests/unit/tools/test_session_search_tool.py`.
-
-### BB-400: A list of a past period left out messages that were asked for
-
-- Symptom: Asked what was discussed at the end of October, Hachi listed 9 or 13 of 26 messages, and left out the one that mattered.
-- Root cause: `core_search_sessions` showed every second or third message to stay under the limit, so a limit of 20 gave 13.
-  The tool's description named a default of 10, so the model asked for 10 when a period lists 40.
-- Fix: The list has as many messages as the limit allows, spread over the period.
-  It says when there are more, and the description gives both usual numbers.
-- Avoid: Test a limit with totals that aren't a multiple of it, and read which arguments a real model sends.
 - Locked by: `tests/unit/tools/test_session_search_tool.py`.
 
 ### BB-396: Facts in other scripts overwrote each other
@@ -4300,6 +4225,16 @@ The agent pays far more attention to a comment beside the function than to a doc
   Test memory with months of facts, and with questions that don't name the fact.
 - Locked by: `tests/unit/core/test_memory_fact_extraction.py`.
 
+### BB-398: A sub-agent that a spending cap refused reported success
+
+- Symptom: With the daily cap used up, `delegate_task` returned "Status: success" with the refusal as its result, and `delegate_parallel_tasks` counted it as done.
+  The refusal was saved to memory as the result of the task.
+- Root cause: The sub-agent took every reply of its loop as a finished task, and `delegate_parallel_tasks` wrote `ok` for every report that arrived.
+- Fix: A sub-agent whose first call was refused reports an error, and `delegate_parallel_tasks` reads the status from each report.
+  One that a cap stopped after some calls still reports success, with the reason in its text.
+- Avoid: When a loop ends with a message instead of an exception, check `turn_outcome` before you call the work done.
+- Locked by: `tests/integration/test_refused_sub_agent.py`.
+
 ### BB-399: One failed model call lost the facts of a message
 
 - Symptom: After you told Hachi something while the model provider had an outage, Hachi never learned it, and no list of failed jobs showed it.
@@ -4311,6 +4246,31 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A job handler reports failure by raising.
   Check the shape of everything that a model returns, item by item.
 - Locked by: `tests/integration/test_failed_fact_jobs.py` and `tests/unit/core/test_memory_fact_extraction.py`.
+
+### BB-400: A list of a past period left out messages that were asked for
+
+- Symptom: Asked what was discussed at the end of October, Hachi listed 9 or 13 of 26 messages, and left out the one that mattered.
+- Root cause: `core_search_sessions` showed every second or third message to stay under the limit, so a limit of 20 gave 13.
+  The tool's description named a default of 10, so the model asked for 10 when a period lists 40.
+- Fix: The list has as many messages as the limit allows, spread over the period.
+  It says when there are more, and the description gives both usual numbers.
+- Avoid: Test a limit with totals that aren't a multiple of it, and read which arguments a real model sends.
+- Locked by: `tests/unit/tools/test_session_search_tool.py`.
+
+### BB-401: Memory search found nothing in text without spaces between words
+
+- Symptom: Without the embedding model, a question in Chinese, Japanese, Thai, Lao, Khmer, or Burmese found no saved fact and no past message, even when it repeated a word of one.
+  In Korean, a word with an ending wasn't found without it, and "Google" wasn't found in "我在Google工作".
+  When a long message was found another way, its excerpt showed the start instead of the matching part.
+- Root cause: BB-1365 made the search read every script, but FTS5 still splits text only at spaces and punctuation.
+  A whole sentence in these languages was one word, so only the same sentence matched.
+- Fix: `split_unspaced` in `src/hachi/core/storage/_full_text.py` stores such text as overlapping pieces of 2 or 3 characters, and `match_any_word` and `find_excerpt` look for the same pieces.
+  The memory index is built again once.
+  Past messages get a second table, `turn_pieces`, which is filled once from the messages already there.
+  On 900 questions about 488 passages of the Belebele dataset, the right passage was in the first 5 results for 75% to 93% of them, depending on the language, up from 5% to 30% (Korean: 92%, from 66%).
+  Searching for a part of a word also ignores case in every script now, not only for A to Z.
+- Avoid: Test text search with a language that has no spaces, and ask for a part of the sentence, not for the whole.
+- Locked by: `tests/unit/core/test_memory_index_languages.py`, `tests/unit/core/sessions/test_turn_search.py`, and `tests/unit/core/storage/test_full_text.py`.
 
 ### BB-402: What you deleted stayed in other files
 
@@ -4351,7 +4311,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: After `uv tool install`, every session with an Anthropic model failed with ``Invalid `http_client` argument``.
   In a development checkout everything worked, and so did all tests.
   No release has this bug.
-- Root cause: The fix for BB-356 gives the Anthropic SDK an HTTP client of Hachi's own, made from `httpx`.
+- Root cause: The fix for BB-1356 gives the Anthropic SDK an HTTP client of Hachi's own, made from `httpx`.
   From version 1.0 on, the SDK takes only clients of `httpx2`.
   `pyproject.toml` allowed any newer version, and the tests use the older one in `uv.lock`.
 - Fix: `anthropic<1`.
@@ -4359,384 +4319,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test what people install, which isn't what the lock file says.
   Give a dependency an upper bound when you pass it objects of another library, or use its private parts.
 - Locked by: `scripts/smoke_installed.py`, in `ci.yml` and `release.yml`.
-
-### BB-401: Memory search found nothing in text without spaces between words
-
-- Symptom: Without the embedding model, a question in Chinese, Japanese, Thai, Lao, Khmer, or Burmese found no saved fact and no past message, even when it repeated a word of one.
-  In Korean, a word with an ending wasn't found without it, and "Google" wasn't found in "我在Google工作".
-  When a long message was found another way, its excerpt showed the start instead of the matching part.
-- Root cause: BB-365 made the search read every script, but FTS5 still splits text only at spaces and punctuation.
-  A whole sentence in these languages was one word, so only the same sentence matched.
-- Fix: `split_unspaced` in `src/hachi/core/storage/_full_text.py` stores such text as overlapping pieces of 2 or 3 characters, and `match_any_word` and `find_excerpt` look for the same pieces.
-  The memory index is built again once.
-  Past messages get a second table, `turn_pieces`, which is filled once from the messages already there.
-  On 900 questions about 488 passages of the Belebele dataset, the right passage was in the first 5 results for 75% to 93% of them, depending on the language, up from 5% to 30% (Korean: 92%, from 66%).
-  Searching for a part of a word also ignores case in every script now, not only for A to Z.
-- Avoid: Test text search with a language that has no spaces, and ask for a part of the sentence, not for the whole.
-- Locked by: `tests/unit/core/test_memory_index_languages.py`, `tests/unit/core/sessions/test_turn_search.py`, and `tests/unit/core/storage/test_full_text.py`.
-
-### BB-431: A chat could show the answer of the turn before
-
-- Symptom: In the terminal UI, every answer after the first was the previous one.
-  In the web UI this happened after a quick follow-up, after a reload while Hachi was answering, and with a second tab.
-  An approval request could stay invisible for the same reason.
-- Root cause: Most events didn't say which turn they belong to, so a client gave whatever followed its cursor to the message on the screen.
-  The stream looked for events once a second while nothing had happened, so the answer to the request often arrived first and left the turn's events for the next message.
-- Fix: Every event has a `turn_id`, also in saved history, and so has the answer to the request.
-  `session.chat.started` names the sender's `Idempotency-Key` in `request_id`, and has the whole message.
-  Every turn ends with one `session.chat.completed` or `session.chat.failed`, also when it fails or a cap refuses it.
-  The stream sends events within 50 ms while a message is being answered, and doesn't count that time as idle.
-- Avoid: Give each event the id of what it belongs to, and let clients route by it.
-  A cursor says what a client has seen, not what an event is about.
-- Locked by: `tests/integration/test_turn_events.py`.
-
-### BB-432: A repeated request ran the turn a second time
-
-- Symptom: A client that lost its connection sent its message again with the same `Idempotency-Key`, while Hachi was still working on it.
-  Hachi then did the whole task twice.
-- Root cause: The key was looked up in the saved responses only, and a response is saved when the turn ends.
-- Fix: A request waits for the one with the same key that runs now, and then gets its response.
-- Avoid: A check for something that is saved at the end misses everything that is still under way.
-- Locked by: `tests/integration/test_turn_events.py`.
-
-### BB-459: The web chat gave events to the message on the screen
-
-- Symptom: After a quick follow-up, the new question got the answer of the one before in 3 of 10 tries.
-  A tool card stayed at "working" after the answer was there, in 5 of 9 tries.
-- Root cause: `chat.ts` opened a stream for each message and gave each event to the last reply.
-  When the answer to the request arrived first, the stream was closed or already belonged to the next message.
-- Fix: `chatTurns.ts` gives each event to the reply of its `turn_id`, and finds that reply by the message's key or by the answer to the request.
-  One stream per open conversation (`chatStream.ts`) stays open between messages, so late events still settle the tool cards.
-  The answer to the request is the final text.
-- Avoid: Never apply an event to "the current message".
-  Look up the message that the event names.
-- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts`, `frontend/src/lib/data/domains/chatStream.test.ts`, and `frontend/tests/chat-turns-on-page.test.tsx`.
-
-### BB-460: A reload during an answer hid the question and the rest of the answer
-
-- Symptom: You reloaded the page while Hachi was answering.
-  The question was gone, nothing said that Hachi was still working, and the next message got the rest of the old answer.
-- Root cause: The page loaded saved messages only, which a turn joins when it ends, and opened no stream until you sent something.
-- Fix: `Conversation` reads the history, shows the running turn from it, and follows the stream from there.
-  Whether Hachi works is read from the messages, not kept in a flag of its own.
-- Avoid: State that a reload loses must come back from the gateway.
-  Test each state of a page with a reload.
-- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`.
-
-### BB-461: Two tabs on one conversation mixed up their answers
-
-- Symptom: A tab didn't show what you asked in another tab, and put the other tab's answer under its own next question.
-  Turns from a channel or a schedule had the same problem.
-- Root cause: The page knew only the messages that it had sent itself.
-- Fix: A turn whose key this tab doesn't know gets its own question and answer, in the order in which the turns ran.
-- Avoid: A conversation can have several writers.
-  Show what the gateway says happened, not only what this client did.
-- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts` and `frontend/tests/chat-turns-on-page.test.tsx`.
-
-### BB-462: Leaving a conversation during an answer lost the answer
-
-- Symptom: You switched to another conversation, or to another page, while Hachi was answering.
-  The answer was missing or incomplete when you came back, and a new conversation wasn't in the list until its first answer was done.
-- Root cause: Leaving closed the stream and dropped the state of the running message.
-  Coming back loaded saved messages only.
-- Fix: Leaving only stops reading, and coming back reads the history and follows the turn again.
-  A conversation that you leave during its first turn stays in the list.
-- Avoid: What a page shows and what Hachi does are separate.
-  Closing one must not end or forget the other.
-- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`.
-
-### BB-463: A message that failed could not be sent again safely
-
-- Symptom: When the connection broke during an answer, a retry ran the whole task again.
-  Retry worked for the last message only, and the partial answer was replaced by the error.
-  Another tab showed the address of the provider and a link for developers as the reason.
-  After a reload, the question and the reason were gone.
-- Root cause: A retry made a new key, so the gateway couldn't know that it was the same message.
-  A failed turn isn't saved, and the gateway added only a running turn to the saved history.
-  The event of a failed turn had the text of the exception, not the reason that the request gets.
-- Fix: A message keeps its key for every retry, and each failed reply has its own Retry button.
-  A lost connection keeps the partial answer, and the reply goes on by itself when the stream is back.
-  `failed_turn_message` writes the reason for both the event and the response.
-  The history ends with the last turn if it failed, and a reply whose files the page can't send again has no Retry button.
-- Avoid: Make the key when the person sends the message, not when a request is made.
-- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`, `tests/integration/test_turn_events.py`, and `tests/unit/gateway/test_provider_reply_errors.py`.
-
-### BB-464: An approval request appeared outside the view
-
-- Symptom: Hachi waited for your approval, but the buttons were below the visible part of the chat, in 9 of 9 tries.
-  Each decision showed the same notice twice, on top of the message box.
-  When a turn asked for two approvals at once, only the last one was shown.
-- Root cause: The chat scrolled to the end when a message changed, and the request isn't a message.
-  It also scrolled before the new content had its height.
-  Both the button and the store announced the decision.
-- Fix: `useFollowOutput` keeps the end in view whenever the content changes its height, until you scroll up.
-  Then a button says "Hachi needs your answer" and takes you there.
-  Requests wait in a queue, and notices appear at the top of the chat page.
-- Avoid: Follow the height of the content, not a list of things that may change it.
-- Locked by: `frontend/src/features/conversation/useFollowOutput.test.tsx` and `frontend/tests/chat-turns-on-page.test.tsx`.
-
-### BB-465: A long answer lost its start when the page was reloaded
-
-- Symptom: You reloaded the page during a long answer.
-  The question and the first part of the answer were missing until the turn ended.
-- Root cause: `RuntimeReadModels` keeps the last 2,000 events, and a long answer alone has more.
-- Fix: The events of the running turn stay until it ends, up to 20,000.
-- Avoid: A limit on a log must not cut into what is still being read.
-- Locked by: `tests/integration/test_turn_events.py`.
-
-### BB-471: Deleting a conversation during a turn left that turn behind
-
-- Symptom: You deleted a conversation while Hachi was still answering in it.
-  The conversation left the list, but the last message stayed in `sessions.db`, in pending jobs, and in a new digest that recall reads, and the answer stayed among the saved replies.
-- Root cause: The deletion ran at once, and the turn it interrupted wrote its records afterwards, when it ended.
-  The log of past messages has no link to the conversation, so nothing refused the late write.
-- Fix: After the agent of a deleted conversation has stopped, `forget_late_writes` deletes what its last turn wrote.
-  The message route doesn't save a reply for a conversation that is gone.
-- Avoid: A delete isn't finished while something that writes the same data still runs.
-  Delete again after the writer has stopped.
-- Locked by: `tests/integration/test_forgetting.py`.
-
-### BB-472: The web UI kept writing to a deleted conversation
-
-- Symptom: You deleted the open conversation while the list had another one.
-  The next message failed with "Connection reset", and a deletion during a turn left the deleted transcript on screen under the other conversation's title.
-- Root cause: The list has saved ids, but a conversation that started in the tab goes by its gateway id.
-  `deleteSessionLive` compared the two, which never match, so it didn't notice that the open conversation was gone.
-- Fix: `deleteConversation` asks the gateway which saved id belongs to the open conversation, and starts a new one if that is the one deleted.
-- Avoid: Before you compare two ids, check that both are saved ids or both are gateway ids.
-- Locked by: `frontend/src/features/conversation/deletion.test.tsx`.
-
-### BB-473: A failed deletion made the open conversation unusable
-
-- Symptom: The disk was full or the database was locked when you deleted the open conversation.
-  It stayed in the list, but every message to it was refused, and a locked database gave a 500 without a reason.
-- Root cause: `SavedSessions.close` marks the conversation as closed before it deletes the history, and nothing undid that.
-  The mark itself was made outside the code that reports a storage error.
-- Fix: If the history can't be deleted, the mark is removed again, so the next message resumes the conversation.
-  Both steps now answer 503 with the reason.
-- Avoid: When the second step of a change can fail, decide what happens to the first one.
-- Locked by: `tests/integration/test_forgetting.py`.
-
-### BB-425: Long answers were cut on WhatsApp and Discord
-
-- Symptom: Of an answer with 9,000 characters, WhatsApp showed 4,096 and Discord 2,000.
-  Nothing said that the rest was missing.
-  Twilio refuses a text over 1,600 characters, so those answers didn't arrive at all.
-- Root cause: The WhatsApp and Discord senders cut a text to the limit of the service.
-  Only the Telegram adapter split it.
-- Fix: `split_text` in `src/hachi/integrations/messaging/chat_text.py` splits at a paragraph, a line, or a word, and every channel uses it with its own limit.
-- Avoid: A function that shortens what a person reads must say so, or not shorten it.
-  Look up the limit of each service, and count the way it counts.
-- Locked by: `tests/unit/channels/test_answers_in_each_channel.py` and `tests/unit/integrations/messaging/test_chat_text.py`.
-
-### BB-426: A message that was delivered twice was answered twice
-
-- Symptom: WhatsApp got its confirmation only after the turn, which can take minutes, so it delivered the message again, and Hachi ran it again.
-- Root cause: The webhook ran the turn before it answered the request.
-  Nothing kept the id of a message.
-- Fix: `ChannelTurns` (`src/hachi/channels/turns.py`) records the id in `MessageInbox` and hands the turn to its own threads, so the webhook answers at once.
-  The inbox is a database, so it also knows the id after a restart.
-  The generic webhook takes an optional `message_id` for the same purpose.
-- Avoid: Every service that calls a webhook repeats a delivery at some point.
-  Confirm first, and record the id before the work starts.
-- Locked by: `tests/integration/test_chat_channels.py`, `tests/unit/integrations/messaging/test_inbox.py`, and `tests/unit/gateway/test_inbound_messages.py`.
-
-### BB-427: One person's long turn held up everybody else
-
-- Symptom: On Telegram, a second person waited 12 seconds for a turn of 12 seconds that somebody else had started.
-- Root cause: `run_polling` ran each turn in the loop that fetches the messages.
-- Fix: `ChannelTurns` runs up to four turns at the same time, and those of one sender in order.
-  `GatewaySessionRunner` starts a new session outside its lock.
-- Avoid: Don't do slow work in a loop that receives.
-- Locked by: `tests/integration/test_chat_channels.py` and `tests/unit/channels/test_turns.py`.
-
-### BB-428: A restart repeated the last request
-
-- Symptom: When the Telegram bot was killed during a turn, it ran the same message again after the restart, with every action that the first run had already done.
-- Root cause: Telegram delivers a message until the next poll confirms it, and the next poll came after the turn.
-- Fix: A message is recorded before its turn starts, and is never run again.
-  At the next start, `ChannelTurns` tells the sender that the request was interrupted, and that part of it may be done.
-- Avoid: A turn can send, pay, or delete, so running it twice is worse than not finishing it.
-  Record that something starts before it starts.
-- Locked by: `tests/integration/test_chat_channels.py` and `tests/unit/channels/test_turns.py`.
-
-### BB-429: Chat answers were empty, or showed internal text
-
-- Symptom: An empty answer of the model was sent as an empty message, which the services refuse, so the sender saw nothing.
-  At a spending limit the sender read `[BUDGET LIMIT REACHED]`, and after a failed model call a Python dictionary.
-  Bold text and headings arrived with their Markdown symbols.
-- Root cause: `ChannelRouter` and the generic webhook sent the reply of the loop as it was.
-- Fix: They send `TurnEnding.as_one_text()`, and `failed_turn_message` picks the provider's own words from an error.
-  `parse_markdown` reads the answer, and each channel shows bold, italic, code, and links its own way.
-- Avoid: Every place that shows a reply reads it with `read_ending` first.
-- Locked by: `tests/integration/test_chat_channels.py`, `tests/unit/gateway/test_inbound_messages.py`, and `tests/unit/channels/test_answers_in_each_channel.py`.
-
-### BB-430: Some messages got no answer
-
-- Symptom: A photo, a voice message, or a sticker got no answer.
-  On Telegram, an edited message ran as a new request.
-  A message with `[/b]` in it got no answer either.
-  With `--allow "+14155551234"`, as the guide says, Hachi ignored every WhatsApp message from that number.
-- Root cause: The parsers skipped whatever has no text, and read an edit like a new message.
-  The commands printed the sender's text as console markup, which fails on an unknown closing tag.
-  Meta sends a number without the plus sign, and the allowlist compared the exact text.
-- Fix: The parsers return a notice for such a message, which `ChannelTurns` sends instead of starting a turn.
-  The commands escape what they print, and allow a number with and without the plus sign.
-- Avoid: When you skip something that a person sent, tell them.
-  Escape text from outside before it goes to a Rich console.
-- Locked by: `tests/integration/test_chat_channels.py`.
-
-### BB-453: An attached file that Hachi couldn't read was sent without a word
-
-- Symptom: You attached a PDF, a Word file, or a `.log` file in the web UI, and Hachi asked for the file or tried to read a made-up path.
-  Neither you nor the model was told that the file's text was missing, or that PDF and Word files need the `files` extra.
-- Root cause: The type of a file came from the browser, which calls a `.ts` file a video and doesn't know `.log`.
-  A type without a reader and a failed extraction only left a line in the log.
-- Fix: `src/hachi/core/storage/_file_text.py` takes the type from the file's name, reads a file of an unknown type if it holds text, and gives a reason for every file it can't read.
-  The reason is saved in the `problem` column of `files.db`, and it names the command that fits the installation (`install_command`).
-  The web UI shows it below the attachment before you send the message, the model gets it in one line, and `hachi doctor` lists the kinds of files that Hachi can read.
-- Avoid: When a step can't do its work, give the reason to the person and to the model, not only to the log.
-- Locked by: `tests/integration/test_attached_files.py`, `tests/unit/core/storage/test_file_text.py`, `tests/unit/core/config/test_install_command.py`, `tests/unit/cli/test_doctor_readable_files.py`, and `ConversationComposer.attachments.test.tsx`.
-
-### BB-454: The end of a long attachment was missing
-
-- Symptom: Hachi answered from the first page of an attached text file as if it was the whole file.
-- Root cause: The text was cut after 4,096 characters, and nothing told the model how to get the rest.
-  `read_attachment` had no way to start later in the file.
-- Fix: `src/hachi/gateway/attached_files.py` brings in up to 32,000 characters for all files of a message together.
-  Short files come in whole, and long ones share what is left.
-  A note below a cut text says how long the file is, and which call of `read_attachment` reads on.
-  A file over the limit of 5 per message is named too.
-- Avoid: Where you cut text for the model, say how much is missing and how to read it.
-- Locked by: `tests/integration/test_attached_files.py` and `tests/unit/tools/test_reading_long_files.py`.
-
-### BB-455: Your own message showed the text around an attached file
-
-- Symptom: After a turn or a reload, your message in the web UI held the whole text of the attached file, with the warning for the model that surrounds it.
-- Root cause: The web UI only recognized the block of a picture.
-- Fix: `frontend/src/lib/data/domains/messageAttachments.ts` reads every block that the gateway writes, and the message shows your words and the names of the files.
-  It takes blocks only off the end of a message, so your own words stay even if they look like one.
-- Avoid: When the gateway changes what it adds to a message, change `splitSentMessage` with it.
-- Locked by: `messageAttachments.test.ts`.
-
-### BB-456: The agent couldn't read past the start of a file, or read a PDF
-
-- Symptom: `read_file` returned the first 8,000 characters of a file, and the agent fell back to terminal commands for the rest.
-  For a PDF or Word file it returned an error about the encoding.
-- Root cause: The tool had no parameter for a position, and it didn't use the readers that attachments have.
-- Fix: `read_file` and `read_attachment` take `offset` and `limit`, and each part ends with its position and how much is left.
-  `read_file` reads PDF, Word, and Excel files with `extract_text`.
-- Avoid: Give a tool that can cut its result a way to read on, and count the positions in the text that the model sees.
-- Locked by: `tests/unit/tools/test_reading_long_files.py`.
-
-### BB-457: A file that the agent attached never had text
-
-- Symptom: After `attach_file`, `read_attachment` always said to try again after the extraction.
-- Root cause: Only the upload route of the gateway extracted the text.
-- Fix: `attach_file` and the upload route both call `extract_now`.
-- Avoid: When two ways lead to the same store, let both call the same function.
-- Locked by: `tests/unit/tools/test_reading_long_files.py`.
-
-### BB-458: Tables in .docx files were left out
-
-- Symptom: Hachi didn't see the content of a table in a Word file, and didn't say so.
-- Root cause: The reader went through the paragraphs of the document, and a table isn't one.
-- Fix: `read_word_text` goes through paragraphs and tables in their order, with one line for each row.
-- Avoid: Test a document reader with a table, not only with paragraphs.
-- Locked by: `tests/unit/core/storage/test_document_extraction.py`, which the `optional-extras` job in CI runs.
-
-### BB-474: Reading your own attachment needed an approval
-
-- Symptom: You attached a long file, and Hachi asked to read a path that doesn't exist, such as `<current folder>/d386d574...`.
-  In the sandbox tier it couldn't read the rest of the file, or list your attachments.
-- Root cause: `register_file_tools` gave the file's id to `check_path`, which took it for a file in the current folder.
-- Fix: `read_attachment` and `list_attachments` don't ask, because they reach only the files that you attached or allowed Hachi to attach.
-  `attach_file` still checks its path.
-- Avoid: Give a permission check the thing that is accessed, not an id that looks like a path.
-- Locked by: `tests/unit/tools/test_attachment_permissions.py`.
-
-### BB-418: An MCP server that restarted stayed unreachable
-
-- Symptom: After an MCP server with an HTTP address restarted, every call to it failed with a 404 until you opened a new chat.
-  The list of servers still said that it was ready.
-- Root cause: The server gives each client a session id, and a restarted server doesn't know the old one.
-  `HttpTransport` turned the 404 into an ordinary error, stayed "alive", and kept sending the old id.
-- Fix: A 404 to a request with a session id raises `SessionEndedError` and ends the transport.
-  `in_session` starts a new session and sends the request once more, which is safe because the server didn't run it.
-- Avoid: Read what the protocol says about each status, and don't turn all of them into one error text.
-- Locked by: `tests/integration/test_mcp_server_changes.py`.
-
-### BB-419: Hachi never noticed that an MCP server's tools changed
-
-- Symptom: A tool that a server added while a chat was open didn't exist for the model.
-  A tool that it removed was still offered, and calls to it failed.
-- Root cause: The readers dropped every message without an id, so `notifications/tools/list_changed` was lost.
-  A reconnect did fetch the new list, but nothing registered it.
-- Fix: The readers set a flag, and `OfferedTools.follow` fetches and registers the new list after a tool call and at the start of a turn.
-  It uses the code that registers tools at the start, so the names, the untrusted label, and the check for sending are the same.
-- Avoid: When you copy a list from another process, decide how the copy learns about changes.
-- Locked by: `tests/integration/test_mcp_server_changes.py`.
-
-### BB-420: A failed MCP tool looked like a success
-
-- Symptom: A server answered "the record is locked" with `isError`, and the model got that text as the tool's normal result.
-- Root cause: `_call_tool_once` read only the content of the answer.
-- Fix: It raises `ToolFailedError`, so the result reaches the model as an error, with the server's text labeled as untrusted.
-  Such a failure doesn't count against the server's health, because a server that reports it works.
-- Avoid: When you read a reply, look for every field that says how it went.
-- Locked by: `tests/integration/test_mcp_server_changes.py`.
-
-### BB-421: One silent MCP server delayed every start
-
-- Symptom: `hachi run` took 38 seconds with nothing on the screen when a configured server never answered.
-  Two such servers took twice as long.
-- Root cause: `_configure_mcp_servers` started one server after another, and nothing in `hachi run` listened to the events that say so.
-- Fix: The servers start side by side.
-  After 8 seconds, `hachi run` says on stderr which servers it still waits for, and later that it goes on without them.
-- Avoid: When you wait for something outside Hachi, say what you wait for, and don't make independent things wait for each other.
-- Locked by: `tests/unit/gateway/test_mcp_boot.py` and `tests/unit/cli/test_waiting_notice.py`.
-
-### BB-422: A server added in the web UI was missing in open chats and on the command line
-
-- Symptom: With two chats open, only the first got the new server.
-  `hachi mcp list` said that no servers were configured, `hachi mcp remove` didn't find it, and `hachi doctor` didn't count it.
-- Root cause: `register_mcp_server` connected only the first open chat, although each chat has its own connections.
-  The commands read only the skill files, and the web UI writes `settings.toml`.
-- Fix: Every open chat connects, and the answer names the chats that couldn't.
-  Adding a server again ends its old connection first.
-  `configured_servers` in `src/hachi/core/mcp/` lists the servers from both places, and the commands and the agent's `list_mcp_servers` use it.
-- Avoid: When something can be saved in two places, give both a single reader.
-- Locked by: `tests/integration/test_mcp_servers_from_the_web_ui.py`.
-
-### BB-423: The main agent took a cut or missing answer for a whole one
-
-- Symptom: A sub-agent's answer of 3,000 characters reached the main agent as its first 1,000, and nothing said that the rest was missing.
-  An empty answer arrived as "Status: success".
-  Among parallel tasks, one for a role that doesn't exist counted as done.
-- Root cause: `to_orchestrator_string` sliced the answer to keep the main agent's context small.
-  `_finished_status` and `reports_failure` each knew only some of the ways to fail.
-- Fix: A report shows up to 6,000 characters, which fits into the 8,000 that the loop allows for one result.
-  `shorten` adds how many characters are missing.
-  Parallel answers share the 8,000, and the longest are cut first, so their JSON arrives whole.
-  An empty answer and a task that never started are errors.
-- Avoid: When you cut a text that someone will act on, say so in the text.
-- Locked by: `tests/integration/test_delegated_results.py`.
-
-### BB-424: One slow parallel task lost the results of all the others
-
-- Symptom: `delegate_parallel_tasks` with a quick task and one of 130 seconds returned only "Tool execution timed out after 120.0s".
-  With a shorter `timeout_sec`, the slow sub-agent went on after it was reported as timed out, and wrote its file.
-  Tasks that waited for a free place lost that time from their own limit, and those beyond the tenth vanished without a word.
-- Root cause: Three clocks ran without knowing each other: 120 seconds for every tool call, `timeout_sec` for all tasks together, and 120 seconds for each sub-agent.
-  Nothing told a sub-agent that nobody waited for it any more.
-  The worker threads started with an empty context, so a Stop didn't reach them either, and the delegation log didn't know which conversation they belonged to.
-- Fix: The tool asks for the time that it needs with `take_time`, and gets what the turn has left.
-  Each task has its own clock.
-  A task that is given up starts no further model call or tool.
-  The workers run in a copy of the turn's context.
-- Avoid: When a limit surrounds another one, let the inner one end first.
-  A thread that works for a turn needs the turn's context variables.
-- Locked by: `tests/integration/test_delegated_results.py`.
 
 ### BB-406: Schedules ran only while the first chat was open
 
@@ -4884,6 +4466,308 @@ The agent pays far more attention to a comment beside the function than to a doc
   Wait for its answer, with a limit.
 - Locked by: `tests/integration/test_mcp_server_start.py`.
 
+### BB-418: An MCP server that restarted stayed unreachable
+
+- Symptom: After an MCP server with an HTTP address restarted, every call to it failed with a 404 until you opened a new chat.
+  The list of servers still said that it was ready.
+- Root cause: The server gives each client a session id, and a restarted server doesn't know the old one.
+  `HttpTransport` turned the 404 into an ordinary error, stayed "alive", and kept sending the old id.
+- Fix: A 404 to a request with a session id raises `SessionEndedError` and ends the transport.
+  `in_session` starts a new session and sends the request once more, which is safe because the server didn't run it.
+- Avoid: Read what the protocol says about each status, and don't turn all of them into one error text.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-419: Hachi never noticed that an MCP server's tools changed
+
+- Symptom: A tool that a server added while a chat was open didn't exist for the model.
+  A tool that it removed was still offered, and calls to it failed.
+- Root cause: The readers dropped every message without an id, so `notifications/tools/list_changed` was lost.
+  A reconnect did fetch the new list, but nothing registered it.
+- Fix: The readers set a flag, and `OfferedTools.follow` fetches and registers the new list after a tool call and at the start of a turn.
+  It uses the code that registers tools at the start, so the names, the untrusted label, and the check for sending are the same.
+- Avoid: When you copy a list from another process, decide how the copy learns about changes.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-420: A failed MCP tool looked like a success
+
+- Symptom: A server answered "the record is locked" with `isError`, and the model got that text as the tool's normal result.
+- Root cause: `_call_tool_once` read only the content of the answer.
+- Fix: It raises `ToolFailedError`, so the result reaches the model as an error, with the server's text labeled as untrusted.
+  Such a failure doesn't count against the server's health, because a server that reports it works.
+- Avoid: When you read a reply, look for every field that says how it went.
+- Locked by: `tests/integration/test_mcp_server_changes.py`.
+
+### BB-421: One silent MCP server delayed every start
+
+- Symptom: `hachi run` took 38 seconds with nothing on the screen when a configured server never answered.
+  Two such servers took twice as long.
+- Root cause: `_configure_mcp_servers` started one server after another, and nothing in `hachi run` listened to the events that say so.
+- Fix: The servers start side by side.
+  After 8 seconds, `hachi run` says on stderr which servers it still waits for, and later that it goes on without them.
+- Avoid: When you wait for something outside Hachi, say what you wait for, and don't make independent things wait for each other.
+- Locked by: `tests/unit/gateway/test_mcp_boot.py` and `tests/unit/cli/test_waiting_notice.py`.
+
+### BB-422: A server added in the web UI was missing in open chats and on the command line
+
+- Symptom: With two chats open, only the first got the new server.
+  `hachi mcp list` said that no servers were configured, `hachi mcp remove` didn't find it, and `hachi doctor` didn't count it.
+- Root cause: `register_mcp_server` connected only the first open chat, although each chat has its own connections.
+  The commands read only the skill files, and the web UI writes `settings.toml`.
+- Fix: Every open chat connects, and the answer names the chats that couldn't.
+  Adding a server again ends its old connection first.
+  `configured_servers` in `src/hachi/core/mcp/` lists the servers from both places, and the commands and the agent's `list_mcp_servers` use it.
+- Avoid: When something can be saved in two places, give both a single reader.
+- Locked by: `tests/integration/test_mcp_servers_from_the_web_ui.py`.
+
+### BB-423: The main agent took a cut or missing answer for a whole one
+
+- Symptom: A sub-agent's answer of 3,000 characters reached the main agent as its first 1,000, and nothing said that the rest was missing.
+  An empty answer arrived as "Status: success".
+  Among parallel tasks, one for a role that doesn't exist counted as done.
+- Root cause: `to_orchestrator_string` sliced the answer to keep the main agent's context small.
+  `_finished_status` and `reports_failure` each knew only some of the ways to fail.
+- Fix: A report shows up to 6,000 characters, which fits into the 8,000 that the loop allows for one result.
+  `shorten` adds how many characters are missing.
+  Parallel answers share the 8,000, and the longest are cut first, so their JSON arrives whole.
+  An empty answer and a task that never started are errors.
+- Avoid: When you cut a text that someone will act on, say so in the text.
+- Locked by: `tests/integration/test_delegated_results.py`.
+
+### BB-424: One slow parallel task lost the results of all the others
+
+- Symptom: `delegate_parallel_tasks` with a quick task and one of 130 seconds returned only "Tool execution timed out after 120.0s".
+  With a shorter `timeout_sec`, the slow sub-agent went on after it was reported as timed out, and wrote its file.
+  Tasks that waited for a free place lost that time from their own limit, and those beyond the tenth vanished without a word.
+- Root cause: Three clocks ran without knowing each other: 120 seconds for every tool call, `timeout_sec` for all tasks together, and 120 seconds for each sub-agent.
+  Nothing told a sub-agent that nobody waited for it any more.
+  The worker threads started with an empty context, so a Stop didn't reach them either, and the delegation log didn't know which conversation they belonged to.
+- Fix: The tool asks for the time that it needs with `take_time`, and gets what the turn has left.
+  Each task has its own clock.
+  A task that is given up starts no further model call or tool.
+  The workers run in a copy of the turn's context.
+- Avoid: When a limit surrounds another one, let the inner one end first.
+  A thread that works for a turn needs the turn's context variables.
+- Locked by: `tests/integration/test_delegated_results.py`.
+
+### BB-425: Long answers were cut on WhatsApp and Discord
+
+- Symptom: Of an answer with 9,000 characters, WhatsApp showed 4,096 and Discord 2,000.
+  Nothing said that the rest was missing.
+  Twilio refuses a text over 1,600 characters, so those answers didn't arrive at all.
+- Root cause: The WhatsApp and Discord senders cut a text to the limit of the service.
+  Only the Telegram adapter split it.
+- Fix: `split_text` in `src/hachi/integrations/messaging/chat_text.py` splits at a paragraph, a line, or a word, and every channel uses it with its own limit.
+- Avoid: A function that shortens what a person reads must say so, or not shorten it.
+  Look up the limit of each service, and count the way it counts.
+- Locked by: `tests/unit/channels/test_answers_in_each_channel.py` and `tests/unit/integrations/messaging/test_chat_text.py`.
+
+### BB-426: A message that was delivered twice was answered twice
+
+- Symptom: WhatsApp got its confirmation only after the turn, which can take minutes, so it delivered the message again, and Hachi ran it again.
+- Root cause: The webhook ran the turn before it answered the request.
+  Nothing kept the id of a message.
+- Fix: `ChannelTurns` (`src/hachi/channels/turns.py`) records the id in `MessageInbox` and hands the turn to its own threads, so the webhook answers at once.
+  The inbox is a database, so it also knows the id after a restart.
+  The generic webhook takes an optional `message_id` for the same purpose.
+- Avoid: Every service that calls a webhook repeats a delivery at some point.
+  Confirm first, and record the id before the work starts.
+- Locked by: `tests/integration/test_chat_channels.py`, `tests/unit/integrations/messaging/test_inbox.py`, and `tests/unit/gateway/test_inbound_messages.py`.
+
+### BB-427: One person's long turn held up everybody else
+
+- Symptom: On Telegram, a second person waited 12 seconds for a turn of 12 seconds that somebody else had started.
+- Root cause: `run_polling` ran each turn in the loop that fetches the messages.
+- Fix: `ChannelTurns` runs up to four turns at the same time, and those of one sender in order.
+  `GatewaySessionRunner` starts a new session outside its lock.
+- Avoid: Don't do slow work in a loop that receives.
+- Locked by: `tests/integration/test_chat_channels.py` and `tests/unit/channels/test_turns.py`.
+
+### BB-428: A restart repeated the last request
+
+- Symptom: When the Telegram bot was killed during a turn, it ran the same message again after the restart, with every action that the first run had already done.
+- Root cause: Telegram delivers a message until the next poll confirms it, and the next poll came after the turn.
+- Fix: A message is recorded before its turn starts, and is never run again.
+  At the next start, `ChannelTurns` tells the sender that the request was interrupted, and that part of it may be done.
+- Avoid: A turn can send, pay, or delete, so running it twice is worse than not finishing it.
+  Record that something starts before it starts.
+- Locked by: `tests/integration/test_chat_channels.py` and `tests/unit/channels/test_turns.py`.
+
+### BB-429: Chat answers were empty, or showed internal text
+
+- Symptom: An empty answer of the model was sent as an empty message, which the services refuse, so the sender saw nothing.
+  At a spending limit the sender read `[BUDGET LIMIT REACHED]`, and after a failed model call a Python dictionary.
+  Bold text and headings arrived with their Markdown symbols.
+- Root cause: `ChannelRouter` and the generic webhook sent the reply of the loop as it was.
+- Fix: They send `TurnEnding.as_one_text()`, and `failed_turn_message` picks the provider's own words from an error.
+  `parse_markdown` reads the answer, and each channel shows bold, italic, code, and links its own way.
+- Avoid: Every place that shows a reply reads it with `read_ending` first.
+- Locked by: `tests/integration/test_chat_channels.py`, `tests/unit/gateway/test_inbound_messages.py`, and `tests/unit/channels/test_answers_in_each_channel.py`.
+
+### BB-430: Some messages got no answer
+
+- Symptom: A photo, a voice message, or a sticker got no answer.
+  On Telegram, an edited message ran as a new request.
+  A message with `[/b]` in it got no answer either.
+  With `--allow "+14155551234"`, as the guide says, Hachi ignored every WhatsApp message from that number.
+- Root cause: The parsers skipped whatever has no text, and read an edit like a new message.
+  The commands printed the sender's text as console markup, which fails on an unknown closing tag.
+  Meta sends a number without the plus sign, and the allowlist compared the exact text.
+- Fix: The parsers return a notice for such a message, which `ChannelTurns` sends instead of starting a turn.
+  The commands escape what they print, and allow a number with and without the plus sign.
+- Avoid: When you skip something that a person sent, tell them.
+  Escape text from outside before it goes to a Rich console.
+- Locked by: `tests/integration/test_chat_channels.py`.
+
+### BB-431: A chat could show the answer of the turn before
+
+- Symptom: In the terminal UI, every answer after the first was the previous one.
+  In the web UI this happened after a quick follow-up, after a reload while Hachi was answering, and with a second tab.
+  An approval request could stay invisible for the same reason.
+- Root cause: Most events didn't say which turn they belong to, so a client gave whatever followed its cursor to the message on the screen.
+  The stream looked for events once a second while nothing had happened, so the answer to the request often arrived first and left the turn's events for the next message.
+- Fix: Every event has a `turn_id`, also in saved history, and so has the answer to the request.
+  `session.chat.started` names the sender's `Idempotency-Key` in `request_id`, and has the whole message.
+  Every turn ends with one `session.chat.completed` or `session.chat.failed`, also when it fails or a cap refuses it.
+  The stream sends events within 50 ms while a message is being answered, and doesn't count that time as idle.
+- Avoid: Give each event the id of what it belongs to, and let clients route by it.
+  A cursor says what a client has seen, not what an event is about.
+- Locked by: `tests/integration/test_turn_events.py`.
+
+### BB-432: A repeated request ran the turn a second time
+
+- Symptom: A client that lost its connection sent its message again with the same `Idempotency-Key`, while Hachi was still working on it.
+  Hachi then did the whole task twice.
+- Root cause: The key was looked up in the saved responses only, and a response is saved when the turn ends.
+- Fix: A request waits for the one with the same key that runs now, and then gets its response.
+- Avoid: A check for something that is saved at the end misses everything that is still under way.
+- Locked by: `tests/integration/test_turn_events.py`.
+
+### BB-433: The terminal UI showed each answer one turn late
+
+- Symptom: From the second message on, the chat showed the answer of the turn before.
+  An approval in a later turn was never shown, so the turn waited for nothing until it was denied.
+  A message sent while Hachi worked mixed both turns.
+- Root cause: BB-431 named the turn of every event, but the chat didn't read the name.
+  It stopped its stream as soon as the request was answered, before it had read the turn's last events.
+  The next stream started with those, and the old end of turn closed the new reply.
+- Fix: The chat sends a key with each message and learns its turn from `session.chat.started`.
+  `ConversationTurns` in `tui/cockpit/chat_turn.py` gives every event to its turn and drops the events of others.
+  The answer to the request is the final text, and one stream stays open until the last open turn has ended.
+  What Hachi writes after a tool call is a new line below it, and a tool's line changes when the tool finishes.
+- Avoid: Don't apply an event to the message on the screen.
+  Test a conversation of at least two quick messages against a real gateway, because a fake stream doesn't repeat old events.
+- Locked by: `tests/integration/test_tui_turns.py` and `tests/unit/tui/cockpit/test_transcript.py`.
+
+### BB-434: A chat longer than the screen couldn't be read
+
+- Symptom: Only the first screen of a long answer was visible in the terminal UI.
+  Later questions and answers were below the screen, and no key and no mouse wheel moved the text.
+- Root cause: The transcript was as high as the screen, so its text was cut off there and nothing was left to scroll.
+- Fix: The transcript is as high as its text, inside a pane that scrolls.
+  The pane follows new text until the reader scrolls up, and again when the reader is back at the end.
+  Page Up and Page Down scroll while the composer has the focus, and so do Home and End while it is empty.
+- Avoid: Test a view with more text than fits on the screen, and read its last line.
+  Textual's `anchor` lets go at the end when somebody scrolls down there, so `ChatView` holds on again before it adds text.
+- Locked by: `tests/unit/tui/cockpit/test_chat_scrolling.py`.
+
+### BB-435: The chat input lost what people typed and pasted
+
+- Symptom: A paste of several lines arrived as its first line.
+  No key added a line, and Ctrl+J announced a session switcher that doesn't exist.
+  After Escape in an idle chat, everything typed next disappeared or ran as shortcuts.
+- Root cause: The composer was a single-line `Input`, which drops the other lines of a paste.
+  Escape took its focus without a sign, and the chat ignored each key that wasn't a shortcut.
+- Fix: `tui/cockpit/composer.py` is a `TextArea` that sends on Enter, adds a line on Ctrl+J or Shift+Enter, and grows to eight lines.
+  Escape keeps a draft.
+  In an empty chat it turns the shortcuts on, the composer says so, and any key or paste that isn't a shortcut goes into the composer.
+- Avoid: A key press must do something that the person can see.
+  Send real key codes through a pseudo terminal, because many terminals send Shift+Enter as Enter.
+- Locked by: `tests/unit/tui/cockpit/test_composer.py`.
+
+### BB-436: Quitting the terminal UI waited for the turn and ended with a traceback
+
+- Symptom: Ctrl+Q while Hachi worked did nothing until the turn was finished, 37 seconds in one case, and for minutes while an approval waited.
+  Every quit then printed a traceback with `CancelledError`.
+  After a stop, the chat didn't say that the turn had stopped, and the composer lost the focus.
+  Ctrl+C only showed a hint.
+- Root cause: The app waits for its threads when it closes, and one of them waited for the answer to the message.
+  Nothing told the gateway to stop the turn.
+  The traceback came from uvicorn: when it is told not to wait for open streams, it leaves out the application's shutdown too, and cancels it instead.
+  A stop that reached the gateway before the turn started was dropped, and the chat closed the reply at `session.turn.cancelled`, before the notice came.
+- Fix: Quitting stops the turn, waits until the gateway has ended and saved it, and then closes the app, in about a second.
+  A stop is sent again until the message is answered, and messages that wait are not sent.
+  Ctrl+C stops the turn or clears the draft, and closes the app on a second press.
+  `StartupReportingServer` lets the application finish.
+  A tool that is running isn't cut off, so `hachi` says when it waits for one.
+- Avoid: Before you wait for a thread, tell what it waits for to end.
+  Check quitting in a pseudo terminal, while a turn runs, because a pilot doesn't show what the terminal shows afterwards.
+- Locked by: `tests/integration/test_tui_stop_and_quit.py`, `tests/test_gateway_startup.py`, and `tests/unit/cli/test_exit_with_running_command.py`.
+
+### BB-437: A continued conversation opened on an empty screen
+
+- Symptom: `hachi -c` and `hachi -r` gave the model the earlier messages, but the chat showed the start page, as if nothing had been said.
+  The new messages were saved as another conversation, so the next `hachi -c` had lost the part before them.
+- Root cause: The launcher passed the saved id to the gateway's runtime only.
+  The terminal UI didn't know that it continued anything, and started a session with a new id, which got a copy of the messages in its memory.
+  `hachi -c` also chose the session that was started last, even when another one had the newest message.
+- Fix: The launcher passes the saved id to the chat, which loads the messages through `GET /sessions/{id}/events` and sends new ones to the same id, so the gateway resumes that conversation (BB-1353).
+  When the gateway answers 410, because the conversation has no owner or was closed, the chat says so and goes on in a new session that knows the messages.
+  `hachi -c` takes the conversation with the newest message.
+- Avoid: When the model gets context, show the person the same context.
+  Resume a conversation under its own id instead of copying it.
+- Locked by: `tests/integration/test_tui_resume.py` and `tests/unit/tui/cockpit/test_chat_history.py`.
+
+### BB-438: The help closed at once, and nothing on the screen said which keys work
+
+- Symptom: `?` seemed to do nothing.
+  The line with the key hints at the bottom was empty in every view, and so were the column titles of the tables.
+  The hints and the help named keys that did nothing, such as `P` for pause, and `/` only showed a message.
+- Root cause: Textual hands a key on to the app after the screen has used it, and the app looks for a binding on the window that is on top by then.
+  The key that opened the help was therefore also the key that closed it.
+  The bands had a height of 1 with a border, and the border takes the only row.
+  The hints were copied from the design, and nothing compared them with the keys that have a handler.
+- Fix: `CockpitScreen` stops a key that it has used.
+  The bands are two rows high.
+  The footer and the help show only keys with a handler, with quitting, in 80 columns.
+  `/` filters the tables and the skills, and searches the memory.
+- Avoid: Stop a key event when its key opens a window.
+  In Textual a border is part of the height.
+  Take a key hint out together with its handler.
+- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key in the footer of each view.
+
+### BB-439: Views and commands offered keys and actions that didn't exist
+
+- Symptom: The panes named keys such as `[G] require approval`, `[e] edit caps`, `[x] cancel task`, and `[r] re-run role`, and nothing happened.
+  Five of the six tabs of the task view couldn't be reached.
+  Most commands in the `Ctrl+K` list only showed a message, such as "compact memory queued", about work that nobody did.
+- Root cause: The hints came from the design, and `_dispatch_optional` skips a missing handler without a word.
+- Fix: A hint without a handler is gone, or names the place where the change is made.
+  The arrow keys switch the tabs, and `6` lists the memory writes that were blocked.
+  Every command in the list does what it says.
+- Avoid: Don't show a key or a command before its handler exists.
+- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key that a pane names and runs every command.
+
+### BB-440: The terminal UI showed made-up numbers in a real session
+
+- Symptom: On an empty home, the resources view showed 2 active agents, 1,284 messages, and a 61% cache hit rate.
+  The dashboard always said that Hachi is working.
+  The safety pane listed "tool call signing" as enabled, which Hachi doesn't have.
+  When the gateway failed, the views showed sample approvals, tasks, and a model.
+  The panel beside the chat stayed at 0 tokens and $0.00.
+- Root cause: The views had the design's numbers as literals, which is the mistake of BB-60 again.
+  `CockpitData._call` used the sample data for two cases: no gateway, and a gateway call that failed.
+  The panel was built once, before the first turn, and summed a field that the gateway always sends as 0.
+- Fix: The views show what the gateway reports, and a dash or "not loaded" for the rest.
+  A failed call returns an empty or unknown value, and the top line says that Hachi reconnects.
+  Apart from the two cases below, sample data appears only with `hachi cockpit --demo`, and the top line then says "sample data".
+  A change that the gateway refused is no longer reported as done.
+- Still open: `skills()` and `og()` return sample skills when their call fails, because `test_cockpit_data_fallback.py` asserts it.
+  A cockpit whose gateway client can't be built also opens on sample data, because `test_tui_error_boundaries.py` asserts it.
+  Its top line says "sample data".
+- Avoid: Keep sample data out of every path that a real session can take.
+  Test a view against a gateway with an empty home and against one that fails.
+- Locked by: `tests/unit/tui/cockpit/test_real_values.py`, `tests/unit/cli/test_cockpit_demo.py`, and `tests/integration/test_tui_turns.py`.
+
 ### BB-443: The first start chose an Ollama that wasn't running, and every message failed
 
 - Symptom: On a computer with the `ollama` program, the first `hachi` skipped the setup and saved `ollama` with `llama3.1`.
@@ -4966,16 +4850,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Show a good state only after something confirmed it.
 - Locked by: `frontend/src/features/sign-in/SignInGate.test.tsx`.
 
-### BB-452: An idle web page kept saying "connected" after the gateway stopped
-
-- Symptom: 40 seconds after the gateway stopped, an idle page still said "connected".
-  After a failed request, "Reconnecting" stayed until the next request, although the gateway was back.
-- Root cause: Only requests change the state (BB-263), and an idle page sends none.
-- Fix: `useGatewayHeartbeat` asks `/health` every 10 seconds while the page is visible, and every 3 seconds while the gateway is away.
-  When the gateway is back, the page loads its session list, spend, and settings again.
-- Avoid: A state that is shown all the time needs a check that runs all the time.
-- Locked by: `frontend/src/lib/hooks/useGatewayHeartbeat.test.ts`.
-
 ### BB-450: The reports about sessions covered only the oldest one
 
 - Symptom: The permission audit, the active and failed jobs, the sub-agent reports, and the MCP servers came from the oldest open session.
@@ -5007,6 +4881,160 @@ The agent pays far more attention to a comment beside the function than to a doc
   The notice says that web search isn't set up, and the Routines tab begins the message that sets up a routine.
 - Avoid: Show an unknown value as unknown, and write a label from what the data covers.
 - Locked by: `frontend/src/lib/data/domains/skills.test.ts`, `frontend/src/features/authoring/Authoring.test.tsx`, `frontend/src/features/settings/components/sections/SpendSection.test.tsx`, `frontend/tests/work-route.test.tsx`, `frontend/tests/integrations-mcp.test.tsx`, `frontend/src/components/overlays/CommandPalette.interaction.test.tsx`, `tests/integration/test_conversation_search.py`, `tests/unit/cli/test_library_without_a_session.py`, and `tests/unit/gateway/test_spend_modality.py`.
+
+### BB-452: An idle web page kept saying "connected" after the gateway stopped
+
+- Symptom: 40 seconds after the gateway stopped, an idle page still said "connected".
+  After a failed request, "Reconnecting" stayed until the next request, although the gateway was back.
+- Root cause: Only requests change the state (BB-263), and an idle page sends none.
+- Fix: `useGatewayHeartbeat` asks `/health` every 10 seconds while the page is visible, and every 3 seconds while the gateway is away.
+  When the gateway is back, the page loads its session list, spend, and settings again.
+- Avoid: A state that is shown all the time needs a check that runs all the time.
+- Locked by: `frontend/src/lib/hooks/useGatewayHeartbeat.test.ts`.
+
+### BB-453: An attached file that Hachi couldn't read was sent without a word
+
+- Symptom: You attached a PDF, a Word file, or a `.log` file in the web UI, and Hachi asked for the file or tried to read a made-up path.
+  Neither you nor the model was told that the file's text was missing, or that PDF and Word files need the `files` extra.
+- Root cause: The type of a file came from the browser, which calls a `.ts` file a video and doesn't know `.log`.
+  A type without a reader and a failed extraction only left a line in the log.
+- Fix: `src/hachi/core/storage/_file_text.py` takes the type from the file's name, reads a file of an unknown type if it holds text, and gives a reason for every file it can't read.
+  The reason is saved in the `problem` column of `files.db`, and it names the command that fits the installation (`install_command`).
+  The web UI shows it below the attachment before you send the message, the model gets it in one line, and `hachi doctor` lists the kinds of files that Hachi can read.
+- Avoid: When a step can't do its work, give the reason to the person and to the model, not only to the log.
+- Locked by: `tests/integration/test_attached_files.py`, `tests/unit/core/storage/test_file_text.py`, `tests/unit/core/config/test_install_command.py`, `tests/unit/cli/test_doctor_readable_files.py`, and `ConversationComposer.attachments.test.tsx`.
+
+### BB-454: The end of a long attachment was missing
+
+- Symptom: Hachi answered from the first page of an attached text file as if it was the whole file.
+- Root cause: The text was cut after 4,096 characters, and nothing told the model how to get the rest.
+  `read_attachment` had no way to start later in the file.
+- Fix: `src/hachi/gateway/attached_files.py` brings in up to 32,000 characters for all files of a message together.
+  Short files come in whole, and long ones share what is left.
+  A note below a cut text says how long the file is, and which call of `read_attachment` reads on.
+  A file over the limit of 5 per message is named too.
+- Avoid: Where you cut text for the model, say how much is missing and how to read it.
+- Locked by: `tests/integration/test_attached_files.py` and `tests/unit/tools/test_reading_long_files.py`.
+
+### BB-455: Your own message showed the text around an attached file
+
+- Symptom: After a turn or a reload, your message in the web UI held the whole text of the attached file, with the warning for the model that surrounds it.
+- Root cause: The web UI only recognized the block of a picture.
+- Fix: `frontend/src/lib/data/domains/messageAttachments.ts` reads every block that the gateway writes, and the message shows your words and the names of the files.
+  It takes blocks only off the end of a message, so your own words stay even if they look like one.
+- Avoid: When the gateway changes what it adds to a message, change `splitSentMessage` with it.
+- Locked by: `messageAttachments.test.ts`.
+
+### BB-456: The agent couldn't read past the start of a file, or read a PDF
+
+- Symptom: `read_file` returned the first 8,000 characters of a file, and the agent fell back to terminal commands for the rest.
+  For a PDF or Word file it returned an error about the encoding.
+- Root cause: The tool had no parameter for a position, and it didn't use the readers that attachments have.
+- Fix: `read_file` and `read_attachment` take `offset` and `limit`, and each part ends with its position and how much is left.
+  `read_file` reads PDF, Word, and Excel files with `extract_text`.
+- Avoid: Give a tool that can cut its result a way to read on, and count the positions in the text that the model sees.
+- Locked by: `tests/unit/tools/test_reading_long_files.py`.
+
+### BB-457: A file that the agent attached never had text
+
+- Symptom: After `attach_file`, `read_attachment` always said to try again after the extraction.
+- Root cause: Only the upload route of the gateway extracted the text.
+- Fix: `attach_file` and the upload route both call `extract_now`.
+- Avoid: When two ways lead to the same store, let both call the same function.
+- Locked by: `tests/unit/tools/test_reading_long_files.py`.
+
+### BB-458: Tables in .docx files were left out
+
+- Symptom: Hachi didn't see the content of a table in a Word file, and didn't say so.
+- Root cause: The reader went through the paragraphs of the document, and a table isn't one.
+- Fix: `read_word_text` goes through paragraphs and tables in their order, with one line for each row.
+- Avoid: Test a document reader with a table, not only with paragraphs.
+- Locked by: `tests/unit/core/storage/test_document_extraction.py`, which the `optional-extras` job in CI runs.
+
+### BB-459: The web chat gave events to the message on the screen
+
+- Symptom: After a quick follow-up, the new question got the answer of the one before in 3 of 10 tries.
+  A tool card stayed at "working" after the answer was there, in 5 of 9 tries.
+- Root cause: `chat.ts` opened a stream for each message and gave each event to the last reply.
+  When the answer to the request arrived first, the stream was closed or already belonged to the next message.
+- Fix: `chatTurns.ts` gives each event to the reply of its `turn_id`, and finds that reply by the message's key or by the answer to the request.
+  One stream per open conversation (`chatStream.ts`) stays open between messages, so late events still settle the tool cards.
+  The answer to the request is the final text.
+- Avoid: Never apply an event to "the current message".
+  Look up the message that the event names.
+- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts`, `frontend/src/lib/data/domains/chatStream.test.ts`, and `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-460: A reload during an answer hid the question and the rest of the answer
+
+- Symptom: You reloaded the page while Hachi was answering.
+  The question was gone, nothing said that Hachi was still working, and the next message got the rest of the old answer.
+- Root cause: The page loaded saved messages only, which a turn joins when it ends, and opened no stream until you sent something.
+- Fix: `Conversation` reads the history, shows the running turn from it, and follows the stream from there.
+  Whether Hachi works is read from the messages, not kept in a flag of its own.
+- Avoid: State that a reload loses must come back from the gateway.
+  Test each state of a page with a reload.
+- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-461: Two tabs on one conversation mixed up their answers
+
+- Symptom: A tab didn't show what you asked in another tab, and put the other tab's answer under its own next question.
+  Turns from a channel or a schedule had the same problem.
+- Root cause: The page knew only the messages that it had sent itself.
+- Fix: A turn whose key this tab doesn't know gets its own question and answer, in the order in which the turns ran.
+- Avoid: A conversation can have several writers.
+  Show what the gateway says happened, not only what this client did.
+- Locked by: `frontend/src/lib/data/domains/chatTurns.test.ts` and `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-462: Leaving a conversation during an answer lost the answer
+
+- Symptom: You switched to another conversation, or to another page, while Hachi was answering.
+  The answer was missing or incomplete when you came back, and a new conversation wasn't in the list until its first answer was done.
+- Root cause: Leaving closed the stream and dropped the state of the running message.
+  Coming back loaded saved messages only.
+- Fix: Leaving only stops reading, and coming back reads the history and follows the turn again.
+  A conversation that you leave during its first turn stays in the list.
+- Avoid: What a page shows and what Hachi does are separate.
+  Closing one must not end or forget the other.
+- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-463: A message that failed could not be sent again safely
+
+- Symptom: When the connection broke during an answer, a retry ran the whole task again.
+  Retry worked for the last message only, and the partial answer was replaced by the error.
+  Another tab showed the address of the provider and a link for developers as the reason.
+  After a reload, the question and the reason were gone.
+- Root cause: A retry made a new key, so the gateway couldn't know that it was the same message.
+  A failed turn isn't saved, and the gateway added only a running turn to the saved history.
+  The event of a failed turn had the text of the exception, not the reason that the request gets.
+- Fix: A message keeps its key for every retry, and each failed reply has its own Retry button.
+  A lost connection keeps the partial answer, and the reply goes on by itself when the stream is back.
+  `failed_turn_message` writes the reason for both the event and the response.
+  The history ends with the last turn if it failed, and a reply whose files the page can't send again has no Retry button.
+- Avoid: Make the key when the person sends the message, not when a request is made.
+- Locked by: `frontend/tests/chat-turns-on-page.test.tsx`, `tests/integration/test_turn_events.py`, and `tests/unit/gateway/test_provider_reply_errors.py`.
+
+### BB-464: An approval request appeared outside the view
+
+- Symptom: Hachi waited for your approval, but the buttons were below the visible part of the chat, in 9 of 9 tries.
+  Each decision showed the same notice twice, on top of the message box.
+  When a turn asked for two approvals at once, only the last one was shown.
+- Root cause: The chat scrolled to the end when a message changed, and the request isn't a message.
+  It also scrolled before the new content had its height.
+  Both the button and the store announced the decision.
+- Fix: `useFollowOutput` keeps the end in view whenever the content changes its height, until you scroll up.
+  Then a button says "Hachi needs your answer" and takes you there.
+  Requests wait in a queue, and notices appear at the top of the chat page.
+- Avoid: Follow the height of the content, not a list of things that may change it.
+- Locked by: `frontend/src/features/conversation/useFollowOutput.test.tsx` and `frontend/tests/chat-turns-on-page.test.tsx`.
+
+### BB-465: A long answer lost its start when the page was reloaded
+
+- Symptom: You reloaded the page during a long answer.
+  The question and the first part of the answer were missing until the turn ended.
+- Root cause: `RuntimeReadModels` keeps the last 2,000 events, and a long answer alone has more.
+- Fix: The events of the running turn stay until it ends, up to 20,000.
+- Avoid: A limit on a log must not cut into what is still being read.
+- Locked by: `tests/integration/test_turn_events.py`.
 
 ### BB-466: A long task lost the request it was working on
 
@@ -5062,6 +5090,49 @@ The agent pays far more attention to a comment beside the function than to a doc
   Try several wordings on recorded requests and count the outcomes, because one good run proves little.
 - Locked by: `tests/unit/core/memory/test_history_window.py`, `tests/unit/core/agent/test_long_turns.py`.
 
+### BB-471: Deleting a conversation during a turn left that turn behind
+
+- Symptom: You deleted a conversation while Hachi was still answering in it.
+  The conversation left the list, but the last message stayed in `sessions.db`, in pending jobs, and in a new digest that recall reads, and the answer stayed among the saved replies.
+- Root cause: The deletion ran at once, and the turn it interrupted wrote its records afterwards, when it ended.
+  The log of past messages has no link to the conversation, so nothing refused the late write.
+- Fix: After the agent of a deleted conversation has stopped, `forget_late_writes` deletes what its last turn wrote.
+  The message route doesn't save a reply for a conversation that is gone.
+- Avoid: A delete isn't finished while something that writes the same data still runs.
+  Delete again after the writer has stopped.
+- Locked by: `tests/integration/test_forgetting.py`.
+
+### BB-472: The web UI kept writing to a deleted conversation
+
+- Symptom: You deleted the open conversation while the list had another one.
+  The next message failed with "Connection reset", and a deletion during a turn left the deleted transcript on screen under the other conversation's title.
+- Root cause: The list has saved ids, but a conversation that started in the tab goes by its gateway id.
+  `deleteSessionLive` compared the two, which never match, so it didn't notice that the open conversation was gone.
+- Fix: `deleteConversation` asks the gateway which saved id belongs to the open conversation, and starts a new one if that is the one deleted.
+- Avoid: Before you compare two ids, check that both are saved ids or both are gateway ids.
+- Locked by: `frontend/src/features/conversation/deletion.test.tsx`.
+
+### BB-473: A failed deletion made the open conversation unusable
+
+- Symptom: The disk was full or the database was locked when you deleted the open conversation.
+  It stayed in the list, but every message to it was refused, and a locked database gave a 500 without a reason.
+- Root cause: `SavedSessions.close` marks the conversation as closed before it deletes the history, and nothing undid that.
+  The mark itself was made outside the code that reports a storage error.
+- Fix: If the history can't be deleted, the mark is removed again, so the next message resumes the conversation.
+  Both steps now answer 503 with the reason.
+- Avoid: When the second step of a change can fail, decide what happens to the first one.
+- Locked by: `tests/integration/test_forgetting.py`.
+
+### BB-474: Reading your own attachment needed an approval
+
+- Symptom: You attached a long file, and Hachi asked to read a path that doesn't exist, such as `<current folder>/d386d574...`.
+  In the sandbox tier it couldn't read the rest of the file, or list your attachments.
+- Root cause: `register_file_tools` gave the file's id to `check_path`, which took it for a file in the current folder.
+- Fix: `read_attachment` and `list_attachments` don't ask, because they reach only the files that you attached or allowed Hachi to attach.
+  `attach_file` still checks its path.
+- Avoid: Give a permission check the thing that is accessed, not an id that looks like a path.
+- Locked by: `tests/unit/tools/test_attachment_permissions.py`.
+
 ### BB-475: The memory guard refused ordinary sentences in several languages
 
 - Symptom: A fact with a Persian verb or a family emoji was refused with `invisible_unicode`, and a past message with one was never recalled.
@@ -5073,132 +5144,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   Between Latin or Cyrillic letters, or several in a row, they are still refused, and the search for instructions still ignores all of them.
 - Avoid: Before you refuse a character, check which languages are written with it.
 - Locked by: `tests/test_memory_guard.py`.
-
-### BB-433: The terminal UI showed each answer one turn late
-
-- Symptom: From the second message on, the chat showed the answer of the turn before.
-  An approval in a later turn was never shown, so the turn waited for nothing until it was denied.
-  A message sent while Hachi worked mixed both turns.
-- Root cause: BB-431 named the turn of every event, but the chat didn't read the name.
-  It stopped its stream as soon as the request was answered, before it had read the turn's last events.
-  The next stream started with those, and the old end of turn closed the new reply.
-- Fix: The chat sends a key with each message and learns its turn from `session.chat.started`.
-  `ConversationTurns` in `tui/cockpit/chat_turn.py` gives every event to its turn and drops the events of others.
-  The answer to the request is the final text, and one stream stays open until the last open turn has ended.
-  What Hachi writes after a tool call is a new line below it, and a tool's line changes when the tool finishes.
-- Avoid: Don't apply an event to the message on the screen.
-  Test a conversation of at least two quick messages against a real gateway, because a fake stream doesn't repeat old events.
-- Locked by: `tests/integration/test_tui_turns.py` and `tests/unit/tui/cockpit/test_transcript.py`.
-
-### BB-434: A chat longer than the screen couldn't be read
-
-- Symptom: Only the first screen of a long answer was visible in the terminal UI.
-  Later questions and answers were below the screen, and no key and no mouse wheel moved the text.
-- Root cause: The transcript was as high as the screen, so its text was cut off there and nothing was left to scroll.
-- Fix: The transcript is as high as its text, inside a pane that scrolls.
-  The pane follows new text until the reader scrolls up, and again when the reader is back at the end.
-  Page Up and Page Down scroll while the composer has the focus, and so do Home and End while it is empty.
-- Avoid: Test a view with more text than fits on the screen, and read its last line.
-  Textual's `anchor` lets go at the end when somebody scrolls down there, so `ChatView` holds on again before it adds text.
-- Locked by: `tests/unit/tui/cockpit/test_chat_scrolling.py`.
-
-### BB-435: The chat input lost what people typed and pasted
-
-- Symptom: A paste of several lines arrived as its first line.
-  No key added a line, and Ctrl+J announced a session switcher that doesn't exist.
-  After Escape in an idle chat, everything typed next disappeared or ran as shortcuts.
-- Root cause: The composer was a single-line `Input`, which drops the other lines of a paste.
-  Escape took its focus without a sign, and the chat ignored each key that wasn't a shortcut.
-- Fix: `tui/cockpit/composer.py` is a `TextArea` that sends on Enter, adds a line on Ctrl+J or Shift+Enter, and grows to eight lines.
-  Escape keeps a draft.
-  In an empty chat it turns the shortcuts on, the composer says so, and any key or paste that isn't a shortcut goes into the composer.
-- Avoid: A key press must do something that the person can see.
-  Send real key codes through a pseudo terminal, because many terminals send Shift+Enter as Enter.
-- Locked by: `tests/unit/tui/cockpit/test_composer.py`.
-
-### BB-436: Quitting the terminal UI waited for the turn and ended with a traceback
-
-- Symptom: Ctrl+Q while Hachi worked did nothing until the turn was finished, 37 seconds in one case, and for minutes while an approval waited.
-  Every quit then printed a traceback with `CancelledError`.
-  After a stop, the chat didn't say that the turn had stopped, and the composer lost the focus.
-  Ctrl+C only showed a hint.
-- Root cause: The app waits for its threads when it closes, and one of them waited for the answer to the message.
-  Nothing told the gateway to stop the turn.
-  The traceback came from uvicorn: when it is told not to wait for open streams, it leaves out the application's shutdown too, and cancels it instead.
-  A stop that reached the gateway before the turn started was dropped, and the chat closed the reply at `session.turn.cancelled`, before the notice came.
-- Fix: Quitting stops the turn, waits until the gateway has ended and saved it, and then closes the app, in about a second.
-  A stop is sent again until the message is answered, and messages that wait are not sent.
-  Ctrl+C stops the turn or clears the draft, and closes the app on a second press.
-  `StartupReportingServer` lets the application finish.
-  A tool that is running isn't cut off, so `hachi` says when it waits for one.
-- Avoid: Before you wait for a thread, tell what it waits for to end.
-  Check quitting in a pseudo terminal, while a turn runs, because a pilot doesn't show what the terminal shows afterwards.
-- Locked by: `tests/integration/test_tui_stop_and_quit.py`, `tests/test_gateway_startup.py`, and `tests/unit/cli/test_exit_with_running_command.py`.
-
-### BB-437: A continued conversation opened on an empty screen
-
-- Symptom: `hachi -c` and `hachi -r` gave the model the earlier messages, but the chat showed the start page, as if nothing had been said.
-  The new messages were saved as another conversation, so the next `hachi -c` had lost the part before them.
-- Root cause: The launcher passed the saved id to the gateway's runtime only.
-  The terminal UI didn't know that it continued anything, and started a session with a new id, which got a copy of the messages in its memory.
-  `hachi -c` also chose the session that was started last, even when another one had the newest message.
-- Fix: The launcher passes the saved id to the chat, which loads the messages through `GET /sessions/{id}/events` and sends new ones to the same id, so the gateway resumes that conversation (BB-353).
-  When the gateway answers 410, because the conversation has no owner or was closed, the chat says so and goes on in a new session that knows the messages.
-  `hachi -c` takes the conversation with the newest message.
-- Avoid: When the model gets context, show the person the same context.
-  Resume a conversation under its own id instead of copying it.
-- Locked by: `tests/integration/test_tui_resume.py` and `tests/unit/tui/cockpit/test_chat_history.py`.
-
-### BB-438: The help closed at once, and nothing on the screen said which keys work
-
-- Symptom: `?` seemed to do nothing.
-  The line with the key hints at the bottom was empty in every view, and so were the column titles of the tables.
-  The hints and the help named keys that did nothing, such as `P` for pause, and `/` only showed a message.
-- Root cause: Textual hands a key on to the app after the screen has used it, and the app looks for a binding on the window that is on top by then.
-  The key that opened the help was therefore also the key that closed it.
-  The bands had a height of 1 with a border, and the border takes the only row.
-  The hints were copied from the design, and nothing compared them with the keys that have a handler.
-- Fix: `CockpitScreen` stops a key that it has used.
-  The bands are two rows high.
-  The footer and the help show only keys with a handler, with quitting, in 80 columns.
-  `/` filters the tables and the skills, and searches the memory.
-- Avoid: Stop a key event when its key opens a window.
-  In Textual a border is part of the height.
-  Take a key hint out together with its handler.
-- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key in the footer of each view.
-
-### BB-439: Views and commands offered keys and actions that didn't exist
-
-- Symptom: The panes named keys such as `[G] require approval`, `[e] edit caps`, `[x] cancel task`, and `[r] re-run role`, and nothing happened.
-  Five of the six tabs of the task view couldn't be reached.
-  Most commands in the `Ctrl+K` list only showed a message, such as "compact memory queued", about work that nobody did.
-- Root cause: The hints came from the design, and `_dispatch_optional` skips a missing handler without a word.
-- Fix: A hint without a handler is gone, or names the place where the change is made.
-  The arrow keys switch the tabs, and `6` lists the memory writes that were blocked.
-  Every command in the list does what it says.
-- Avoid: Don't show a key or a command before its handler exists.
-- Locked by: `tests/unit/tui/cockpit/test_keys_and_help.py`, which presses every key that a pane names and runs every command.
-
-### BB-440: The terminal UI showed made-up numbers in a real session
-
-- Symptom: On an empty home, the resources view showed 2 active agents, 1,284 messages, and a 61% cache hit rate.
-  The dashboard always said that Hachi is working.
-  The safety pane listed "tool call signing" as enabled, which Hachi doesn't have.
-  When the gateway failed, the views showed sample approvals, tasks, and a model.
-  The panel beside the chat stayed at 0 tokens and $0.00.
-- Root cause: The views had the design's numbers as literals, which is the mistake of BB-60 again.
-  `CockpitData._call` used the sample data for two cases: no gateway, and a gateway call that failed.
-  The panel was built once, before the first turn, and summed a field that the gateway always sends as 0.
-- Fix: The views show what the gateway reports, and a dash or "not loaded" for the rest.
-  A failed call returns an empty or unknown value, and the top line says that Hachi reconnects.
-  Apart from the two cases below, sample data appears only with `hachi cockpit --demo`, and the top line then says "sample data".
-  A change that the gateway refused is no longer reported as done.
-- Still open: `skills()` and `og()` return sample skills when their call fails, because `test_cockpit_data_fallback.py` asserts it.
-  A cockpit whose gateway client can't be built also opens on sample data, because `test_tui_error_boundaries.py` asserts it.
-  Its top line says "sample data".
-- Avoid: Keep sample data out of every path that a real session can take.
-  Test a view against a gateway with an empty home and against one that fails.
-- Locked by: `tests/unit/tui/cockpit/test_real_values.py`, `tests/unit/cli/test_cockpit_demo.py`, and `tests/integration/test_tui_turns.py`.
 
 ### BB-476: A local model on Ollama got half of each request
 
@@ -5261,33 +5206,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   With a home folder in an unusual place, the model then refused 9 of 10 files in `Documents`.
 - Locked by: `test_the_model_learns_where_the_allowed_folders_are`.
 
-### BB-485: Sub-agents asked for a Claude model that the provider doesn't have
-
-- Symptom: With another vendor's model over Anthropic's protocol, such as a model that starts with `glm-`, the chat worked and every sub-agent asked that vendor for `claude-haiku-5-5`.
-  A setup whose `allowed_models` leaves out the small Claude model used it anyway.
-- Root cause: Every provider of the kind `anthropic` got the default sub-agent model, whatever the settings said.
-- Fix: Sub-agents choose their model with `small_model`, the rule that titles and summaries already follow.
-- Avoid: Use one function to choose a model that the user didn't name.
-- Locked by: `tests/integration/test_sub_agent_model.py`.
-
-### BB-486: An allowed folder with a space in its name opened another folder to the file server
-
-- Symptom: With `/x/Tax Files` allowed, the filesystem MCP server was started for `/x/Tax` and `Files`.
-  It couldn't open the allowed folder, and it could open `/x/Tax` if that folder existed.
-- Root cause: The paths were joined with spaces into one text and split again later.
-- Fix: The arguments stay a list.
-- Avoid: Don't join arguments into a command line that is split again.
-- Locked by: `test_an_allowed_folder_with_a_space_reaches_the_filesystem_server_whole`.
-
-### BB-487: Hachi promised a reminder that nothing was left to send
-
-- Symptom: After `hachi run "Remind me every minute"`, the answer was "You'll get a reminder in chat every minute".
-  Schedules run only while Hachi is open, and their results appear in conversations of their own.
-- Root cause: `create_schedule` answered only with the id and the time of the next run, so the model couldn't know.
-- Fix: The answer names both facts and `hachi daemon install`.
-- Avoid: When a tool's effect depends on something that the model can't see, say so in the tool's answer.
-- Locked by: `tests/unit/tools/test_schedule_answers.py`.
-
 ### BB-481: Started in the home folder, Hachi couldn't use the terminal at all
 
 - Symptom: "What's in my Downloads folder?" failed in 3 of 3 tries with `hachi run`, although Downloads was allowed.
@@ -5329,6 +5247,33 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It also runs for `cp`, `copy`, `mv`, and `move`, with the folder that the command runs in.
 - Avoid: A command on the list still needs every check that no approval can lift.
 - Locked by: `test_a_blocked_folder_that_does_not_exist_yet_cannot_be_created`.
+
+### BB-485: Sub-agents asked for a Claude model that the provider doesn't have
+
+- Symptom: With another vendor's model over Anthropic's protocol, such as a model that starts with `glm-`, the chat worked and every sub-agent asked that vendor for `claude-haiku-5-5`.
+  A setup whose `allowed_models` leaves out the small Claude model used it anyway.
+- Root cause: Every provider of the kind `anthropic` got the default sub-agent model, whatever the settings said.
+- Fix: Sub-agents choose their model with `small_model`, the rule that titles and summaries already follow.
+- Avoid: Use one function to choose a model that the user didn't name.
+- Locked by: `tests/integration/test_sub_agent_model.py`.
+
+### BB-486: An allowed folder with a space in its name opened another folder to the file server
+
+- Symptom: With `/x/Tax Files` allowed, the filesystem MCP server was started for `/x/Tax` and `Files`.
+  It couldn't open the allowed folder, and it could open `/x/Tax` if that folder existed.
+- Root cause: The paths were joined with spaces into one text and split again later.
+- Fix: The arguments stay a list.
+- Avoid: Don't join arguments into a command line that is split again.
+- Locked by: `test_an_allowed_folder_with_a_space_reaches_the_filesystem_server_whole`.
+
+### BB-487: Hachi promised a reminder that nothing was left to send
+
+- Symptom: After `hachi run "Remind me every minute"`, the answer was "You'll get a reminder in chat every minute".
+  Schedules run only while Hachi is open, and their results appear in conversations of their own.
+- Root cause: `create_schedule` answered only with the id and the time of the next run, so the model couldn't know.
+- Fix: The answer names both facts and `hachi daemon install`.
+- Avoid: When a tool's effect depends on something that the model can't see, say so in the tool's answer.
+- Locked by: `tests/unit/tools/test_schedule_answers.py`.
 
 ### BB-488: A path could pass the permission check unseen
 
@@ -5617,7 +5562,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: `cp` refused a file over 50 MB, and so did `head` and `tail`, also when a person would have approved it.
   In 0.4.0, an approval made both work.
-- Root cause: Since BB-346, no approval lifts the size limit, and these commands counted as reading the whole file.
+- Root cause: Since BB-1346, no approval lifts the size limit, and these commands counted as reading the whole file.
 - Fix: The limit no longer applies to a copy, or to the part that `head` and `tail` show.
   They look at 5 million bytes at most, because a line can be as long as the file.
   A copy still can't replace a file that is over the limit.
@@ -6252,64 +6197,115 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Show a setting through the function that the runtime uses to read it.
 - Locked by: `test_doctor_shows_the_caps_in_force`.
 
-### BB-640: A stopped turn left its command running
+### BB-580: A saved setting hid the turn that ran from everything that ends or follows a session
 
-- Symptom: After Stop, the end of the turn's time, or Ctrl+C, the chat said that the turn was cancelled.
-  A command that the agent had started kept running, for up to two minutes, also after Hachi had closed.
-- Root cause: The turn only stopped waiting for the tool.
-  `run_contained` knew no other end than its own timeout.
-- Fix: A turn that gives up a tool call says so in `ToolTime.given_up`.
-  `run_contained` looks for that every 0.1 seconds and then ends the command with everything it started.
-  The model calls of that tool, such as a sub-agent's, end too.
-- Avoid: When a turn stops waiting for something, end the thing itself too.
-- Locked by: `test_a_stop_ends_the_command_too`, `test_the_end_of_the_turns_time_ends_the_command_too`.
+- Symptom: After a provider or a permission setting was saved during an answer, Stop and closing the session didn't reach that answer.
+  It ran to its end, with every model call.
+  When the gateway stopped, the answer, its question, and its cost were lost.
+  A web page got nothing more of the answer, and the session's cost stayed at its old value until the next message.
+- Root cause: The save starts a new agent for each session, and the old one finishes its turn (BB-220).
+  `interrupt_session`, `close_connection`, and `shutdown` looked only at the new agents, and each agent had an event log of its own.
+- Fix: They reach every agent of the session, the retired ones too, and a replacement and a retirement are one step.
+  The new agent goes on in the event log of the old one, and gets the turn and its cost as soon as the turn ends.
+  Turning an MCP server off or removing it reaches the retired agents too.
+- Avoid: Use `_agents_of` or `_every_agent` for what has to reach a running turn.
+  `_agents` has only the agents for the next one.
+- Locked by: `tests/integration/test_endings_after_a_settings_change.py`.
 
-### BB-641: A longer time limit for commands had no effect
+### BB-581: An OpenAI client got a 400 when the gateway stopped its request
 
-- Symptom: With `timeout=600` for the terminal in the permissions, a command that took longer than two minutes was reported as timed out.
-  It kept running, and its output was lost.
-- Root cause: The limit that applies to every tool is 120 seconds, and the command tools didn't ask for more.
-- Fix: `run_terminal_command` and `run_shell_script` ask for their time with `take_time`, as delegated tasks do.
-- Avoid: A tool with its own time limit asks for that time with `take_time`.
-- Locked by: `test_a_command_may_take_longer_than_other_tools`.
+- Symptom: When the gateway stopped during a chat completion, the client got a 400 with `Unknown session_id`, which blames the request, instead of the 503 with the code `cancelled`.
+- Root cause: The shutdown removes the request's agent first, and the endpoint still read the turn's events from it.
+  That raised the error for a session that never existed, before the endpoint looked at the turn's outcome.
+- Fix: A stopping runtime says that it is stopping when it has no agent for an id, and the endpoint takes that for the end of the events.
+- Avoid: Don't use the error for an unknown id when the runtime has thrown the agent away itself.
+- Locked by: `test_an_openai_client_learns_that_its_request_was_stopped`.
 
-### BB-642: A saved conversation no longer showed which tools were used
+### BB-582: A stopping gateway started new sessions and paid answers
 
-- Symptom: After a reload of the web chat, or with `/resume` in the terminal UI, the answers of a conversation had lost their tool cards.
-- Root cause: The store keeps the names of a turn's tools in `interaction_log`, and the events of a saved conversation were built from `messages` alone.
-- Fix: `SessionStore.get_session_messages` names the tools of each answer, and `build_saved_events` makes a `tool.call.completed` event for each.
-  The results of the tools aren't saved, so these cards have no details, and in the web chat a card that is already there keeps its own.
-- Avoid: When a live event shows something new, check that the saved conversation shows it too.
-- Locked by: `test_a_saved_conversation_shows_the_tools_of_each_answer`, `chatTurns.test.ts` (shows the tools of an answer).
+- Symptom: While `hachi serve` ended its sessions, which can take seconds, a new session or an OpenAI request got a new agent and a paid answer, and a long answer was cut off with a 500 error.
+  A message to an open session got a 400 with `Unknown session_id`.
+  So did a message that waited for the answer before it, and it wasn't saved.
+- Root cause: The runtime had no state for stopping.
+  It emptied its list of agents, and then took new ones, which nobody shut down.
+- Fix: `TurnGate` closes before the first turn is stopped.
+  After that, a new session or message gets a 503 with the code `service_unavailable`, also when its agent was still starting.
+  The shutdown then waits until every message that came in before has its answer.
+- Avoid: Close the entrance before you empty the room.
+- Locked by: `tests/integration/test_requests_while_the_gateway_stops.py`.
 
-### BB-643: Advice that doesn't help in a chat app
+### BB-583: Paid calls started after the signal to stop
 
-- Symptom: In Telegram and other chat apps, a refused action came with "Connect the TUI or web companion to approve".
-  With the web chat open, the same message to the chat app was refused again.
-- Root cause: Only turns that start in the terminal UI or the web chat can ask, and the text was written before that rule.
-- Fix: The refusal says that nobody can be asked here, and to ask for the action in the terminal UI or the web chat.
-- Avoid: When a rule about who can approve changes, read the refusals again.
-- Locked by: `test_the_reason_says_where_somebody_can_be_asked`.
+- Symptom: `hachi serve` with several sessions made up to five more model calls after `SIGTERM`, one for the facts in each message whose answer it had just stopped.
+  It then ended before most of them had an answer, so the next start paid for them again.
+- Root cause: The sessions end one after the other, and each one stopped its worker only at its turn.
+  All workers share one queue, so those of the other sessions took the new jobs.
+- Fix: `AgentSession.end_turns` also calls `ResidentWorkerThread.request_stop`, and the shutdown tells every session, scheduled run, and wake worker first.
+  The jobs stay in the queue, and the first session or scheduled run of the next start runs them.
+  A Stop from a person ends only the turn, so its facts are still saved at once.
+- Avoid: Stop everything that takes from a shared queue before you put the last jobs into it.
+- Locked by: `test_no_search_for_facts_starts_after_the_stop`, `test_a_turn_that_a_person_stops_still_gives_its_facts`.
 
-### BB-644: `hachi serve` told people to run another command
+### BB-584: Each session with a background call made the stop two seconds longer
 
-- Symptom: Without a key, `hachi serve` and `hachi gateway --runtime` ended with "Then run hachi run again."
-- Root cause: Three commands share the check, and its text named one of them.
-- Fix: The text says to start Hachi again.
-- Avoid: A message from shared code names no command that the person may not have used.
-- Locked by: `test_a_missing_key_does_not_name_another_command`.
+- Symptom: With six sessions whose search for facts was in progress, `hachi serve` needed 12.7 seconds to stop.
+  Docker kills after 10 seconds, so the last sessions got no digest and no end.
+- Root cause: `ResidentWorkerThread.stop` waited up to two seconds for each session, one after the other.
+- Fix: Its time counts from the first request to stop, which all sessions get together.
+  The wait for the last turn of a session and for a scheduled run counts from there too.
+- Avoid: Give waits that follow each other one deadline, and start it when the signal comes.
+- Locked by: `test_sessions_with_background_calls_share_one_deadline`.
 
-### BB-645: Tests could call real servers without anyone noticing
+### BB-585: A sub-agent that did nothing before a spending limit reported success
 
-- Symptom: A new test sent a message to a real model provider, and it passed.
-  Five Telegram tests called Telegram's server on every run, and a webhook test called `example.com`, because its stand-in replaced the wrong function.
-  About 40 tests failed on a computer without a network, because they looked up real names.
-- Root cause: Each test had to think of its own stand-in, and Hachi handles a server that refuses or doesn't answer.
-- Fix: `tests/network.py` resolves every other computer's name to one public address and refuses to connect to it.
-  A test that tries fails, also when Hachi handles the error.
-  Programs that a test starts aren't covered.
-- Avoid: Make the test suite refuse what no test may do, instead of asking each test to remember it.
-- Locked by: `tests/unit/test_network_guard.py`.
+- Symptom: When a spending limit stopped a sub-agent after its first reply, and that reply had a sentence before its tool call, the report said `success` with one iteration, although no tool had run.
+  Without the sentence, it said `error`.
+- Root cause: The status counted the messages of the model.
+  Since BB-564, a reply that a limit cuts short stays in the history with its text, so it counted as a step.
+- Fix: `count_whole_steps` leaves out a step that ends with the note about the spending limit.
+- Avoid: Decide whether work was done from what ran, not from whether the model wrote something.
+- Locked by: `test_a_sub_agent_whose_first_tool_never_ran_reports_an_error`.
+
+### BB-586: What a stopped sub-agent's call cost was lost
+
+- Symptom: After a stop while a sub-agent of `delegate_task` waited for its model, the session and the day had only the main agent's calls in four of five runs.
+- Root cause: The turn ends at once, and the sub-agent notes its call up to 0.25 seconds later.
+  Only `delegate_parallel_tasks` saved what came in after that.
+- Fix: `TurnToolGuard` saves the late spending of any tool that its turn stopped waiting for.
+  Python waits for the tool's thread before the process ends.
+- Avoid: Whoever gives up on a tool saves what that tool still spends.
+- Locked by: `test_the_call_of_a_sub_agent_that_a_stop_ended_counts`.
+
+### BB-587: A stopping chat bot didn't stop the first turn of a sender
+
+- Symptom: A signal in the first tenth of a second after somebody's first message let `hachi channel` run for 10 more seconds, and it paid for an answer.
+- Root cause: `GatewaySessionRunner.interrupt` canceled the turns that ran at that moment.
+  An agent that was still starting wasn't in its list yet, and the start of a turn clears an earlier cancel.
+- Fix: `interrupt` ends the turns of every agent for good, and an agent that has just started looks whether the bot stops.
+- Avoid: `loop.cancel()` stops one turn.
+  When the program ends, use `end_turns`, and reach what starts after it too.
+- Locked by: `tests/integration/test_channel_stops.py`.
+
+### BB-588: A signal just after a turn failed was forgotten
+
+- Symptom: When the model's call failed and SIGTERM came a moment later, `hachi run --repl` showed the error and waited for the next message.
+  `hachi schedule run-due` started the next schedule and ended with status 0, and `run-now` and a single task ended as failed instead of interrupted.
+- Root cause: The callers of `finish_first` looked at `is_requested` only after a block that gave a result.
+  When the block raised, the error skipped that check, and the signal had been used up.
+- Fix: The chat and the single task use `finish_turn_first`, which raises `KeyboardInterrupt` after a signal in either case.
+  The schedule commands pass their own `PendingStop`, so they record the failed run and then stop.
+- Avoid: Code that goes on after an error must check for a stop on the error path too.
+- Locked by: `tests/integration/test_stop_after_a_failed_turn.py`.
+
+### BB-589: Closing the full-screen chat during an answer could still start a paid call
+
+- Symptom: After Ctrl+Q, SIGINT, or SIGTERM during an answer, a search for facts or a title sometimes began while the app closed, and Hachi then waited 2 more seconds for it.
+- Root cause: The app stopped the turn as Escape does, which leaves the session open and lets its facts be saved.
+  The gateway in the same process heard of the end only after the app had closed, and a worker looks for jobs every half second.
+- Fix: The app calls `when_leaving` first, and the launcher passes the gateway's `begin_shutdown`.
+  The job stays in the queue for the next start (BB-583).
+- Avoid: An app that ends its own gateway tells it so before it stops anything.
+- Locked by: `test_leaving_the_full_screen_chat_starts_no_search_for_facts`.
 
 ### BB-590: A Gemini provider at another address got Google's key
 
@@ -6426,134 +6422,108 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Save spending on every way out of a turn, not only on the successful one.
 - Locked by: `test_a_turn_that_fails_counts_at_once`.
 
-### BB-646: After a hard kill, later chats didn't recall the conversation
+### BB-602: Two saves at the same time broke `settings.toml` or lost a change
 
-- Symptom: When Hachi was killed, the power went out, or a turn took too long to end, the conversation had no digest.
-  Its messages could be searched, but later chats didn't recall it on their own.
-- Root cause: Only an orderly end saves the digest, and nothing looked for missing ones later.
-- Fix: The first session of a process saves the missing digests of the 20 newest conversations that never ended.
-- Avoid: Work that happens at the end needs a catch-up at the next start, because the end can fail to come.
-- Locked by: `tests/integration/test_digests_after_a_kill.py`.
+- Symptom: With `hachi config-set` next to a running gateway, or two switches in the web UI, one of the two changes was missing afterward.
+  Sometimes the file couldn't be parsed any more, or a save failed with `No such file or directory`.
+- Root cause: Every save read the file, changed it, and wrote it back without a lock, so the last one won.
+  All of them wrote to the same `settings.toml.tmp`, so one could move the half-written text of another into place.
+- Fix: `edit_saved_settings` and `edit_settings_document` read, change, and write under one `file_lock`, for other processes too.
+  Each write has a temporary file of its own.
+- Avoid: Change the settings file only through these two.
+  Inside their block, don't call anything that saves a setting, because the lock isn't reentrant: `ensure_workspace` and `save_permission_tier` do.
+- Locked by: `test_saves_at_the_same_time_keep_each_other`, `test_saves_of_two_processes_keep_each_other`, `test_a_server_can_be_removed_before_the_skills_folder_exists`.
 
-### BB-580: A saved setting hid the turn that ran from everything that ends or follows a session
+### BB-603: A save wrote environment variables into `settings.toml`
 
-- Symptom: After a provider or a permission setting was saved during an answer, Stop and closing the session didn't reach that answer.
-  It ran to its end, with every model call.
-  When the gateway stopped, the answer, its question, and its cost were lost.
-  A web page got nothing more of the answer, and the session's cost stayed at its old value until the next message.
-- Root cause: The save starts a new agent for each session, and the old one finishes its turn (BB-220).
-  `interrupt_session`, `close_connection`, and `shutdown` looked only at the new agents, and each agent had an event log of its own.
-- Fix: They reach every agent of the session, the retired ones too, and a replacement and a retirement are one step.
-  The new agent goes on in the event log of the old one, and gets the turn and its cost as soon as the turn ends.
-  Turning an MCP server off or removing it reaches the retired agents too.
-- Avoid: Use `_agents_of` or `_every_agent` for what has to reach a running turn.
-  `_agents` has only the agents for the next one.
-- Locked by: `tests/integration/test_endings_after_a_settings_change.py`.
+- Symptom: After a run with `HACHI_MODEL=other`, any save, such as a new spending cap, made `other` the model for good.
+  The same happened with `HACHI_MAX_TOKENS`, and with the provider that Hachi had found through a key in the environment.
+- Root cause: Each save started from `load_effective_config`, which includes the environment, and wrote all of it.
+- Fix: A save starts from `load_saved_settings`, which reads the file alone, and writes no provider that nobody chose.
+  A change of one field of the provider starts from the provider in force, so a model isn't saved for another provider.
+- Avoid: Save what `edit_saved_settings` hands out, never what `load_effective_config` returned.
+- Locked by: `test_a_save_leaves_what_the_environment_sets_out_of_the_file`, `test_a_save_does_not_choose_a_provider`, `test_a_model_is_saved_with_the_provider_that_it_is_for`.
 
-### BB-581: An OpenAI client got a 400 when the gateway stopped its request
+### BB-604: Changing the permission tier replaced the model provider
 
-- Symptom: When the gateway stopped during a chat completion, the client got a 400 with `Unknown session_id`, which blames the request, instead of the 503 with the code `cancelled`.
-- Root cause: The shutdown removes the request's agent first, and the endpoint still read the turn's events from it.
-  That raised the error for a session that never existed, before the endpoint looked at the turn's outcome.
-- Fix: A stopping runtime says that it is stopping when it has no agent for an id, and the endpoint takes that for the end of the events.
-- Avoid: Don't use the error for an unknown id when the runtime has thrown the agent away itself.
-- Locked by: `test_an_openai_client_learns_that_its_request_was_stopped`.
+- Symptom: `hachi setup --permission-tier sandbox` and `hachi quickstart --yes --tier sandbox` replaced a server of your own with Anthropic, and dropped its address, key name, and headers.
+  With an Anthropic key in the environment, the text of the next chat went there.
+  `hachi quickstart --yes` also saved a permission tier that only `HACHI_PERMISSION_TIER` named.
+- Root cause: `hachi setup` always put a provider in the setup plan, and `--yes` skipped the question whether to keep the current one.
+  The hint for a connector told people to run `hachi setup --tier enhanced`.
+- Fix: Both ask `find_chosen_provider` first, and a plan leaves out what the person didn't name.
+  `apply_setup` keeps the saved provider when the plan has none.
+  A default provider that a person chose stays chosen when a later setup names the tier `lightning`.
+- Avoid: Put into a setup plan only what the person named, also when the value looks the same.
+- Locked by: `test_a_provider_that_nobody_named_stays_as_it_is`, `test_a_model_that_was_named_goes_to_the_same_server`, `test_keeping_the_provider_in_the_menu_keeps_all_of_it`, `test_a_chosen_default_is_still_chosen_after_setup_ran_again`, `test_a_tier_for_one_run_is_not_saved`.
 
-### BB-582: A stopping gateway started new sessions and paid answers
+### BB-605: A typo in the settings file sent chats to another company
 
-- Symptom: While `hachi serve` ended its sessions, which can take seconds, a new session or an OpenAI request got a new agent and a paid answer, and a long answer was cut off with a 500 error.
-  A message to an open session got a 400 with `Unknown session_id`.
-  So did a message that waited for the answer before it, and it wasn't saved.
-- Root cause: The runtime had no state for stopping.
-  It emptied its list of agents, and then took new ones, which nobody shut down.
-- Fix: `TurnGate` closes before the first turn is stopped.
-  After that, a new session or message gets a 503 with the code `service_unavailable`, also when its agent was still starting.
-  The shutdown then waits until every message that came in before has its answer.
-- Avoid: Close the entrance before you empty the room.
-- Locked by: `tests/integration/test_requests_while_the_gateway_stops.py`.
+- Symptom: After a typo in any section of `settings.toml`, a new chat in a running gateway, a schedule, a channel, `hachi session retitle`, a background job, and the web UI's skill editor used Anthropic's model.
+  With an Anthropic key in the environment, private text went there, and without the spending caps in the file.
+- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and only `hachi` and `hachi run` checked the file first.
+- Fix: `load_usable_config` raises a `SettingsFileError` for such a file.
+  A new session, a background client, a title, a skill change, and the reading of the saved caps all use it.
+  Speech reads those caps first, so it isn't sent either, and `hachi setup` names the line instead of ending in a traceback.
+- Avoid: Read the settings with `load_usable_config` before you call a model or spend money.
+- Locked by: `tests/integration/test_broken_settings_file.py`.
 
-### BB-583: Paid calls started after the signal to stop
+### BB-606: `hachi permissions` ignored options and deleted rules early
 
-- Symptom: `hachi serve` with several sessions made up to five more model calls after `SIGTERM`, one for the facts in each message whose answer it had just stopped.
-  It then ended before most of them had an answer, so the next start paid for them again.
-- Root cause: The sessions end one after the other, and each one stopped its worker only at its turn.
-  All workers share one queue, so those of the other sessions took the new jobs.
-- Fix: `AgentSession.end_turns` also calls `ResidentWorkerThread.request_stop`, and the shutdown tells every session, scheduled run, and wake worker first.
-  The jobs stay in the queue, and the first session or scheduled run of the next start runs them.
-  A Stop from a person ends only the turn, so its facts are still saved at once.
-- Avoid: Stop everything that takes from a shared queue before you put the last jobs into it.
-- Locked by: `test_no_search_for_facts_starts_after_the_stop`, `test_a_turn_that_a_person_stops_still_gives_its_facts`.
+- Symptom: `hachi permissions --allow A --block B` saved only the first folder and said nothing about the block.
+  `--reset` deleted the file with its blocked folders before the first question, so stopping there lost them.
+  `--block` without a permissions file printed a warning and exited with status 0.
+- Root cause: Each option returned from the command after its own work, and the failures only printed a line.
+- Fix: The command applies the tier, then the allowed folder, then the blocked one, and refuses `--reset` together with them.
+  The wizard replaces the file when the new one is saved, and a folder that isn't saved ends in status 1.
+- Avoid: Apply every option a person gave, or refuse the command.
+  Delete the old state only when the new one is ready.
+- Locked by: `tests/unit/cli/test_permissions_command.py`.
 
-### BB-584: Each session with a background call made the stop two seconds longer
+### BB-607: `hachi mcp add` called a server active that stayed off
 
-- Symptom: With six sessions whose search for facts was in progress, `hachi serve` needed 12.7 seconds to stop.
-  Docker kills after 10 seconds, so the last sessions got no digest and no end.
-- Root cause: `ResidentWorkerThread.stop` waited up to two seconds for each session, one after the other.
-- Fix: Its time counts from the first request to stop, which all sessions get together.
-  The wait for the last turn of a session and for a scheduled run counts from there too.
-- Avoid: Give waits that follow each other one deadline, and start it when the signal comes.
-- Locked by: `test_sessions_with_background_calls_share_one_deadline`.
+- Symptom: A server that was turned off, removed, and added again stayed off, and the command said that a restart activates it.
+- Root cause: `hachi mcp remove` left the server's `enabled = false` table in `settings.toml`, and `hachi mcp add` didn't look for one.
+- Fix: Removing a server that has a file of its own removes its table too.
+  Adding a server that is turned off says so, and how to turn it on.
+  A table that turns a bundled server off still stays.
+- Avoid: Before a command promises what the next start does, check the settings that decide it.
+- Locked by: `tests/unit/cli/test_disabled_mcp_server.py`.
 
-### BB-585: A sub-agent that did nothing before a spending limit reported success
+### BB-608: The guide described project settings that Hachi never read
 
-- Symptom: When a spending limit stopped a sub-agent after its first reply, and that reply had a sentence before its tool call, the report said `success` with one iteration, although no tool had run.
-  Without the sentence, it said `error`.
-- Root cause: The status counted the messages of the model.
-  Since BB-564, a reply that a limit cuts short stays in the history with its text, so it counted as a step.
-- Fix: `count_whole_steps` leaves out a step that ends with the note about the spending limit.
-- Avoid: Decide whether work was done from what ran, not from whether the model wrote something.
-- Locked by: `test_a_sub_agent_whose_first_tool_never_ran_reports_an_error`.
+- Symptom: The guide and `settings.example.toml` said that `<project>/.hachi/settings.toml` overrides your own settings.
+  A provider or a spending cap in that file had no effect, and nothing said so.
+- Root cause: `load_effective_config` takes a `project_dir`, and no command passes one.
+- Fix: The texts say that Hachi doesn't read that file.
+  The provider and the caps are the user's choice, not a project's.
+- Avoid: Describe a setting only after you have seen it change what a command does.
+- Locked by: `test_a_project_does_not_choose_the_provider`.
+  It passed before the change too, because only the texts were wrong.
 
-### BB-586: What a stopped sub-agent's call cost was lost
+### BB-609: Hachi offered to stop saving conversations and still saved them
 
-- Symptom: After a stop while a sub-agent of `delegate_task` waited for its model, the session and the day had only the main agent's calls in four of five runs.
-- Root cause: The turn ends at once, and the sub-agent notes its call up to 0.25 seconds later.
-  Only `delegate_parallel_tasks` saved what came in after that.
-- Fix: `TurnToolGuard` saves the late spending of any tool that its turn stopped waiting for.
-  Python waits for the tool's thread before the process ends.
-- Avoid: Whoever gives up on a tool saves what that tool still spends.
-- Locked by: `test_the_call_of_a_sub_agent_that_a_stop_ended_counts`.
+- Symptom: With `memory.enable_session_history = false`, every conversation was still stored and could be searched.
+  The agent's settings tool offered the setting, and the terminal UI showed "session history off".
+- Root cause: No code reads the setting.
+  Resuming, search, turn ids, session owners, and the web UI's list all need the saved conversation, so it can't be skipped alone.
+- Fix: The guide says that the setting has no effect and how to delete conversations.
+  The agent isn't offered the key and gets that answer if it sets it anyway, and the terminal UI doesn't show it.
+- Avoid: Offer a switch only when code reads it, above all one for privacy.
+- Locked by: `tests/unit/tools/test_history_setting_has_no_effect.py`.
 
-### BB-587: A stopping chat bot didn't stop the first turn of a sender
+### BB-610: Commands saved values that could not work
 
-- Symptom: A signal in the first tenth of a second after somebody's first message let `hachi channel` run for 10 more seconds, and it paid for an answer.
-- Root cause: `GatewaySessionRunner.interrupt` canceled the turns that ran at that moment.
-  An agent that was still starting wasn't in its list yet, and the start of a turn clears an earlier cancel.
-- Fix: `interrupt` ends the turns of every agent for good, and an agent that has just started looks whether the bot stops.
-- Avoid: `loop.cancel()` stops one turn.
-  When the program ends, use `end_turns`, and reach what starts after it too.
-- Locked by: `tests/integration/test_channel_stops.py`.
-
-### BB-588: A signal just after a turn failed was forgotten
-
-- Symptom: When the model's call failed and SIGTERM came a moment later, `hachi run --repl` showed the error and waited for the next message.
-  `hachi schedule run-due` started the next schedule and ended with status 0, and `run-now` and a single task ended as failed instead of interrupted.
-- Root cause: The callers of `finish_first` looked at `is_requested` only after a block that gave a result.
-  When the block raised, the error skipped that check, and the signal had been used up.
-- Fix: The chat and the single task use `finish_turn_first`, which raises `KeyboardInterrupt` after a signal in either case.
-  The schedule commands pass their own `PendingStop`, so they record the failed run and then stop.
-- Avoid: Code that goes on after an error must check for a stop on the error path too.
-- Locked by: `tests/integration/test_stop_after_a_failed_turn.py`.
-
-### BB-589: Closing the full-screen chat during an answer could still start a paid call
-
-- Symptom: After Ctrl+Q, SIGINT, or SIGTERM during an answer, a search for facts or a title sometimes began while the app closed, and Hachi then waited 2 more seconds for it.
-- Root cause: The app stopped the turn as Escape does, which leaves the session open and lets its facts be saved.
-  The gateway in the same process heard of the end only after the app had closed, and a worker looks for jobs every half second.
-- Fix: The app calls `when_leaving` first, and the launcher passes the gateway's `begin_shutdown`.
-  The job stays in the queue for the next start (BB-583).
-- Avoid: An app that ends its own gateway tells it so before it stops anything.
-- Locked by: `test_leaving_the_full_screen_chat_starts_no_search_for_facts`.
-
-### BB-647: After a failed call or an empty answer, some local models refused the rest of the chat
-
-- Symptom: The next request held two messages from the user in a row, and the chat templates of some local models refuse that.
-  Each further question made it worse, so only a new chat helped.
-- Root cause: BB-565 added its note only after a Stop or a limit, at the places where the loop ends a turn early.
-- Fix: The history itself puts a note between two questions, whatever ended the turn before.
-  A conversation that is opened again gets the same notes.
-- Avoid: Keep a rule about the history where messages enter it, not at each place that can break it.
-- Locked by: `tests/integration/test_unanswered_questions.py`.
+- Symptom: `hachi config-set` said "Set" for an empty model, `max_tokens 0`, and an address such as `not a url`, and the next chat failed.
+  `hachi schedule add --deliver-to webhok`, or `webhook` without an address, was accepted, and each run dropped its result.
+  `hachi secrets --set A=1 --delete B` ignored the `--set`, `hachi set KEY=` said "Saved", `hachi setup --tier bogus` was saved as `lightning`, and `--permission-tier bogus` ended in a traceback.
+- Root cause: Each command took the text as it was, and only the code that used the value later could tell that it was wrong.
+- Fix: `config-set` checks the model, the token limit, and the address, which it reads as setup does.
+  `Scheduler.add` refuses a delivery that would drop the result, also when the agent makes the schedule, and `hachi schedule add` refuses a `--webhook-url` that has no use.
+  The setup tiers are choices of the options, and the two commands for secrets refuse what they would ignore.
+  Nothing is saved when a value is refused.
+- Avoid: Check a value where it enters, and refuse an option that you would ignore.
+- Locked by: `tests/unit/cli/test_refused_values.py`.
 
 ### BB-620: A new provider's key went to the old provider's server
 
@@ -6574,7 +6544,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `GET /setup` names the saved provider and says whether its key is missing.
   The wizard shows it, and sends a provider only when somebody types a Claude key or nothing is set up yet.
   A Claude key goes to Anthropic's own address and leaves a saved Claude model as it is.
-- Avoid: Send only what the person answered, and leave the rest out of the plan (compare BB-347 and BB-369).
+- Avoid: Send only what the person answered, and leave the rest out of the plan (compare BB-1347 and BB-369).
 - Locked by: `setup.test.ts`, `SetupWizard.test.tsx`, `test_setup_without_a_provider_answer_keeps_the_saved_one`.
 
 ### BB-622: A folder that was removed in the settings stayed readable in open chats
@@ -6763,108 +6733,83 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Never show a default as if it were the user's setting, and never start a chat again from settings that can't be read.
 - Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.
 
-### BB-602: Two saves at the same time broke `settings.toml` or lost a change
+### BB-640: A stopped turn left its command running
 
-- Symptom: With `hachi config-set` next to a running gateway, or two switches in the web UI, one of the two changes was missing afterward.
-  Sometimes the file couldn't be parsed any more, or a save failed with `No such file or directory`.
-- Root cause: Every save read the file, changed it, and wrote it back without a lock, so the last one won.
-  All of them wrote to the same `settings.toml.tmp`, so one could move the half-written text of another into place.
-- Fix: `edit_saved_settings` and `edit_settings_document` read, change, and write under one `file_lock`, for other processes too.
-  Each write has a temporary file of its own.
-- Avoid: Change the settings file only through these two.
-  Inside their block, don't call anything that saves a setting, because the lock isn't reentrant: `ensure_workspace` and `save_permission_tier` do.
-- Locked by: `test_saves_at_the_same_time_keep_each_other`, `test_saves_of_two_processes_keep_each_other`, `test_a_server_can_be_removed_before_the_skills_folder_exists`.
+- Symptom: After Stop, the end of the turn's time, or Ctrl+C, the chat said that the turn was cancelled.
+  A command that the agent had started kept running, for up to two minutes, also after Hachi had closed.
+- Root cause: The turn only stopped waiting for the tool.
+  `run_contained` knew no other end than its own timeout.
+- Fix: A turn that gives up a tool call says so in `ToolTime.given_up`.
+  `run_contained` looks for that every 0.1 seconds and then ends the command with everything it started.
+  The model calls of that tool, such as a sub-agent's, end too.
+- Avoid: When a turn stops waiting for something, end the thing itself too.
+- Locked by: `test_a_stop_ends_the_command_too`, `test_the_end_of_the_turns_time_ends_the_command_too`.
 
-### BB-603: A save wrote environment variables into `settings.toml`
+### BB-641: A longer time limit for commands had no effect
 
-- Symptom: After a run with `HACHI_MODEL=other`, any save, such as a new spending cap, made `other` the model for good.
-  The same happened with `HACHI_MAX_TOKENS`, and with the provider that Hachi had found through a key in the environment.
-- Root cause: Each save started from `load_effective_config`, which includes the environment, and wrote all of it.
-- Fix: A save starts from `load_saved_settings`, which reads the file alone, and writes no provider that nobody chose.
-  A change of one field of the provider starts from the provider in force, so a model isn't saved for another provider.
-- Avoid: Save what `edit_saved_settings` hands out, never what `load_effective_config` returned.
-- Locked by: `test_a_save_leaves_what_the_environment_sets_out_of_the_file`, `test_a_save_does_not_choose_a_provider`, `test_a_model_is_saved_with_the_provider_that_it_is_for`.
+- Symptom: With `timeout=600` for the terminal in the permissions, a command that took longer than two minutes was reported as timed out.
+  It kept running, and its output was lost.
+- Root cause: The limit that applies to every tool is 120 seconds, and the command tools didn't ask for more.
+- Fix: `run_terminal_command` and `run_shell_script` ask for their time with `take_time`, as delegated tasks do.
+- Avoid: A tool with its own time limit asks for that time with `take_time`.
+- Locked by: `test_a_command_may_take_longer_than_other_tools`.
 
-### BB-604: Changing the permission tier replaced the model provider
+### BB-642: A saved conversation no longer showed which tools were used
 
-- Symptom: `hachi setup --permission-tier sandbox` and `hachi quickstart --yes --tier sandbox` replaced a server of your own with Anthropic, and dropped its address, key name, and headers.
-  With an Anthropic key in the environment, the text of the next chat went there.
-  `hachi quickstart --yes` also saved a permission tier that only `HACHI_PERMISSION_TIER` named.
-- Root cause: `hachi setup` always put a provider in the setup plan, and `--yes` skipped the question whether to keep the current one.
-  The hint for a connector told people to run `hachi setup --tier enhanced`.
-- Fix: Both ask `find_chosen_provider` first, and a plan leaves out what the person didn't name.
-  `apply_setup` keeps the saved provider when the plan has none.
-  A default provider that a person chose stays chosen when a later setup names the tier `lightning`.
-- Avoid: Put into a setup plan only what the person named, also when the value looks the same.
-- Locked by: `test_a_provider_that_nobody_named_stays_as_it_is`, `test_a_model_that_was_named_goes_to_the_same_server`, `test_keeping_the_provider_in_the_menu_keeps_all_of_it`, `test_a_chosen_default_is_still_chosen_after_setup_ran_again`, `test_a_tier_for_one_run_is_not_saved`.
+- Symptom: After a reload of the web chat, or with `/resume` in the terminal UI, the answers of a conversation had lost their tool cards.
+- Root cause: The store keeps the names of a turn's tools in `interaction_log`, and the events of a saved conversation were built from `messages` alone.
+- Fix: `SessionStore.get_session_messages` names the tools of each answer, and `build_saved_events` makes a `tool.call.completed` event for each.
+  The results of the tools aren't saved, so these cards have no details, and in the web chat a card that is already there keeps its own.
+- Avoid: When a live event shows something new, check that the saved conversation shows it too.
+- Locked by: `test_a_saved_conversation_shows_the_tools_of_each_answer`, `chatTurns.test.ts` (shows the tools of an answer).
 
-### BB-605: A typo in the settings file sent chats to another company
+### BB-643: Advice that doesn't help in a chat app
 
-- Symptom: After a typo in any section of `settings.toml`, a new chat in a running gateway, a schedule, a channel, `hachi session retitle`, a background job, and the web UI's skill editor used Anthropic's model.
-  With an Anthropic key in the environment, private text went there, and without the spending caps in the file.
-- Root cause: `load_effective_config` goes on with the defaults when the file can't be parsed, and only `hachi` and `hachi run` checked the file first.
-- Fix: `load_usable_config` raises a `SettingsFileError` for such a file.
-  A new session, a background client, a title, a skill change, and the reading of the saved caps all use it.
-  Speech reads those caps first, so it isn't sent either, and `hachi setup` names the line instead of ending in a traceback.
-- Avoid: Read the settings with `load_usable_config` before you call a model or spend money.
-- Locked by: `tests/integration/test_broken_settings_file.py`.
+- Symptom: In Telegram and other chat apps, a refused action came with "Connect the TUI or web companion to approve".
+  With the web chat open, the same message to the chat app was refused again.
+- Root cause: Only turns that start in the terminal UI or the web chat can ask, and the text was written before that rule.
+- Fix: The refusal says that nobody can be asked here, and to ask for the action in the terminal UI or the web chat.
+- Avoid: When a rule about who can approve changes, read the refusals again.
+- Locked by: `test_the_reason_says_where_somebody_can_be_asked`.
 
-### BB-606: `hachi permissions` ignored options and deleted rules early
+### BB-644: `hachi serve` told people to run another command
 
-- Symptom: `hachi permissions --allow A --block B` saved only the first folder and said nothing about the block.
-  `--reset` deleted the file with its blocked folders before the first question, so stopping there lost them.
-  `--block` without a permissions file printed a warning and exited with status 0.
-- Root cause: Each option returned from the command after its own work, and the failures only printed a line.
-- Fix: The command applies the tier, then the allowed folder, then the blocked one, and refuses `--reset` together with them.
-  The wizard replaces the file when the new one is saved, and a folder that isn't saved ends in status 1.
-- Avoid: Apply every option a person gave, or refuse the command.
-  Delete the old state only when the new one is ready.
-- Locked by: `tests/unit/cli/test_permissions_command.py`.
+- Symptom: Without a key, `hachi serve` and `hachi gateway --runtime` ended with "Then run hachi run again."
+- Root cause: Three commands share the check, and its text named one of them.
+- Fix: The text says to start Hachi again.
+- Avoid: A message from shared code names no command that the person may not have used.
+- Locked by: `test_a_missing_key_does_not_name_another_command`.
 
-### BB-607: `hachi mcp add` called a server active that stayed off
+### BB-645: Tests could call real servers without anyone noticing
 
-- Symptom: A server that was turned off, removed, and added again stayed off, and the command said that a restart activates it.
-- Root cause: `hachi mcp remove` left the server's `enabled = false` table in `settings.toml`, and `hachi mcp add` didn't look for one.
-- Fix: Removing a server that has a file of its own removes its table too.
-  Adding a server that is turned off says so, and how to turn it on.
-  A table that turns a bundled server off still stays.
-- Avoid: Before a command promises what the next start does, check the settings that decide it.
-- Locked by: `tests/unit/cli/test_disabled_mcp_server.py`.
+- Symptom: A new test sent a message to a real model provider, and it passed.
+  Five Telegram tests called Telegram's server on every run, and a webhook test called `example.com`, because its stand-in replaced the wrong function.
+  About 40 tests failed on a computer without a network, because they looked up real names.
+- Root cause: Each test had to think of its own stand-in, and Hachi handles a server that refuses or doesn't answer.
+- Fix: `tests/network.py` resolves every other computer's name to one public address and refuses to connect to it.
+  A test that tries fails, also when Hachi handles the error.
+  Programs that a test starts aren't covered.
+- Avoid: Make the test suite refuse what no test may do, instead of asking each test to remember it.
+- Locked by: `tests/unit/test_network_guard.py`.
 
-### BB-608: The guide described project settings that Hachi never read
+### BB-646: After a hard kill, later chats didn't recall the conversation
 
-- Symptom: The guide and `settings.example.toml` said that `<project>/.hachi/settings.toml` overrides your own settings.
-  A provider or a spending cap in that file had no effect, and nothing said so.
-- Root cause: `load_effective_config` takes a `project_dir`, and no command passes one.
-- Fix: The texts say that Hachi doesn't read that file.
-  The provider and the caps are the user's choice, not a project's.
-- Avoid: Describe a setting only after you have seen it change what a command does.
-- Locked by: `test_a_project_does_not_choose_the_provider`.
-  It passed before the change too, because only the texts were wrong.
+- Symptom: When Hachi was killed, the power went out, or a turn took too long to end, the conversation had no digest.
+  Its messages could be searched, but later chats didn't recall it on their own.
+- Root cause: Only an orderly end saves the digest, and nothing looked for missing ones later.
+- Fix: The first session of a process saves the missing digests of the 20 newest conversations that never ended.
+- Avoid: Work that happens at the end needs a catch-up at the next start, because the end can fail to come.
+- Locked by: `tests/integration/test_digests_after_a_kill.py`.
 
-### BB-609: Hachi offered to stop saving conversations and still saved them
+### BB-647: After a failed call or an empty answer, some local models refused the rest of the chat
 
-- Symptom: With `memory.enable_session_history = false`, every conversation was still stored and could be searched.
-  The agent's settings tool offered the setting, and the terminal UI showed "session history off".
-- Root cause: No code reads the setting.
-  Resuming, search, turn ids, session owners, and the web UI's list all need the saved conversation, so it can't be skipped alone.
-- Fix: The guide says that the setting has no effect and how to delete conversations.
-  The agent isn't offered the key and gets that answer if it sets it anyway, and the terminal UI doesn't show it.
-- Avoid: Offer a switch only when code reads it, above all one for privacy.
-- Locked by: `tests/unit/tools/test_history_setting_has_no_effect.py`.
-
-### BB-610: Commands saved values that could not work
-
-- Symptom: `hachi config-set` said "Set" for an empty model, `max_tokens 0`, and an address such as `not a url`, and the next chat failed.
-  `hachi schedule add --deliver-to webhok`, or `webhook` without an address, was accepted, and each run dropped its result.
-  `hachi secrets --set A=1 --delete B` ignored the `--set`, `hachi set KEY=` said "Saved", `hachi setup --tier bogus` was saved as `lightning`, and `--permission-tier bogus` ended in a traceback.
-- Root cause: Each command took the text as it was, and only the code that used the value later could tell that it was wrong.
-- Fix: `config-set` checks the model, the token limit, and the address, which it reads as setup does.
-  `Scheduler.add` refuses a delivery that would drop the result, also when the agent makes the schedule, and `hachi schedule add` refuses a `--webhook-url` that has no use.
-  The setup tiers are choices of the options, and the two commands for secrets refuse what they would ignore.
-  Nothing is saved when a value is refused.
-- Avoid: Check a value where it enters, and refuse an option that you would ignore.
-- Locked by: `tests/unit/cli/test_refused_values.py`.
+- Symptom: The next request held two messages from the user in a row, and the chat templates of some local models refuse that.
+  Each further question made it worse, so only a new chat helped.
+- Root cause: BB-565 added its note only after a Stop or a limit, at the places where the loop ends a turn early.
+- Fix: The history itself puts a note between two questions, whatever ended the turn before.
+  A conversation that is opened again gets the same notes.
+- Avoid: Keep a rule about the history where messages enter it, not at each place that can break it.
+- Locked by: `tests/integration/test_unanswered_questions.py`.
 
 ### BB-648: `hachi permissions --block` confirmed a folder that it didn't block
 
@@ -6991,63 +6936,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Keep the reasons that cut an answer short in one place, `_answer_end.py`.
 - Locked by: `test_a_tool_call_that_a_limit_cut_off_is_marked` and `test_a_provider_that_ran_out_of_resources_did_not_finish`.
 
-### BB-690: Some local models refused every question after a long chat was shortened
-
-- Symptom: The chat templates of models such as Gemma want the user and the assistant to take turns.
-  After Hachi shortened a long chat, the server answered each question with status 400.
-- Root cause: The checkpoint is a message of the user, and the next question came right after it.
-  BB-647 handled only a question that got no answer.
-- Fix: `place_checkpoint` puts a short message of the assistant between a checkpoint and a question next to it.
-- Avoid: Put a message into the middle of the history only through `_open_questions.py`.
-- Locked by: `test_a_shortened_conversation_still_takes_turns` and `test_a_conversation_with_notes_still_takes_turns`.
-
-### BB-691: The same models refused a chat after a failed turn and a saved setting
-
-- Symptom: A turn failed after a tool had run, and the user saved a setting later.
-  From then on, the chat had two questions in a row.
-- Root cause: `_hand_over` leaves tool calls out, and with them everything that came between the two questions.
-- Fix: It passes the rest through `separate_questions`.
-- Avoid: When you leave messages out of a conversation, look at the neighbors that are left.
-- Locked by: `test_a_failed_turn_before_a_setting_is_saved`.
-
-### BB-692: The model of an app read that the app's instructions got no answer
-
-- Symptom: With the OpenAI-compatible API, "[This message got no answer.]" stood between the app's system message and the first question.
-  The same text followed a document or a tool result that the app sent before its question.
-- Root cause: The note of BB-647 went between any two messages of the user.
-- Fix: Instructions are followed by "Understood.", in each request alike, so the provider can cache them.
-  Anything else without an answer becomes the beginning of the question.
-- Avoid: Add a note to a conversation only where what it says is true.
-- Locked by: `test_the_instructions_of_an_app_are_not_an_unanswered_question` and `test_an_app_can_send_a_document_before_the_question`.
-
-### BB-693: A fact from a declined message made later chats fail
-
-- Symptom: A tool saved a fact, and then the model declined the message that it came from.
-  Each later chat that recalled the fact was declined too.
-- Root cause: `log_turn` learned nothing from a declined message, but kept what a tool had saved before.
-- Fix: The facts that such a turn added are removed.
-  A fact that the memory had before stays.
-- Avoid: When a turn is undone, undo what its tools saved in the memory too.
-- Locked by: `test_a_fact_that_a_tool_saved_before_the_model_declined_is_gone` and `test_a_fact_from_before_stays_when_the_model_declines`.
-
-### BB-694: A request to forget something stayed on disk when the model declined after it
-
-- Symptom: The user made Hachi forget a fact, and the model declined right after the tool had removed it.
-  `hachi memory erase-forgotten` didn't list the message, which names the fact.
-- Root cause: `log_turn` returned at a declined turn before it looked at what the turn had forgotten.
-- Fix: It marks the message as forgotten in both cases.
-- Avoid: Don't let one mark on a message keep another one from being set.
-- Locked by: `test_a_request_to_forget_counts_when_the_model_declines_after_it`.
-
-### BB-695: A long message stayed in the memory after it was declined or erased
-
-- Symptom: A declined message of more than 50,000 characters was in the digest of its conversation, so later chats recalled it.
-  Erasing such a message left all of it in `interaction_log`.
-- Root cause: The table of messages keeps 50,000 characters and `interaction_log` kept everything, and both cases look for a message by its text.
-- Fix: Both keep the same text, and erasing also finds the whole text that older versions logged.
-- Avoid: When two tables keep the same text, cut it in the same way.
-- Locked by: `test_no_digest_holds_a_declined_message` and `test_erasing_a_long_message_finds_the_log_of_an_older_version`.
-
 ### BB-660: A tool server was deleted although the request was refused
 
 - Symptom: With a typo in `settings.toml`, removing a tool server in the web UI answered with an error.
@@ -7120,49 +7008,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It prints the saved tier.
 - Avoid: In a summary, show what was saved, not what was asked for.
 - Locked by: `test_setup_names_the_tier_in_force`.
-
-### BB-696: A new provider address got the headers of the old one
-
-- Symptom: A client changed the address through `PUT /config/provider` and sent `headers` empty or with the mask `***`, and the new server got the values that were entered for the old one.
-  `/setup/apply` saved the mask as the value, and `PUT /config/provider` ignored new headers.
-- Root cause: `update_provider` never read the headers, and `apply_connection_answers` dropped the old ones only when the request had none.
-- Fix: `apply_connection_answers` sets the headers for both routes, and fills in a hidden value only for the same server.
-- Avoid: When a change has several ways in, change everything that belongs to the server in one function.
-- Locked by: `test_a_new_address_does_not_get_the_headers_of_the_old_one` and `test_a_hidden_header_of_the_same_server_keeps_its_value`.
-
-### BB-697: Setup through the API sent the key of a new provider to the old server
-
-- Symptom: `/setup/apply` accepted another kind of provider with the address of the saved one.
-  The old server then got the new key.
-- Root cause: BB-620 added the check to the provider form and to `PUT /config/provider`, but not here.
-- Fix: The gateway makes the same check before it applies a setup plan.
-- Avoid: Look for every route that takes the same fields when you add a check to one of them.
-- Locked by: `test_another_kind_does_not_take_over_the_old_address`.
-
-### BB-698: The model for one run was saved with an unrelated change
-
-- Symptom: With `HACHI_MODEL` set for the gateway, "Save routing" and the provider form wrote that model to `settings.toml`, also when somebody had changed something else.
-- Root cause: Both forms show the model in force and send it back.
-- Fix: When the model in the form is the one in `HACHI_MODEL`, the saved one stays.
-  A list that already had that model keeps it.
-- Avoid: Compare what a form sends back with what it was shown, not only with what is saved.
-- Locked by: `test_a_model_for_one_run_is_not_saved_with_other_changes` and `test_a_saved_model_stays_in_the_lists_when_a_run_uses_it_too`.
-
-### BB-699: A rollback of the routing answered with the routing it had undone
-
-- Symptom: `POST /config/routing/rollback` said "restored", but the routing in its answer was the one from before, and that one came back after a restart.
-- Root cause: The rollback changes the routing in memory, and the answer was read from `settings.toml`.
-- Fix: The answer describes the restored routing, and says that it holds until Hachi restarts or somebody saves settings.
-- Avoid: Answer with the state that the request changed, not with another copy of it.
-- Locked by: `test_a_rollback_shows_the_routing_it_restored_and_how_long_it_holds`.
-
-### BB-700: An error in a stream could show a key that Hachi didn't send
-
-- Symptom: When a server named one of its own keys in an error in the middle of a stream, the gateway's answer to the client had the key, although the log didn't.
-- Root cause: Each error handler had to take secrets out itself, and the one for this kind of error didn't.
-- Fix: The one function that answers for a failed turn takes them out for the log and the client alike.
-- Avoid: Clean a message where it leaves the process, not in each place that writes one.
-- Locked by: `test_a_key_that_hachi_did_not_send_is_not_shown_either`.
 
 ### BB-670: Turns that ran at once could each spend the whole daily cap
 
@@ -7260,15 +7105,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: To show a part of a running total, record the total where the part begins and where it ends.
 - Locked by: `tests/integration/test_costs_of_turns.py`, `tests/unit/cli/test_turn_costs.py`.
 
-### BB-701: A message that the provider's filter stopped blocked the rest of the chat
-
-- Symptom: On a service like Azure, which checks a message before the model sees it, the chat showed an error, and each later message got the same error.
-- Root cause: The filter answers with the status 400 and the code `content_filter`, which Hachi took for a failed call.
-  The message of a failed call stays in the conversation, so the filter found it again each time.
-- Fix: That answer counts as one of a model that declines (BB-650), with the filter's reason.
-- Avoid: Read the code of an error before you treat all errors with one status alike.
-- Locked by: the `filter` cases in `tests/integration/test_declined_answers.py`.
-
 ### BB-680: A setting that was saved during a resumed task left half of the old agent running
 
 - Symptom: After you saved a setting or closed the chat while a resumed task ran, the log said `Agent shutdown failed` and `cannot join current thread`.
@@ -7347,6 +7183,115 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `save_missing_episodes` skips a conversation that another process has open, and `add_episodes` leaves out the digest of the conversation that asks.
 - Avoid: What is recalled from past conversations never includes the one that asks.
 - Locked by: `tests/integration/test_digests_after_a_kill.py`.
+
+### BB-690: Some local models refused every question after a long chat was shortened
+
+- Symptom: The chat templates of models such as Gemma want the user and the assistant to take turns.
+  After Hachi shortened a long chat, the server answered each question with status 400.
+- Root cause: The checkpoint is a message of the user, and the next question came right after it.
+  BB-647 handled only a question that got no answer.
+- Fix: `place_checkpoint` puts a short message of the assistant between a checkpoint and a question next to it.
+- Avoid: Put a message into the middle of the history only through `_open_questions.py`.
+- Locked by: `test_a_shortened_conversation_still_takes_turns` and `test_a_conversation_with_notes_still_takes_turns`.
+
+### BB-691: The same models refused a chat after a failed turn and a saved setting
+
+- Symptom: A turn failed after a tool had run, and the user saved a setting later.
+  From then on, the chat had two questions in a row.
+- Root cause: `_hand_over` leaves tool calls out, and with them everything that came between the two questions.
+- Fix: It passes the rest through `separate_questions`.
+- Avoid: When you leave messages out of a conversation, look at the neighbors that are left.
+- Locked by: `test_a_failed_turn_before_a_setting_is_saved`.
+
+### BB-692: The model of an app read that the app's instructions got no answer
+
+- Symptom: With the OpenAI-compatible API, "[This message got no answer.]" stood between the app's system message and the first question.
+  The same text followed a document or a tool result that the app sent before its question.
+- Root cause: The note of BB-647 went between any two messages of the user.
+- Fix: Instructions are followed by "Understood.", in each request alike, so the provider can cache them.
+  Anything else without an answer becomes the beginning of the question.
+- Avoid: Add a note to a conversation only where what it says is true.
+- Locked by: `test_the_instructions_of_an_app_are_not_an_unanswered_question` and `test_an_app_can_send_a_document_before_the_question`.
+
+### BB-693: A fact from a declined message made later chats fail
+
+- Symptom: A tool saved a fact, and then the model declined the message that it came from.
+  Each later chat that recalled the fact was declined too.
+- Root cause: `log_turn` learned nothing from a declined message, but kept what a tool had saved before.
+- Fix: The facts that such a turn added are removed.
+  A fact that the memory had before stays.
+- Avoid: When a turn is undone, undo what its tools saved in the memory too.
+- Locked by: `test_a_fact_that_a_tool_saved_before_the_model_declined_is_gone` and `test_a_fact_from_before_stays_when_the_model_declines`.
+
+### BB-694: A request to forget something stayed on disk when the model declined after it
+
+- Symptom: The user made Hachi forget a fact, and the model declined right after the tool had removed it.
+  `hachi memory erase-forgotten` didn't list the message, which names the fact.
+- Root cause: `log_turn` returned at a declined turn before it looked at what the turn had forgotten.
+- Fix: It marks the message as forgotten in both cases.
+- Avoid: Don't let one mark on a message keep another one from being set.
+- Locked by: `test_a_request_to_forget_counts_when_the_model_declines_after_it`.
+
+### BB-695: A long message stayed in the memory after it was declined or erased
+
+- Symptom: A declined message of more than 50,000 characters was in the digest of its conversation, so later chats recalled it.
+  Erasing such a message left all of it in `interaction_log`.
+- Root cause: The table of messages keeps 50,000 characters and `interaction_log` kept everything, and both cases look for a message by its text.
+- Fix: Both keep the same text, and erasing also finds the whole text that older versions logged.
+- Avoid: When two tables keep the same text, cut it in the same way.
+- Locked by: `test_no_digest_holds_a_declined_message` and `test_erasing_a_long_message_finds_the_log_of_an_older_version`.
+
+### BB-696: A new provider address got the headers of the old one
+
+- Symptom: A client changed the address through `PUT /config/provider` and sent `headers` empty or with the mask `***`, and the new server got the values that were entered for the old one.
+  `/setup/apply` saved the mask as the value, and `PUT /config/provider` ignored new headers.
+- Root cause: `update_provider` never read the headers, and `apply_connection_answers` dropped the old ones only when the request had none.
+- Fix: `apply_connection_answers` sets the headers for both routes, and fills in a hidden value only for the same server.
+- Avoid: When a change has several ways in, change everything that belongs to the server in one function.
+- Locked by: `test_a_new_address_does_not_get_the_headers_of_the_old_one` and `test_a_hidden_header_of_the_same_server_keeps_its_value`.
+
+### BB-697: Setup through the API sent the key of a new provider to the old server
+
+- Symptom: `/setup/apply` accepted another kind of provider with the address of the saved one.
+  The old server then got the new key.
+- Root cause: BB-620 added the check to the provider form and to `PUT /config/provider`, but not here.
+- Fix: The gateway makes the same check before it applies a setup plan.
+- Avoid: Look for every route that takes the same fields when you add a check to one of them.
+- Locked by: `test_another_kind_does_not_take_over_the_old_address`.
+
+### BB-698: The model for one run was saved with an unrelated change
+
+- Symptom: With `HACHI_MODEL` set for the gateway, "Save routing" and the provider form wrote that model to `settings.toml`, also when somebody had changed something else.
+- Root cause: Both forms show the model in force and send it back.
+- Fix: When the model in the form is the one in `HACHI_MODEL`, the saved one stays.
+  A list that already had that model keeps it.
+- Avoid: Compare what a form sends back with what it was shown, not only with what is saved.
+- Locked by: `test_a_model_for_one_run_is_not_saved_with_other_changes` and `test_a_saved_model_stays_in_the_lists_when_a_run_uses_it_too`.
+
+### BB-699: A rollback of the routing answered with the routing it had undone
+
+- Symptom: `POST /config/routing/rollback` said "restored", but the routing in its answer was the one from before, and that one came back after a restart.
+- Root cause: The rollback changes the routing in memory, and the answer was read from `settings.toml`.
+- Fix: The answer describes the restored routing, and says that it holds until Hachi restarts or somebody saves settings.
+- Avoid: Answer with the state that the request changed, not with another copy of it.
+- Locked by: `test_a_rollback_shows_the_routing_it_restored_and_how_long_it_holds`.
+
+### BB-700: An error in a stream could show a key that Hachi didn't send
+
+- Symptom: When a server named one of its own keys in an error in the middle of a stream, the gateway's answer to the client had the key, although the log didn't.
+- Root cause: Each error handler had to take secrets out itself, and the one for this kind of error didn't.
+- Fix: The one function that answers for a failed turn takes them out for the log and the client alike.
+- Avoid: Clean a message where it leaves the process, not in each place that writes one.
+- Locked by: `test_a_key_that_hachi_did_not_send_is_not_shown_either`.
+
+### BB-701: A message that the provider's filter stopped blocked the rest of the chat
+
+- Symptom: On a service like Azure, which checks a message before the model sees it, the chat showed an error, and each later message got the same error.
+- Root cause: The filter answers with the status 400 and the code `content_filter`, which Hachi took for a failed call.
+  The message of a failed call stays in the conversation, so the filter found it again each time.
+- Fix: That answer counts as one of a model that declines (BB-650), with the filter's reason.
+- Avoid: Read the code of an error before you treat all errors with one status alike.
+- Locked by: the `filter` cases in `tests/integration/test_declined_answers.py`.
 
 ### BB-702: After 48 to 100 chats, the gateway refused every new one until a restart
 
@@ -8248,33 +8193,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a rule refuses the usual way to do a common task, offer a safe way, and name it in the refusal.
 - Locked by: `tests/unit/tools/test_file_query.py`
 
-### BB-789: A picture that the provider refused could end every later message of a chat
-
-- Symptom: After `view_image`, each message failed, even "What is 2+2?".
-  It happened when the server answered with the status 413, 500, or 403, or with an error in the stream.
-  A picture that Claude couldn't read did the same.
-  A photo of a normal size never reached a model in Ollama, and `view_image` said that no vision model is configured.
-- Root cause: A picture stays in the history of its chat, and only four statuses counted as a refusal (BB-774).
-  What a provider refused was remembered for one turn, because a client lives for one turn.
-  The Ollama client counted the encoded picture as text.
-- Fix: `PictureMemory` belongs to the chat, and all clients use it.
-  After a refusal, it tries the newest picture alone, then the others without it, and then none, and keeps what worked.
-  A status 500 counts only when it comes twice, because any failure can have it.
-  Ollama's check counts 1,600 tokens for a picture, and `view_image` says why the vision model failed.
-- Avoid: What stays in the history of a chat must not be able to end the chat.
-- Locked by: `test_refused_pictures.py`, `test_ollama_context.py`, and `test_vision_routing_gate.py`
-
-### BB-790: The zone that Hachi guessed had no summer time
-
-- Symptom: On a computer in Berlin with `TZ=:/etc/localtime`, a reminder for 9:00 in July was set to 10:00.
-  The same could happen on Windows, which has no file that names the zone.
-- Root cause: `_offset_matched_timezone` compared only today's offset, so in winter it took Africa/Algiers for Berlin.
-  Since BB-775, a value of `TZ` that leads to a zone file went there too.
-- Fix: The guess takes a zone whose offset is the one of the computer's clock on each day of the next year.
-  `TZ` can name a link to a zone file, and a plain copy at `/etc/localtime` leaves the name to `/etc/timezone`.
-- Avoid: Two zones are the same only if they agree all year.
-- Locked by: `tests/unit/core/config/test_time_zones.py`
-
 ### BB-784: Without a keychain, several ways of saving a key still hid why they failed
 
 - Symptom: The web form for another provider answered "An unexpected error occurred", and `hachi channel telegram --setup` ended in a traceback.
@@ -8337,6 +8255,33 @@ The agent pays far more attention to a comment beside the function than to a doc
   `plan_retry` marks an error that asked for a wait when it gives up, and the `/v1` route tells the client not to repeat.
 - Avoid: When Hachi waits for a provider, tell the layers above that it did, so that they don't wait again.
 - Locked by: `test_a_wait_that_cannot_fit_names_the_limit` and `test_a_client_does_not_repeat_by_itself_a_wait_that_hachi_gave_up`.
+
+### BB-789: A picture that the provider refused could end every later message of a chat
+
+- Symptom: After `view_image`, each message failed, even "What is 2+2?".
+  It happened when the server answered with the status 413, 500, or 403, or with an error in the stream.
+  A picture that Claude couldn't read did the same.
+  A photo of a normal size never reached a model in Ollama, and `view_image` said that no vision model is configured.
+- Root cause: A picture stays in the history of its chat, and only four statuses counted as a refusal (BB-774).
+  What a provider refused was remembered for one turn, because a client lives for one turn.
+  The Ollama client counted the encoded picture as text.
+- Fix: `PictureMemory` belongs to the chat, and all clients use it.
+  After a refusal, it tries the newest picture alone, then the others without it, and then none, and keeps what worked.
+  A status 500 counts only when it comes twice, because any failure can have it.
+  Ollama's check counts 1,600 tokens for a picture, and `view_image` says why the vision model failed.
+- Avoid: What stays in the history of a chat must not be able to end the chat.
+- Locked by: `test_refused_pictures.py`, `test_ollama_context.py`, and `test_vision_routing_gate.py`
+
+### BB-790: The zone that Hachi guessed had no summer time
+
+- Symptom: On a computer in Berlin with `TZ=:/etc/localtime`, a reminder for 9:00 in July was set to 10:00.
+  The same could happen on Windows, which has no file that names the zone.
+- Root cause: `_offset_matched_timezone` compared only today's offset, so in winter it took Africa/Algiers for Berlin.
+  Since BB-775, a value of `TZ` that leads to a zone file went there too.
+- Fix: The guess takes a zone whose offset is the one of the computer's clock on each day of the next year.
+  `TZ` can name a link to a zone file, and a plain copy at `/etc/localtime` leaves the name to `/etc/timezone`.
+- Avoid: Two zones are the same only if they agree all year.
+- Locked by: `tests/unit/core/config/test_time_zones.py`
 
 ### BB-791: Asked for a document in an office format, Hachi made none, and could ruin one
 
@@ -8447,22 +8392,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Read the real calls of a model after a tool worked, and not only after it failed.
 - Locked by: `test_lines_that_are_all_different_need_another_question`, `test_columns_are_not_glued_together_for_a_table`, `test_a_list_is_sorted_in_its_own_file_and_can_be_put_back`.
 
-### BB-815: Reject in the skill editor said things about the file that weren't true
-
-- Symptom: If somebody changed the file while Hachi took a patch back, the page said "the file is as before".
-  If only the gateway's answer got lost, the page said that a chat couldn't restart.
-  Reject while Apply still ran said "Nothing was written", although the file had the change.
-  After a restart, a line with a form feed came back as two lines.
-  After Reject, the page still called the change applied, and its Revert button had nothing to revert.
-- Root cause: After BB-781, any text other than the patch's counted as the old one, and any error as a chat that couldn't restart.
-  The page didn't wait for an apply that was still running.
-  The gateway split lines at more characters than a line feed, and the patch didn't show which one it was.
-- Fix: `rejectAuthoring` compares the file with the old text, and repeats the error that it got.
-  Reject waits for a running apply, and then takes the change back.
-  `authoring_generate` splits a text at line feeds only, so the patch has every other character of it.
-- Avoid: Say what you have compared, and not what is left when other cases are ruled out.
-- Locked by: `rejectAuthoring` in `authoring.test.ts`, `waits for an apply that still runs` in `usePatchDraft.test.ts`, and `test_the_patch_has_every_character_of_the_old_text`.
-
 ### BB-800: A deleted key was reported as removed while an older copy stayed
 
 - Symptom: A key saved over SSH and again at the desk was "Removed", exit 0, and the older copy could still be read in the other place.
@@ -8515,49 +8444,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   A connector's other fields are still cleared, and a provider stays in the settings until its key is deleted.
 - Avoid: Let the code that fails say what it was doing, and don't log a failure in place of reporting it.
 - Locked by: `test_a_route_that_cant_delete_a_key_says_so`, `test_a_provider_stays_until_its_key_is_deleted`, `test_the_other_fields_of_a_connector_are_cleared`.
-
-### BB-816: A question about two files had to be answered by hand
-
-- Symptom: "Put January and February together" and "which names are missing in the new list" failed in 4 of 4 runs with a real model.
-  It copied 135 rows by hand with the column names in there twice, ran out of output, or compared the lists in its head and named the wrong people.
-  `FROM jan.csv` without quotes said "no such table", although that file was the one asked about.
-- Root cause: `query_file` read one file.
-  The advice after a refused `cat` or `python3` named that tool, although it couldn't do the job.
-- Fix: A name of a table that isn't known is looked up as a file beside the first one, or by its path, with the same permission check for each file.
-  Saved rows keep how each file writes them, also after a `UNION` or a `JOIN`.
-  A `UNION` of `*` over files with their columns in another order is refused, because it would put names below prices.
-- Avoid: When advice after a refusal names a tool, try that tool on the refused job.
-- Locked by: `test_questions_about_several_files.py`.
-
-### BB-817: Changing one value of a table rewrote the others
-
-- Symptom: `CASE WHEN id = 1 THEN 1.75 ELSE price END AS price`, saved over the file, also turned `2.00` into `2` and `n/a` into nothing, and cut long decimals.
-  `SELECT * FROM data AS t` did the same to a column called `t`.
-  Whole lines that were chosen with the help of `data` were saved with quotes around each line.
-  A CSV file with more than 500 columns was saved as a table of numbered lines.
-- Root cause: After BB-796, a column that a question calculates was written new in every row.
-  Regular expressions found the new names, and they took the name of a table or the word after a bracket for one.
-  A question that read a table too was never seen as one for lines.
-- Fix: `read_new_names` reads the things that a `SELECT` asks for, and tells a calculation from a choice such as `CASE` or `COALESCE`.
-  A row is looked up by all its values first, then by the unchanged ones, then value by value.
-  A file that can't be read as a table says so.
-- Avoid: Don't read SQL with one regular expression, and test names that are also words of the language.
-- Locked by: `test_a_changed_value_leaves_the_others_as_they_are`, `test_a_column_can_be_called_like_a_word_of_the_question`, `test_whole_lines_can_be_chosen_by_a_column`, `test_a_file_that_is_no_table_is_not_saved_as_one`.
-
-### BB-818: Regular commas, first rows of amounts, and app versions were still misread
-
-- Symptom: `1,5;2,5` was divided at the commas, and so was a tab-separated file with `1,200` in every row.
-  A table without names lost its first row if that had `1,200` or a time in it.
-  3.1 and 3.10 counted as one in a column called `app_version`.
-  `passed / total` answered 0 without a word about whole numbers, because the note looked for "total".
-  A filter on amounts such as `1,200` compared letters, and the answer about the saved file didn't say so.
-- Root cause: The checks of BB-797 and BB-799 compared the number of cells before the order of the separators, took any text above numbers for a name, and searched names and comments for words of the language.
-- Fix: The first separator that divides every row is right.
-  An amount in the first row means that it holds values.
-  A version is a word in the name, also after an underscore, if the values have decimals.
-  Names, texts, and comments are taken out before a question is checked, and a saved answer names the texts that it compared.
-- Avoid: Try a rule about files on files where the exception is in every row.
-- Locked by: `test_regular_commas_in_the_cells_do_not_divide_them`, `test_a_first_row_of_values_is_not_taken_for_names`, `test_versions_are_counted_apart`, `test_only_a_division_is_a_division`, `test_a_saved_comparison_with_a_text_is_mentioned`.
 
 ### BB-805: Two short failures of the server cost a good picture for the rest of the chat
 
@@ -8678,6 +8564,65 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When nothing fits exactly, take what is closest, and not the first that fits in one respect.
 - Locked by: `test_a_rule_without_dates_gets_a_zone_with_summer_time`.
 
+### BB-815: Reject in the skill editor said things about the file that weren't true
+
+- Symptom: If somebody changed the file while Hachi took a patch back, the page said "the file is as before".
+  If only the gateway's answer got lost, the page said that a chat couldn't restart.
+  Reject while Apply still ran said "Nothing was written", although the file had the change.
+  After a restart, a line with a form feed came back as two lines.
+  After Reject, the page still called the change applied, and its Revert button had nothing to revert.
+- Root cause: After BB-781, any text other than the patch's counted as the old one, and any error as a chat that couldn't restart.
+  The page didn't wait for an apply that was still running.
+  The gateway split lines at more characters than a line feed, and the patch didn't show which one it was.
+- Fix: `rejectAuthoring` compares the file with the old text, and repeats the error that it got.
+  Reject waits for a running apply, and then takes the change back.
+  `authoring_generate` splits a text at line feeds only, so the patch has every other character of it.
+- Avoid: Say what you have compared, and not what is left when other cases are ruled out.
+- Locked by: `rejectAuthoring` in `authoring.test.ts`, `waits for an apply that still runs` in `usePatchDraft.test.ts`, and `test_the_patch_has_every_character_of_the_old_text`.
+
+### BB-816: A question about two files had to be answered by hand
+
+- Symptom: "Put January and February together" and "which names are missing in the new list" failed in 4 of 4 runs with a real model.
+  It copied 135 rows by hand with the column names in there twice, ran out of output, or compared the lists in its head and named the wrong people.
+  `FROM jan.csv` without quotes said "no such table", although that file was the one asked about.
+- Root cause: `query_file` read one file.
+  The advice after a refused `cat` or `python3` named that tool, although it couldn't do the job.
+- Fix: A name of a table that isn't known is looked up as a file beside the first one, or by its path, with the same permission check for each file.
+  Saved rows keep how each file writes them, also after a `UNION` or a `JOIN`.
+  A `UNION` of `*` over files with their columns in another order is refused, because it would put names below prices.
+- Avoid: When advice after a refusal names a tool, try that tool on the refused job.
+- Locked by: `test_questions_about_several_files.py`.
+
+### BB-817: Changing one value of a table rewrote the others
+
+- Symptom: `CASE WHEN id = 1 THEN 1.75 ELSE price END AS price`, saved over the file, also turned `2.00` into `2` and `n/a` into nothing, and cut long decimals.
+  `SELECT * FROM data AS t` did the same to a column called `t`.
+  Whole lines that were chosen with the help of `data` were saved with quotes around each line.
+  A CSV file with more than 500 columns was saved as a table of numbered lines.
+- Root cause: After BB-796, a column that a question calculates was written new in every row.
+  Regular expressions found the new names, and they took the name of a table or the word after a bracket for one.
+  A question that read a table too was never seen as one for lines.
+- Fix: `read_new_names` reads the things that a `SELECT` asks for, and tells a calculation from a choice such as `CASE` or `COALESCE`.
+  A row is looked up by all its values first, then by the unchanged ones, then value by value.
+  A file that can't be read as a table says so.
+- Avoid: Don't read SQL with one regular expression, and test names that are also words of the language.
+- Locked by: `test_a_changed_value_leaves_the_others_as_they_are`, `test_a_column_can_be_called_like_a_word_of_the_question`, `test_whole_lines_can_be_chosen_by_a_column`, `test_a_file_that_is_no_table_is_not_saved_as_one`.
+
+### BB-818: Regular commas, first rows of amounts, and app versions were still misread
+
+- Symptom: `1,5;2,5` was divided at the commas, and so was a tab-separated file with `1,200` in every row.
+  A table without names lost its first row if that had `1,200` or a time in it.
+  3.1 and 3.10 counted as one in a column called `app_version`.
+  `passed / total` answered 0 without a word about whole numbers, because the note looked for "total".
+  A filter on amounts such as `1,200` compared letters, and the answer about the saved file didn't say so.
+- Root cause: The checks of BB-797 and BB-799 compared the number of cells before the order of the separators, took any text above numbers for a name, and searched names and comments for words of the language.
+- Fix: The first separator that divides every row is right.
+  An amount in the first row means that it holds values.
+  A version is a word in the name, also after an underscore, if the values have decimals.
+  Names, texts, and comments are taken out before a question is checked, and a saved answer names the texts that it compared.
+- Avoid: Try a rule about files on files where the exception is in every row.
+- Locked by: `test_regular_commas_in_the_cells_do_not_divide_them`, `test_a_first_row_of_values_is_not_taken_for_names`, `test_versions_are_counted_apart`, `test_only_a_division_is_a_division`, `test_a_saved_comparison_with_a_text_is_mentioned`.
+
 ### BB-819: A second try at an edit deleted the lines around it
 
 - Symptom: "Also turn debug off there" left a settings file without its `[server]` lines, and Hachi said that all was done.
@@ -8690,93 +8635,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't rely on better words in an error alone, because they changed almost nothing here.
   Look for what a wrong next call looks like, and refuse that.
 - Locked by: `test_the_lines_added_to_find_the_place_are_not_deleted`, `test_an_edit_says_when_lines_are_gone`.
-
-### BB-827: A reminder ended as a note that reminds nobody
-
-- Symptom: "Remind me one week before her birthday" got "I've saved a reminder", and no reminder existed.
-  With sarvam-105b, this happened in 2 of 27 chats about dates.
-- Root cause: The model saved a fact with the category "reminder" in its memory, and `core_save_memory` answered that it was saved.
-- Fix: `save_facts` refuses a fact with that category, or one that begins with "Reminder:", and names the tools that remind.
-- Avoid: A tool that accepts a call it can't fulfill lets the model promise something to the user.
-- Locked by: `test_a_reminder_is_not_saved_as_a_fact`.
-
-### BB-828: Hachi asked before it cancelled a reminder, because that "sends data out"
-
-- Symptom: "Make that two weeks before" stopped at a question that said that canceling the old reminder sends data out.
-  Without an answer, the turn waited for 3 minutes.
-- Root cause: `cancel_schedule` is another name for `delete_schedule`, and only the second one was in the list of local tools.
-- Fix: Both are in the list.
-- Avoid: When a tool gets another name, look for every list with the first one.
-- Locked by: `test_reading_and_local_work_never_ask`.
-
-### BB-825: Names such as 65+, 7% or 01.2026 counted as values
-
-- Symptom: A table with the columns "Region, 0-17, 18-64, 65+" had the columns "column_1" to "column_4" and one row too many.
-  Sorting the file over itself moved the names between the rows.
-- Root cause: One cell that looked like an amount or a date made the whole first row a row of values, whatever was below it.
-  That rule came with BB-818.
-- Fix: `_is_value` compares each cell of the first row with its own column.
-  A date or an amount with a sign is a value only above cells that are written the same way, and a month or a year never tells.
-  Of 24,000 generated tables with names, 9 lose them now, and 7,599 did before.
-- Avoid: When you change how a file is read, read many generated files with the old and the new code, and look at each difference.
-- Locked by: `test_names_can_look_like_numbers_and_dates`, `test_a_first_row_of_values_is_not_taken_for_names`, and `test_a_single_row_is_a_value_if_it_looks_like_one`.
-
-### BB-826: A comparison of two lists found that everything was different
-
-- Symptom: "Which customers are missing in the new list?" gave every customer, after one of them got the id K-17.
-  Two files whose columns were in another order could also be mixed, if the question put a label before the star.
-- Root cause: One text makes a whole column text, and SQLite takes the number 101 and the text 101 for different values in `EXCEPT`, `INTERSECT`, `UNION`, and `DISTINCT`.
-  The check of the columns read the question with a pattern, which a label hid from it.
-- Fix: `find_compounds` divides the question into its `SELECT`s, and SQLite names the columns of each one.
-  A question that would compare numbers with texts, or put one column below another, is refused with advice.
-- Avoid: Refuse what is certainly wrong.
-  A model goes on with a wrong answer, also if there is a note beside it.
-- Locked by: `test_numbers_and_texts_are_not_compared_with_each_other`, `test_columns_are_not_mixed_behind_a_label`, `test_a_table_in_a_condition_can_have_other_columns`, and `test_only_a_column_that_matters_is_refused`.
-
-### BB-829: The total of a bank statement was wrong
-
-- Symptom: The total of "1,200.00" and "300.00" was saved as 301.
-  Hachi also found no server error in a log that had some, or took every line for one.
-- Root cause: SQLite reads a text such as "1,200.00" as 1 when it adds it up, and a text is never the same as the number 500.
-  The columns were described as text, but the model didn't always act on it.
-- Fix: `SUM`, `AVG`, `MIN`, and `MAX` of such a column are refused with the conversion to use, and so is `split_part` beside a number.
-  Amounts with Cr and Dr count as amounts.
-- Avoid: A description doesn't stop a wrong calculation.
-- Locked by: `test_amounts_for_people_are_not_added_up_as_they_are`, `test_a_part_of_a_line_is_not_compared_with_a_number`, and `test_other_questions_about_amounts_are_answered`.
-
-### BB-830: Rows from two joined files lost their marks for missing values
-
-- Symptom: In a file saved from two joined tables, "n/a" was an empty cell, and 80.50 could become 80.5.
-  The same happened with `UNION ALL` if a column had another name in each file.
-- Root cause: A saved row was looked up in one file as a whole, under the names of the first `SELECT`.
-  A row of several files is in none of them.
-- Fix: `Origins` looks up the cells of each table on their own, and reads the names of each `SELECT` by themselves.
-  If a mark still can't be kept, the answer says so.
-- Avoid: Test what is saved with random tables whose ids tell where each cell comes from.
-- Locked by: `test_joined_tables_keep_how_they_are_written`, `test_a_column_can_have_another_name_in_each_file`, `test_a_row_without_a_partner_has_no_mark`, and `test_a_mark_alone_in_its_row_stays`.
-
-### BB-831: A turn ended without an answer, because the model thought too long
-
-- Symptom: "Split this table into one file for each customer" ended with "the model reached its output-token limit before it wrote one", in 2 of 4 tries.
-- Root cause: The model wrote all rows of the table in its thoughts, until the output limit ended the call.
-  Hachi ended the turn there.
-- Fix: `AnswerRoom` asks once more in the same turn, and tells the model why.
-  The note is in the part of the system prompt that isn't cached, and not in the history.
-- Avoid: An empty answer has a cause.
-  Tell the model the cause before you tell the user.
-- Locked by: `test_thinking_that_left_no_room_gets_another_try`, `test_there_is_only_one_more_try`, and `test_the_last_step_names_the_output_limit`.
-
-### BB-832: Advice after a refusal named the wrong tool
-
-- Symptom: "Replace this name in all letters" took the empty lines out of six letters.
-  "What is the total of Dalia in both files?" gave the total of everybody.
-- Root cause: The refusal of `sed -i` named `query_file`, so the model wrote each letter again from its memory.
-  "No such column: Dalia" didn't say that Dalia is a value of the column `customer`.
-- Fix: `suggest_file_tool` names `edit_file` for a command that replaces text in files.
-  `find_value` looks up a missing column among the values, and shows the condition to use.
-- Avoid: Read what the model does after each refusal.
-  The next step follows the words of the message.
-- Locked by: `test_advice_fits_the_refused_command` and `test_a_value_that_is_taken_for_a_column_is_named`.
 
 ### BB-820: A picture that was loaded again wasn't always sent again
 
@@ -8825,6 +8683,93 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: After an unclear failure, `PictureRefusedError` says that the provider failed twice with a picture, and what it answered.
 - Avoid: When code acts on a guess, let its message say what happened, and not what was guessed.
 - Locked by: `test_view_image_does_not_call_a_failure_of_the_server_a_refusal`.
+
+### BB-825: Names such as 65+, 7% or 01.2026 counted as values
+
+- Symptom: A table with the columns "Region, 0-17, 18-64, 65+" had the columns "column_1" to "column_4" and one row too many.
+  Sorting the file over itself moved the names between the rows.
+- Root cause: One cell that looked like an amount or a date made the whole first row a row of values, whatever was below it.
+  That rule came with BB-818.
+- Fix: `_is_value` compares each cell of the first row with its own column.
+  A date or an amount with a sign is a value only above cells that are written the same way, and a month or a year never tells.
+  Of 24,000 generated tables with names, 9 lose them now, and 7,599 did before.
+- Avoid: When you change how a file is read, read many generated files with the old and the new code, and look at each difference.
+- Locked by: `test_names_can_look_like_numbers_and_dates`, `test_a_first_row_of_values_is_not_taken_for_names`, and `test_a_single_row_is_a_value_if_it_looks_like_one`.
+
+### BB-826: A comparison of two lists found that everything was different
+
+- Symptom: "Which customers are missing in the new list?" gave every customer, after one of them got the id K-17.
+  Two files whose columns were in another order could also be mixed, if the question put a label before the star.
+- Root cause: One text makes a whole column text, and SQLite takes the number 101 and the text 101 for different values in `EXCEPT`, `INTERSECT`, `UNION`, and `DISTINCT`.
+  The check of the columns read the question with a pattern, which a label hid from it.
+- Fix: `find_compounds` divides the question into its `SELECT`s, and SQLite names the columns of each one.
+  A question that would compare numbers with texts, or put one column below another, is refused with advice.
+- Avoid: Refuse what is certainly wrong.
+  A model goes on with a wrong answer, also if there is a note beside it.
+- Locked by: `test_numbers_and_texts_are_not_compared_with_each_other`, `test_columns_are_not_mixed_behind_a_label`, `test_a_table_in_a_condition_can_have_other_columns`, and `test_only_a_column_that_matters_is_refused`.
+
+### BB-827: A reminder ended as a note that reminds nobody
+
+- Symptom: "Remind me one week before her birthday" got "I've saved a reminder", and no reminder existed.
+  With sarvam-105b, this happened in 2 of 27 chats about dates.
+- Root cause: The model saved a fact with the category "reminder" in its memory, and `core_save_memory` answered that it was saved.
+- Fix: `save_facts` refuses a fact with that category, or one that begins with "Reminder:", and names the tools that remind.
+- Avoid: A tool that accepts a call it can't fulfill lets the model promise something to the user.
+- Locked by: `test_a_reminder_is_not_saved_as_a_fact`.
+
+### BB-828: Hachi asked before it cancelled a reminder, because that "sends data out"
+
+- Symptom: "Make that two weeks before" stopped at a question that said that canceling the old reminder sends data out.
+  Without an answer, the turn waited for 3 minutes.
+- Root cause: `cancel_schedule` is another name for `delete_schedule`, and only the second one was in the list of local tools.
+- Fix: Both are in the list.
+- Avoid: When a tool gets another name, look for every list with the first one.
+- Locked by: `test_reading_and_local_work_never_ask`.
+
+### BB-829: The total of a bank statement was wrong
+
+- Symptom: The total of "1,200.00" and "300.00" was saved as 301.
+  Hachi also found no server error in a log that had some, or took every line for one.
+- Root cause: SQLite reads a text such as "1,200.00" as 1 when it adds it up, and a text is never the same as the number 500.
+  The columns were described as text, but the model didn't always act on it.
+- Fix: `SUM`, `AVG`, `MIN`, and `MAX` of such a column are refused with the conversion to use, and so is `split_part` beside a number.
+  Amounts with Cr and Dr count as amounts.
+- Avoid: A description doesn't stop a wrong calculation.
+- Locked by: `test_amounts_for_people_are_not_added_up_as_they_are`, `test_a_part_of_a_line_is_not_compared_with_a_number`, and `test_other_questions_about_amounts_are_answered`.
+
+### BB-830: Rows from two joined files lost their marks for missing values
+
+- Symptom: In a file saved from two joined tables, "n/a" was an empty cell, and 80.50 could become 80.5.
+  The same happened with `UNION ALL` if a column had another name in each file.
+- Root cause: A saved row was looked up in one file as a whole, under the names of the first `SELECT`.
+  A row of several files is in none of them.
+- Fix: `Origins` looks up the cells of each table on their own, and reads the names of each `SELECT` by themselves.
+  If a mark still can't be kept, the answer says so.
+- Avoid: Test what is saved with random tables whose ids tell where each cell comes from.
+- Locked by: `test_joined_tables_keep_how_they_are_written`, `test_a_column_can_have_another_name_in_each_file`, `test_a_row_without_a_partner_has_no_mark`, and `test_a_mark_alone_in_its_row_stays`.
+
+### BB-831: A turn ended without an answer, because the model thought too long
+
+- Symptom: "Split this table into one file for each customer" ended with "the model reached its output-token limit before it wrote one", in 2 of 4 tries.
+- Root cause: The model wrote all rows of the table in its thoughts, until the output limit ended the call.
+  Hachi ended the turn there.
+- Fix: `AnswerRoom` asks once more in the same turn, and tells the model why.
+  The note is in the part of the system prompt that isn't cached, and not in the history.
+- Avoid: An empty answer has a cause.
+  Tell the model the cause before you tell the user.
+- Locked by: `test_thinking_that_left_no_room_gets_another_try`, `test_there_is_only_one_more_try`, and `test_the_last_step_names_the_output_limit`.
+
+### BB-832: Advice after a refusal named the wrong tool
+
+- Symptom: "Replace this name in all letters" took the empty lines out of six letters.
+  "What is the total of Dalia in both files?" gave the total of everybody.
+- Root cause: The refusal of `sed -i` named `query_file`, so the model wrote each letter again from its memory.
+  "No such column: Dalia" didn't say that Dalia is a value of the column `customer`.
+- Fix: `suggest_file_tool` names `edit_file` for a command that replaces text in files.
+  `find_value` looks up a missing column among the values, and shows the condition to use.
+- Avoid: Read what the model does after each refusal.
+  The next step follows the words of the message.
+- Locked by: `test_advice_fits_the_refused_command` and `test_a_value_that_is_taken_for_a_column_is_named`.
 
 ### BB-834: A reminder came back as a habit, and a later chat canceled only the habit
 
@@ -9398,15 +9343,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a value is left out of a rule on purpose, ask for each use of it if that is still right.
 - Locked by: `test_grams_and_liters_are_not_added_up`.
 
-### BB-894: `to_number` hid what a question had cut off or mixed
-
-- Symptom: In 2 of 14 live chats, a model got one total for euros and dollars with `SUM(to_number(REPLACE(REPLACE(amount, '$', ''), '€', '')))`.
-  With `SUBSTR` in it, a cut off digit wasn't noticed, and a debit without its "DR" was added.
-- Root cause: The comparison of a cleaned text with its amount only looked where SQLite reads the text, and not where `to_number` does.
-- Fix: `to_number` around a cleaned text gets the same look, by the number that it reads.
-- Avoid: If a check covers one way to turn a text into a number, list the others and check them too.
-- Locked by: `test_grams_and_liters_are_not_added_up`, `test_to_number_gets_the_whole_number_of_a_cleaned_amount`, and `test_a_debit_keeps_its_sign_in_to_number`.
-
 ### BB-893: A refused loop over files led to a script that lost three photos
 
 - Symptom: Asked to rename photos, a model wrote a shell loop with `mv` in six recorded chats, and Hachi refused it with "Provide a single executable with arguments only".
@@ -9418,6 +9354,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   In 12 live chats, 8 then renamed the files one by one, and 2 of 12 did without the advice.
 - Avoid: A refusal without a way out sends the model to a less safe one.
 - Locked by: `test_a_refused_loop_over_files_names_the_command_for_one`, `test_the_command_for_one_file_can_need_approval_where_nobody_can_be_asked`, and `test_other_refused_commands_keep_their_advice`.
+
+### BB-894: `to_number` hid what a question had cut off or mixed
+
+- Symptom: In 2 of 14 live chats, a model got one total for euros and dollars with `SUM(to_number(REPLACE(REPLACE(amount, '$', ''), '€', '')))`.
+  With `SUBSTR` in it, a cut off digit wasn't noticed, and a debit without its "DR" was added.
+- Root cause: The comparison of a cleaned text with its amount only looked where SQLite reads the text, and not where `to_number` does.
+- Fix: `to_number` around a cleaned text gets the same look, by the number that it reads.
+- Avoid: If a check covers one way to turn a text into a number, list the others and check them too.
+- Locked by: `test_grams_and_liters_are_not_added_up`, `test_to_number_gets_the_whole_number_of_a_cleaned_amount`, and `test_a_debit_keeps_its_sign_in_to_number`.
 
 ### BB-895: A reminder that was moved stayed at its old time too
 
@@ -9637,6 +9582,19 @@ The agent pays far more attention to a comment beside the function than to a doc
   Count different texts, not cells.
 - Locked by: `test_the_same_word_in_most_cells_does_not_hide_the_numbers` and `test_many_different_texts_beside_a_few_numbers_stay_texts` in `tests/unit/tools/test_unknown_units.py`, and `test_the_same_word_in_most_cells_is_no_reason_to_compare_letters` in `tests/unit/tools/test_dates_in_files.py`.
 
+### BB-914: Each fact that Hachi learned made Claude read the whole chat again
+
+- Symptom: In a live chat with Haiku 5.5, 97% of the second question came from the prompt cache, and 13% of the third one.
+  A fact from the chat before had been saved in the meantime.
+- Root cause: The memory block in the system prompt was built again at each turn, although its heading says "frozen at session start".
+  The cache of a provider ends at the first change, and the whole chat follows the system prompt.
+- Fix: The block of a chat stays as it is while facts are only added, and the new ones stand beside the question.
+  If a fact of the block is forgotten or changed, the block is built again at once.
+  In the same live chat, all later questions now have 96% or more from the cache, and the chat costs $0.0073 instead of $0.0105.
+- Avoid: Whatever stands before the conversation must not change during it.
+  Measure the share from the cache with real answers, turn by turn, because a simulation only knows the changes that you thought of.
+- Locked by: `test_a_fact_that_is_saved_during_a_chat_leaves_the_cached_prompt_alone` in `tests/test_memory_tools_queue.py`, and `test_a_new_fact_leaves_the_block_of_a_chat_as_it_was`, `test_a_fact_that_newer_ones_push_out_still_counts_as_saved`, and `test_a_fact_that_is_forgotten_or_changed_leaves_the_block` in `tests/unit/core/test_memory_snapshot.py`.
+
 ### BB-915: An answer in other words brought a forgotten fact back
 
 - Symptom: "My dentist is Dr. Rao, phone 555-0142" was told in one chat, and the next one asked for the number.
@@ -9778,19 +9736,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   The refusal names both ways, `NULLS LAST` and `NULLS FIRST`.
 - Avoid: Test "the smallest" and "the first" with an empty cell, too, not only "the largest".
 - Locked by: `tests/unit/tools/test_empty_cells_first.py`.
-
-### BB-914: Each fact that Hachi learned made Claude read the whole chat again
-
-- Symptom: In a live chat with Haiku 5.5, 97% of the second question came from the prompt cache, and 13% of the third one.
-  A fact from the chat before had been saved in the meantime.
-- Root cause: The memory block in the system prompt was built again at each turn, although its heading says "frozen at session start".
-  The cache of a provider ends at the first change, and the whole chat follows the system prompt.
-- Fix: The block of a chat stays as it is while facts are only added, and the new ones stand beside the question.
-  If a fact of the block is forgotten or changed, the block is built again at once.
-  In the same live chat, all later questions now have 96% or more from the cache, and the chat costs $0.0073 instead of $0.0105.
-- Avoid: Whatever stands before the conversation must not change during it.
-  Measure the share from the cache with real answers, turn by turn, because a simulation only knows the changes that you thought of.
-- Locked by: `test_a_fact_that_is_saved_during_a_chat_leaves_the_cached_prompt_alone` in `tests/test_memory_tools_queue.py`, and `test_a_new_fact_leaves_the_block_of_a_chat_as_it_was`, `test_a_fact_that_newer_ones_push_out_still_counts_as_saved`, and `test_a_fact_that_is_forgotten_or_changed_leaves_the_block` in `tests/unit/core/test_memory_snapshot.py`.
 
 ### BB-927: A corrected address stayed in the chat, because it was on a second line
 
@@ -10768,7 +10713,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: If two answers are compared, make sure that the second one can have a value.
 - Locked by: `tests/unit/tools/test_points_made_colons.py`.
 
-
 ### BB-1017: The total of an invoice was refused
 
 - Symptom: `SUM(Qty * "Unit Price")` was refused with the reason that Unit has texts such as pcs, and there was nothing that the question could change.
@@ -10776,7 +10720,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A name in quotes has to match as a whole, and a word between two quotes isn't the name of a column.
 - Avoid: Test a pattern for names with names that contain each other.
 - Locked by: `tests/unit/tools/test_names_in_longer_names.py`.
-
 
 ### BB-1018: A share of the paid amount was refused
 
@@ -10789,7 +10732,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   Look at the values in that place.
 - Locked by: `tests/unit/tools/test_factors_with_the_name_of_texts.py`.
 
-
 ### BB-1019: A share above 0.5 was taken for a version
 
 - Symptom: `AVG(version = '3.9') AS share` with `HAVING share > 0.5` was refused, and with the advised text `'0.5'` no group was found.
@@ -10798,7 +10740,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A name that is calculated from a column doesn't have its kind.
 - Locked by: `tests/unit/tools/test_numbers_calculated_from_codes.py`.
 
-
 ### BB-1020: A question for names that differ only in capital letters was refused
 
 - Symptom: `LOWER(a) = LOWER(b) AND a <> b` was refused, and with the first advice, `LOWER` around both names everywhere, nothing was found.
@@ -10806,7 +10747,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If a question also compares two columns with `LOWER`, `UPPER`, or `COLLATE NOCASE`, the check leaves this pair out.
 - Avoid: Don't explain a difference to a question that asks for it.
 - Locked by: `tests/unit/tools/test_differences_in_letters.py`.
-
 
 ### BB-1021: The oldest version of each group was n/a
 
@@ -10830,7 +10770,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: If two numbers stand in one answer, somebody compares them, so check them together.
 - Locked by: `tests/unit/tools/test_sums_side_by_side.py`.
 
-
 ### BB-1023: Fourteen minutes past eight was shown as 8.14 hours
 
 - Symptom: `to_number(Beginn)` gave 8.14 for `08.14`, and `MIN(to_number(Start))` gave 7.45 for a quarter to eight in a column where `8:15` is 8.25.
@@ -10840,7 +10779,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A value is harmless in an answer only if it looks as it does in the file.
 - Locked by: `tests/unit/tools/test_shown_times_with_a_point.py`.
 
-
 ### BB-1024: A task without an effort had one
 
 - Symptom: In a column with `1:30`, `45 min`, and a dash, `Effort IS NULL` found nothing, and `COUNT(Effort)` counted the dash.
@@ -10849,7 +10787,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: If only the hours are unclear, these cells are empty, as among other amounts.
 - Avoid: When a column gets another kind, go through everything that asks for its kind.
 - Locked by: `tests/unit/tools/test_gaps_among_times.py`.
-
 
 ### BB-1025: A shift that begins at 11:30 wasn't among those until 11.30
 
@@ -10862,7 +10799,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Put each number that the tool recommends into the question, and look at what it finds.
 - Locked by: `tests/unit/tools/test_a_point_beside_times.py`.
 
-
 ### BB-1026: The advice for times with a point led back to where it began
 
 - Symptom: The description of a column with `08.14` said to use `to_number(Beginn)`, "which is 8.14", and the next question with it was refused.
@@ -10874,7 +10810,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Take the first advice, put it into the question, and see that it is answered.
 - Locked by: `tests/unit/tools/test_a_point_beside_times.py`.
 
-
 ### BB-1027: A wage of 12.50 was half past twelve
 
 - Symptom: `SUM(CASE WHEN Lohn < 12.41 THEN to_number(Ende) - to_number(Beginn) END)` was refused with the advice to write 12:41, in a table where a shift begins at `12.30 Uhr`.
@@ -10882,7 +10817,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The comparison also passes the name of the column, and one without times is never taken for one.
 - Avoid: A value doesn't tell where it comes from.
 - Locked by: `tests/unit/tools/test_wages_beside_times.py`.
-
 
 ### BB-1028: The tool said to write 2 for 2 kg beside grams
 
@@ -10892,7 +10826,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   If it is a long one, the advice converts it in the question, as in `to_number('300 g', 'lb')`.
 - Avoid: Put the number of an advice into the question, and compare the answer with the right one.
 - Locked by: `tests/unit/tools/test_units_in_quotes.py`.
-
 
 ### BB-1029: The advice for ten past eight led to 16:00
 
@@ -10905,7 +10838,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Follow an advice literally in the question that it is for.
 - Locked by: `tests/unit/tools/test_hours_in_date_functions.py`.
 
-
 ### BB-1041: An inch sign in a text switched checks off
 
 - Symptom: `WHERE vat > 0.15 AND item <> 'Monitor 27"'` answered with wrong rows, although `vat > 0.15` alone is refused with the right number.
@@ -10913,7 +10845,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A quote in a text or in a comment doesn't count.
 - Avoid: Whatever counts signs in a question leaves out its texts first.
 - Locked by: `tests/unit/tools/test_inch_signs.py`.
-
 
 ### BB-1042: The advice for a calculated weight was 1,000 times too high
 
@@ -10923,7 +10854,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The number is only converted if nothing is calculated beside `to_number`.
 - Avoid: The unit of a column says nothing about a number that was calculated from it.
 - Locked by: `tests/unit/tools/test_units_in_quotes.py`.
-
 
 ### BB-1043: 7 kg and 500 g were added up as 507
 
@@ -10947,7 +10877,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When a rule is made narrower, keep the cases that it had right for another reason.
 - Locked by: `tests/unit/tools/test_mixed_signs_in_times.py`.
 
-
 ### BB-1045: A day joined with 8.15 gave empty cells
 
 - Symptom: `SELECT datetime(Day || ' ' || Start) FROM data` gave a row without a value for each day, if `Start` has times such as 8.15 or 08.12.
@@ -10956,7 +10885,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A check that finds something and has no advice for it still has to say what it found.
 - Locked by: `test_a_day_with_a_pointed_time_is_no_silent_gap`.
 
-
 ### BB-1046: LIONS wasn't the home team beside an UPPER
 
 - Symptom: `CASE winner WHEN home THEN 'home' ELSE 'away' END` counted LIONS as away, if the question also has `UPPER(winner) = UPPER(home)`.
@@ -10964,7 +10892,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: That only holds for other comparisons of the same two columns, such as `winner <> home`, and not for `CASE` with a value.
 - Avoid: What one part of a question says about a column needn't hold for the next one.
 - Locked by: `test_a_case_with_a_value_still_compares_the_letters`.
-
 
 ### BB-1047: A wage of 11.30 became 11.5 under a new name
 
@@ -10975,7 +10902,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: What a check knows about a column has to hold for its new names, too.
 - Locked by: `test_a_wage_under_a_new_name_is_no_time`.
 
-
 ### BB-1048: to_number(Start, 'h:mm') was refused beside a column of wages
 
 - Symptom: In a column with 5.45 and 9:30, `SELECT to_number(Start, 'h:mm') FROM data` was refused with the advice to use `to_number(Start)`, if the file also has a column of plain numbers.
@@ -10984,7 +10910,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   Without this condition, a wage of 11,50 was read for the time 11:30.
 - Avoid: In a copy with other values, each function has to know which value it gets.
 - Locked by: `test_the_form_of_a_time_can_be_named` and `test_a_wage_with_the_number_of_a_time_is_no_time`.
-
 
 ### BB-1049: Advice about versions put a dash above each version
 
@@ -11002,3 +10927,58 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The name must have no other words than those for a time.
 - Avoid: One known word in a name says nothing about the other words.
 - Locked by: `tests/unit/tools/test_prices_beside_times.py`.
+
+### BB-1353: A restart of the gateway ended every conversation for its clients
+
+- Symptom: After a restart, a message sent to a session's id got `unknown_session`, and one sent to the id from the session list got `session_expired`.
+  The web UI said "Session refreshed" and went on in a new conversation without the history.
+- Root cause: The gateway kept the ids it gave to clients in memory only.
+  The conversation was saved under another id, and nothing on disk linked the two.
+- Fix: `src/hachi/core/sessions/_session_links.py` saves the client's id with the conversation.
+  The first message after a restart starts an agent in `src/hachi/gateway/saved_sessions.py` that carries on in the same row, with its cost, title, owner, and surface.
+  Only the saved owner can do that, and everyone else gets the answer for an unknown id.
+- Avoid: An id that you give to a client has to work after a restart, so save it with what it names.
+  Test a restart with a second gateway in the same home, not with the one that still has the session in memory.
+- Locked by: `tests/integration/test_session_resume.py`, `tests/integration/test_session_resume_access.py`, and `tests/unit/core/sessions/test_session_links.py`.
+
+### BB-1361: "Always allow" in the web chat saved a rule that nothing reads
+
+- Symptom: The chat's "Always allow" wrote an `always_allow` entry to `settings.toml` and promised never to ask again, but Hachi asked again in the next session.
+  On the run screen it allowed the request only once.
+- Root cause: `icAlwaysAllow` and `runAlwaysAllow` in `frontend/src/lib/store/store.ts` posted to `/sessions/current/permissions/always-allow`, and no permission check reads what that route saves.
+- Fix: Both buttons approve the waiting request for the rest of the session, and the message says so.
+- Avoid: Before a button promises something lasting, find the code that reads what it saves.
+- Locked by: `frontend/src/lib/data/domains/chat_approvals.test.ts`.
+
+### BB-1362: The web chat turned underscores inside a word into italics
+
+- Symptom: `run_terminal_command` in a message showed as "runterminalcommand", with "terminal" in italics.
+- Root cause: The inline pattern in `frontend/src/components/ui/Markdown.tsx` matched any pair of underscores, and Markdown counts only those at the edge of a word.
+- Fix: `isInsideWord` in `frontend/src/components/ui/emphasis.ts` leaves those underscores as text, for every alphabet.
+- Avoid: Test text rendering with identifiers and file names, which are what an agent writes most.
+- Locked by: `frontend/src/components/ui/Markdown.test.tsx`.
+
+### BB-1363: Recall answered the message before the current one
+
+- Symptom: From the second message on, Hachi recalled facts for your previous message, so a question on a new topic got none that fit.
+  BB-24 describes the same lag for past sessions.
+- Root cause: `_chat_impl_inner` used the search result queued after the last turn and searched again only when there was none.
+- Fix: `recall_for_message` in `src/hachi/core/memory/_recall.py` searches for the current message, and the queued result stands in only when that search fails (ADR-0012).
+- Avoid: Test recall with two messages on different topics, and let background jobs finish between them.
+- Locked by: `tests/integration/test_past_conversation_recall.py`.
+
+### BB-1364: A deleted conversation stayed in the interaction log
+
+- Symptom: After you deleted a session, its questions and answers were still in `sessions.db`, for up to 90 days.
+- Root cause: `delete_session` and `delete_sessions_before` removed the session's messages, and `interaction_log` holds a second copy of the same text.
+- Fix: A trigger on `sessions` removes the copy however the session is deleted, and SQLite overwrites the deleted text on disk.
+- Avoid: When you store a second copy of what someone wrote, delete it where the first copy is deleted, and test for the words in the database file.
+- Locked by: `tests/unit/core/sessions/test_turn_search.py`.
+
+### BB-1365: Keyword search over memory found no words outside ASCII
+
+- Symptom: A fact saved in a script other than Latin was never found by its own words.
+- Root cause: `_index.py` read only `[A-Za-z0-9]` from the query and used the `ascii` tokenizer, which treats all other letters as part of one word.
+- Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
+- Avoid: Test text search with a script that has combining marks, such as Devanagari.
+- Locked by: `tests/unit/core/test_memory_index_languages.py`.

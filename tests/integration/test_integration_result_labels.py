@@ -1,4 +1,4 @@
-"""BB-360: a session labels what an integration returns as untrusted data.
+"""BB-1360: a session labels what an integration returns as untrusted data.
 
 The tests boot a real session and replace only what an integration gets from its service.
 """

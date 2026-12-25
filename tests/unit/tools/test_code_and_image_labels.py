@@ -1,4 +1,4 @@
-"""BB-360: what a script prints and what an image says are labeled as untrusted data."""
+"""BB-1360: what a script prints and what an image says are labeled as untrusted data."""
 
 from __future__ import annotations
 

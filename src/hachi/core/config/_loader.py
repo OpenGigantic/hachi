@@ -130,7 +130,7 @@ def _warn_unknown_keys(parsed: dict[str, Any], path: Path, *, strict: bool = Fal
     """Compare *parsed* TOML against known ResolvedConfig fields and warn/raise on unknowns.
 
     Keys inside a section are checked too, because a misspelled spending cap would
-    otherwise be dropped without a word (BB-357).
+    otherwise be dropped without a word (BB-1357).
 
     Args:
         parsed: The raw TOML dict just loaded from *path*.
@@ -409,7 +409,7 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
 
     payload = config.model_dump(mode="python", exclude_none=True)
     _keep_saved_tier(payload["permissions"], doc)
-    # A default in the file would pass for a provider the user chose (BB-347).
+    # A default in the file would pass for a provider the user chose (BB-1347).
     is_provider_set = "provider" in config.model_fields_set or config.provider.model_fields_set
     if not is_provider_set and "provider" not in doc:
         payload.pop("provider")

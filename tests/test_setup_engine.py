@@ -118,7 +118,7 @@ def test_apply_setup_writes_custom_allowed_paths_and_cost_cap(tmp_path: Path) ->
 def test_apply_setup_rejects_a_cost_cap_that_caps_nothing(
     field: str, cap: float, tmp_path: Path
 ) -> None:
-    """BB-348: `inf` and `nan` were saved, and no call can ever cross them."""
+    """BB-1348: `inf` and `nan` were saved, and no call can ever cross them."""
     paths = _paths(tmp_path)
     service = OnboardingService(paths=paths)
     plan = service.build_tier_plan("lightning", {"limits": {field: cap}})

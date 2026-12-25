@@ -1,4 +1,4 @@
-"""Background model calls count toward the daily spend and stay under the caps (BB-368).
+"""Background model calls count toward the daily spend and stay under the caps (BB-1368).
 
 Each test boots a real session or runs a real job against a model server on this machine,
 and reads what was spent from the ledger that ``/spend`` and the daily cap use.
@@ -74,7 +74,7 @@ def _kinds(server: ModelServer) -> list[str]:
 def test_the_title_of_a_one_turn_session_counts_toward_the_daily_spend(
     chosen: ModelServer, boot: Boot
 ) -> None:
-    """BB-368: the title was counted by the next turn, and a session can have only one."""
+    """BB-1368: the title was counted by the next turn, and a session can have only one."""
     configure(chosen, *PRICED)
 
     boot().chat(f"Please remember this. {SECRET}")
@@ -91,7 +91,7 @@ def test_the_title_of_a_one_turn_session_counts_toward_the_daily_spend(
 
 @pytest.mark.usefixtures("decoy")
 def test_each_call_counts_once(chosen: ModelServer, boot: Boot) -> None:
-    """BB-368: counting the title at once must not count it again with the next turn."""
+    """BB-1368: counting the title at once must not count it again with the next turn."""
     configure(chosen, *PRICED)
     session = boot()
 
@@ -129,7 +129,7 @@ def test_facts_whose_answer_breaks_off_are_counted(chosen: ModelServer) -> None:
 
 @pytest.mark.usefixtures("decoy")
 def test_a_summary_counts_toward_the_daily_spend(chosen: ModelServer, boot: Boot) -> None:
-    """BB-368: nothing recorded what a conversation summary cost."""
+    """BB-1368: nothing recorded what a conversation summary cost."""
     configure(chosen, *PRICED)
 
     _drop_old_messages(boot())
@@ -143,7 +143,7 @@ def test_a_summary_counts_toward_the_daily_spend(chosen: ModelServer, boot: Boot
 def test_a_session_sends_nothing_past_the_daily_cap(
     chosen: ModelServer, boot: Boot, caplog: pytest.LogCaptureFixture, spent: float
 ) -> None:
-    """BB-368: summaries and facts were sent, and paid for, after the cap was reached."""
+    """BB-1368: summaries and facts were sent, and paid for, after the cap was reached."""
     configure(chosen, *PRICED, more="[limits]\nmax_daily_cost_usd = 1.0\n")
     _spend(spent)
     session = boot()
@@ -163,7 +163,7 @@ def test_a_session_sends_nothing_past_the_daily_cap(
 def test_a_title_is_not_sent_past_the_daily_cap(
     chosen: ModelServer, boot: Boot, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """BB-368: the chat model has no price here, so only the title could cross the cap."""
+    """BB-1368: the chat model has no price here, so only the title could cross the cap."""
     configure(
         chosen,
         "openai-compatible",
@@ -203,7 +203,7 @@ def test_facts_are_not_extracted_past_the_daily_cap(
     source: str,
     spent: float,
 ) -> None:
-    """BB-368: extraction runs in a job of its own, which knew nothing about the caps."""
+    """BB-1368: extraction runs in a job of its own, which knew nothing about the caps."""
     limits = "[limits]\nmax_daily_cost_usd = 1.0\n"
     configure(chosen, *PRICED, more=limits if source == "settings" else "")
     if source == "environment":

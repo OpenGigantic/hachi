@@ -1,4 +1,4 @@
-"""BB-358: the sandbox tier is read-only, whatever the permissions file says about writing."""
+"""BB-1358: the sandbox tier is read-only, whatever the permissions file says about writing."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from hachi.core.security import (
 )
 from hachi.tools.os_tools import register_os_tools
 
-# What Hachi generated for the sandbox tier before BB-358, and so what users have on disk.
+# What Hachi generated for the sandbox tier before BB-1358, and so what users have on disk.
 _EXISTING_FILE = Path(__file__).parents[3] / "fixtures" / "permissions" / "existing-sandbox.og"
 
 

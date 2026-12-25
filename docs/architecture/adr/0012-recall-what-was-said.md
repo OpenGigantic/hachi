@@ -1,9 +1,9 @@
-# ADR-0011: Recall what was said, for the current message
+# ADR-0012: Recall what was said, for the current message
 
 - Status: Proposed
 - Date: 2026-12-23
 - Deciders: Hachi maintainers
-- Related: [ADR-0009](0009-store-memory-in-sqlite.md), [ADR-0010](0010-remove-chromadb.md), the 2026-06-28 and 2026-12-23 entries in [`DECISIONS.md`](../../DECISIONS.md), BB-24, BB-363 to BB-365
+- Related: [ADR-0009](0009-store-memory-in-sqlite.md), [ADR-0010](0010-remove-chromadb.md), the 2026-06-28 and 2026-12-23 entries in [`DECISIONS.md`](../../DECISIONS.md), BB-24, BB-1363 to BB-1365
 
 ## Context
 

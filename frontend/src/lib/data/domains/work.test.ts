@@ -209,7 +209,7 @@ describe('loadWork: why a durable run was cut off (BB-681)', () => {
   });
 });
 
-describe('loadWork: run budgets (BB-349)', () => {
+describe('loadWork: run budgets (BB-1349)', () => {
   it('gives jobs and durable runs no budget, because the gateway reports none', async () => {
     apiGetMock.mockImplementation((path: string) => {
       if (path === '/jobs/active') {

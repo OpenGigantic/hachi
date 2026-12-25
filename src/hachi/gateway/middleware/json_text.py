@@ -3,7 +3,7 @@ r"""Repair lone surrogates in JSON request bodies before a route parses them.
 A JSON body can escape half of a surrogate pair (``"\ud800"``), and the text it decodes
 to can't be encoded as UTF-8. It failed wherever it went next: a model request, a
 database write, or the response that repeats it. One message like that also broke its
-session for good (BB-352). ``hachi.core.llm.repair_text`` defines what it becomes.
+session for good (BB-1352). ``hachi.core.llm.repair_text`` defines what it becomes.
 
 The middleware covers every route, so a new route needs no code of its own. Forms, uploads,
 query strings, and paths don't need it: they are decoded with replacement characters.

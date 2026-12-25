@@ -49,7 +49,7 @@ function fakeGateway() {
   return { decisions, emit };
 }
 
-describe('the approval request in a live chat (BB-346)', () => {
+describe('the approval request in a live chat (BB-1346)', () => {
   beforeEach(() => {
     useStore.setState({ dataMode: 'live', inContext: null, approvals: [] });
   });

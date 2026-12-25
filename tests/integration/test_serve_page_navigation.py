@@ -2,7 +2,7 @@
 
 Four pages share a URL with a ``GET`` API route: ``/approvals``, ``/integrations``,
 ``/memory`` and ``/skills``. The API route won, so refreshing one of those pages showed
-the JSON of a 401 (BB-351). ``PageNavigationMiddleware`` answers a browser's page load
+the JSON of a 401 (BB-1351). ``PageNavigationMiddleware`` answers a browser's page load
 with the web UI and leaves every other request to the API.
 """
 

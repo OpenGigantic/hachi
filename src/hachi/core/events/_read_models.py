@@ -291,7 +291,7 @@ class RuntimeReadModelStore:
         """Number this run's events above those of every earlier run of the session.
 
         A client pages through events with the last number it saw, also after a restart
-        (BB-353). The events recorded so far are renumbered, so call this before a client
+        (BB-1353). The events recorded so far are renumbered, so call this before a client
         can read them.
 
         Args:

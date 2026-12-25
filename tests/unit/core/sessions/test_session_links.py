@@ -1,4 +1,4 @@
-"""Tests for the link between a gateway session and its saved conversation (BB-353)."""
+"""Tests for the link between a gateway session and its saved conversation (BB-1353)."""
 
 from __future__ import annotations
 

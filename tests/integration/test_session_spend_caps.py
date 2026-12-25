@@ -1,4 +1,4 @@
-"""A booted session sends no request to its model once a spending cap would be crossed (BB-348).
+"""A booted session sends no request to its model once a spending cap would be crossed (BB-1348).
 
 The session reads a real ``settings.toml`` and talks to a model server on this machine,
 which counts the requests that reach it.
@@ -104,7 +104,7 @@ def boot(
 def test_a_session_sends_nothing_when_its_first_call_could_cross_a_dollar_cap(
     boot: Callable[[str], AgentSession], server: _ModelServer, setting: str
 ) -> None:
-    """BB-348: the call was sent, and the reply came back with no warning."""
+    """BB-1348: the call was sent, and the reply came back with no warning."""
     session = boot(f"{setting} = 0.01")
 
     reply = session.chat("What is on my calendar today?")
@@ -118,7 +118,7 @@ def test_a_session_sends_nothing_when_its_first_call_could_cross_a_dollar_cap(
 def test_the_daily_cap_counts_what_this_turn_has_spent_so_far(
     boot: Callable[[str], AgentSession], server: _ModelServer
 ) -> None:
-    """BB-348: the daily total was read only between turns, so one turn could pass the cap."""
+    """BB-1348: the daily total was read only between turns, so one turn could pass the cap."""
     server.reply = TOOL_CALL
     session = boot("max_daily_cost_usd = 0.30")
 

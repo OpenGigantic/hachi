@@ -84,7 +84,7 @@ def test_setting_aside_twice_keeps_both_files(tmp_path: Path) -> None:
 
 
 def test_damaged_memory_index_is_built_again_from_the_memory_files(tmp_path: Path) -> None:
-    """BB-355: a damaged index turned memory off for the session without a word."""
+    """BB-1355: a damaged index turned memory off for the session without a word."""
     index_file = tmp_path / "memory_index.db"
     index_file.write_bytes(GARBAGE)
 

@@ -1,4 +1,4 @@
-"""``hachi run "<task>"`` tells a script whether the task was finished (BB-354).
+"""``hachi run "<task>"`` tells a script whether the task was finished (BB-1354).
 
 Each test runs the real command in its own Hachi home, against a model server on this
 machine that sends one prepared answer.
@@ -142,7 +142,7 @@ def test_finished_task_exits_0_and_prints_only_the_reply(run_task: Run) -> None:
 
 
 def test_web_page_instead_of_a_reply_exits_1(run_task: Run, server: _ModelServer) -> None:
-    """BB-354: a sign-in page or a wrong address printed a blank line and exited 0."""
+    """BB-1354: a sign-in page or a wrong address printed a blank line and exited 0."""
     server.content_type = "text/html"
     server.body = "<html><body>Sign in to the network</body></html>"
 
@@ -163,7 +163,7 @@ def test_anthropic_address_without_the_api_exits_1(
     content_type: str,
     reason: str,
 ) -> None:
-    """BB-354: the SDK reported a wrong ``ANTHROPIC_BASE_URL`` as an error without a message."""
+    """BB-1354: the SDK reported a wrong ``ANTHROPIC_BASE_URL`` as an error without a message."""
     monkeypatch.delenv("OPENAI_API_KEY")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.server_port}")
@@ -182,7 +182,7 @@ def test_anthropic_address_without_the_api_exits_1(
     ids=["no text", "no parts", "no body"],
 )
 def test_empty_reply_exits_1(run_task: Run, server: _ModelServer, body: str) -> None:
-    """BB-354: a reply without any text printed a blank line and exited 0."""
+    """BB-1354: a reply without any text printed a blank line and exited 0."""
     server.body = body
 
     result = run_task()
@@ -232,7 +232,7 @@ def test_a_reply_without_room_for_an_answer_exits_3(run_task: Run, server: _Mode
 def test_error_sent_as_a_normal_reply_exits_1_with_its_reason(
     run_task: Run, server: _ModelServer, content_type: str, prefix: str
 ) -> None:
-    """BB-354: some servers answer 200 and put the failure in the body."""
+    """BB-1354: some servers answer 200 and put the failure in the body."""
     server.content_type = content_type
     server.body = prefix + json.dumps({"error": {"message": "model gpt-4o is not loaded"}}) + "\n\n"
 
@@ -245,7 +245,7 @@ def test_error_sent_as_a_normal_reply_exits_1_with_its_reason(
 def test_refused_request_exits_1_and_explains_on_stderr(
     run_task: Run, server: _ModelServer
 ) -> None:
-    """BB-354: the reason went to stdout, where a script reads the reply."""
+    """BB-1354: the reason went to stdout, where a script reads the reply."""
     server.status = 401
     server.body = "{}"
 
@@ -256,7 +256,7 @@ def test_refused_request_exits_1_and_explains_on_stderr(
 
 
 def test_spending_limit_exits_3(run_task: Run) -> None:
-    """BB-354: a task that a spending limit stopped exited 0."""
+    """BB-1354: a task that a spending limit stopped exited 0."""
     result = run_task("[limits]\nmax_session_cost_usd = 0.0001\n")
 
     assert result.exit_code == 3
@@ -265,7 +265,7 @@ def test_spending_limit_exits_3(run_task: Run) -> None:
 
 
 def test_step_limit_exits_3(run_task: Run, server: _ModelServer) -> None:
-    """BB-354: a task that ran out of steps exited 0."""
+    """BB-1354: a task that ran out of steps exited 0."""
     server.body = _stream(_TOOL_CALL, "tool_calls")
 
     result = run_task()
@@ -325,7 +325,7 @@ def test_error_in_the_middle_of_an_answer_keeps_the_text_and_the_reason(
 def test_reply_cut_off_by_the_token_limit_exits_3_and_keeps_the_text(
     run_task: Run, server: _ModelServer
 ) -> None:
-    """BB-354: half an answer exited 0."""
+    """BB-1354: half an answer exited 0."""
     server.body = _stream({"content": "first half"}, "length")
 
     result = run_task()

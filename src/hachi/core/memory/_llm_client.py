@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_llm_client(provider_id: str = "") -> BaseLLMClient | None:
-    """Build the client for background memory work from the user's settings (BB-350).
+    """Build the client for background memory work from the user's settings (BB-1350).
 
     Args:
         provider_id: The id of the provider that the conversation used, from

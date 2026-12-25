@@ -145,7 +145,7 @@ class MemoryIndex:
         except sqlite3.DatabaseError as exc:
             if not is_damage(exc):
                 raise
-            # BB-355: the memory files hold everything that is in the index.
+            # BB-1355: the memory files hold everything that is in the index.
             kept = set_aside_database(self._db_path)
             logger.warning(
                 "The memory index was damaged, so Hachi is building a new one from your "

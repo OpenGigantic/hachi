@@ -1,4 +1,4 @@
-"""BB-353: a client that uses its old session id after a restart carries on.
+"""BB-1353: a client that uses its old session id after a restart carries on.
 
 The gateway kept its session ids in memory only, so after a restart the id that
 ``POST /sessions`` had returned was unknown, although the conversation was saved.

@@ -101,7 +101,7 @@ def _package(guided: Guided) -> Path:
 
 
 class TestPackageManagers:
-    """BB-345: npm, npx, and pip run code that the agent can write."""
+    """BB-1345: npm, npx, and pip run code that the agent can write."""
 
     @needs_npm
     @pytest.mark.parametrize(
@@ -192,7 +192,7 @@ class TestPackageManagers:
 
 
 class TestFind:
-    """BB-345: find deletes and writes files on its own."""
+    """BB-1345: find deletes and writes files on its own."""
 
     def test_find_does_not_delete(self, guided: Guided) -> None:
         victim = guided.allowed / "victim.txt"
@@ -215,7 +215,7 @@ class TestFind:
 
 
 class TestGitArguments:
-    """BB-345: git options and sub-commands that run a program or skip the file rules."""
+    """BB-1345: git options and sub-commands that run a program or skip the file rules."""
 
     @pytest.mark.parametrize(
         "command",
@@ -277,7 +277,7 @@ class TestGitArguments:
 
 
 class TestGitRepositoryState:
-    """BB-345: a repository's own files can name programs that everyday commands run."""
+    """BB-1345: a repository's own files can name programs that everyday commands run."""
 
     @pytest.mark.parametrize(
         ("config", "attributes", "command"),
@@ -441,7 +441,7 @@ class TestGitRepositoryState:
 
 
 class TestLookalikesAndLaunchers:
-    """BB-345: a script named after an allowed command, and commands that open things."""
+    """BB-1345: a script named after an allowed command, and commands that open things."""
 
     @pytest.mark.parametrize("name", ["head", "git", "whoami"])
     def test_a_script_named_after_an_allowed_command_does_not_run(
@@ -618,7 +618,7 @@ def test_unrestricted_tier_still_runs_scripts(tmp_path: Path) -> None:
 
 
 def test_the_file_users_already_have_is_protected(tmp_path: Path) -> None:
-    """BB-345: installed permission files list npm and npx, so the check can't rely on them."""
+    """BB-1345: installed permission files list npm and npx, so the check can't rely on them."""
     installed = generate_permissions_og("guided", custom_paths=[str(tmp_path)])
     allowlist = next(line for line in installed.splitlines() if line.startswith("allowed_commands"))
     assert {"npm", "npx", "find", "git"} <= {name.strip() for name in allowlist.split(",")}

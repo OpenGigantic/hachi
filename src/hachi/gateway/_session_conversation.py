@@ -17,7 +17,7 @@ def open_conversation(
     """Bind *session* to its row in the session store, before it serves its first turn.
 
     An agent that carries on its own gateway session's conversation writes to the same row,
-    so its cost, its title, and its owner stay (BB-353). Every other agent gets a new row.
+    so its cost, its title, and its owner stay (BB-1353). Every other agent gets a new row.
 
     Args:
         session: The agent's session, which has not run a turn yet.

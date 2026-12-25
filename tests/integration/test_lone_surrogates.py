@@ -1,4 +1,4 @@
-"""BB-352: a message with a lone surrogate no longer breaks its session.
+"""BB-1352: a message with a lone surrogate no longer breaks its session.
 
 JSON can escape half of a UTF-16 surrogate pair (``"\\ud800"``), and Python keeps it in
 the string, but no such string can be sent as UTF-8. The model request failed, and since

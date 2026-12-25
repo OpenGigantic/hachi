@@ -2,7 +2,7 @@
 
 Session titles, summaries of long conversations, and fact extraction send chat text to a
 model without the user asking for it. They go to the provider in ``[provider]``, unless
-the user names another configured model for them in ``[routing.capabilities]`` (BB-350).
+the user names another configured model for them in ``[routing.capabilities]`` (BB-1350).
 On Anthropic they use its small model, and on other providers the user's own.
 """
 

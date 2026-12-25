@@ -1,7 +1,7 @@
 """Which of the user's providers serves a model.
 
 Only a provider that the settings name can receive the user's text. A key in the
-environment doesn't make its provider a choice (BB-366).
+environment doesn't make its provider a choice (BB-1366).
 """
 
 from __future__ import annotations

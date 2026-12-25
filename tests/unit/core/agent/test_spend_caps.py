@@ -1,4 +1,4 @@
-"""The execution loop refuses a model call that could cross a spending cap (BB-348).
+"""The execution loop refuses a model call that could cross a spending cap (BB-1348).
 
 A fake paid model counts the requests it receives, so each test can tell a call that
 was refused from one that was sent and paid for.
@@ -129,7 +129,7 @@ _NOOP_SCHEMA = {
     ],
 )
 def test_a_call_that_could_cross_a_cap_is_never_sent(caps: dict[str, Any], setting: str) -> None:
-    """BB-348: the first call used to be sent and paid for, whatever the cap."""
+    """BB-1348: the first call used to be sent and paid for, whatever the cap."""
     session = _Harness(_PaidModel(), **caps)
 
     reply = session.ask()
@@ -142,7 +142,7 @@ def test_a_call_that_could_cross_a_cap_is_never_sent(caps: dict[str, Any], setti
 
 
 def test_a_refusal_states_the_cap_the_spend_the_estimate_and_the_fix() -> None:
-    """BB-348: a small cap with a large max_tokens refuses every call, so say why."""
+    """BB-1348: a small cap with a large max_tokens refuses every call, so say why."""
     tracker = CostTracker()
     tracker.record(PRICED, CALL_USAGE)
     session = _Harness(_PaidModel(), tracker=tracker, max_cost_usd=0.15)
@@ -159,7 +159,7 @@ def test_a_refusal_states_the_cap_the_spend_the_estimate_and_the_fix() -> None:
 
 
 def test_a_turn_stops_before_the_call_that_could_cross_its_cap() -> None:
-    """BB-348: calls run while they fit, and the first one that might not is refused."""
+    """BB-1348: calls run while they fit, and the first one that might not is refused."""
     # Up to $0.084 more fits under $0.25 after one $0.105 call, and not after two.
     session = _Harness(_PaidModel(_tool_call()), max_cost_usd=0.25)
 
@@ -171,7 +171,7 @@ def test_a_turn_stops_before_the_call_that_could_cross_its_cap() -> None:
 
 
 def test_the_prompt_counts_toward_the_estimate() -> None:
-    """BB-348: a long prompt can cross a cap that the output alone would not."""
+    """BB-1348: a long prompt can cross a cap that the output alone would not."""
     session = _Harness(_PaidModel(), max_tokens=10_000)
 
     assert session.ask("word " * 2_000).startswith(REFUSED)  # about 4,000 tokens of input
@@ -180,7 +180,7 @@ def test_the_prompt_counts_toward_the_estimate() -> None:
 
 @pytest.mark.parametrize(("words", "requests"), [(10_000, 1), (60_000, 0)])
 def test_the_estimate_uses_the_price_of_a_long_prompt(words: int, requests: int) -> None:
-    """BB-367: Haiku 5.5 costs five times as much for a prompt over 100,000 tokens."""
+    """BB-1367: Haiku 5.5 costs five times as much for a prompt over 100,000 tokens."""
     session = _Harness(_PaidModel(model="claude-haiku-5-5"), max_cost_usd=0.03)
 
     session.ask("word " * words)  # about 20,000 and 120,000 tokens of input
@@ -189,7 +189,7 @@ def test_the_estimate_uses_the_price_of_a_long_prompt(words: int, requests: int)
 
 
 def test_tool_schemas_count_toward_the_estimate() -> None:
-    """BB-348: tool definitions are input tokens too."""
+    """BB-1348: tool definitions are input tokens too."""
     session = _Harness(_PaidModel(), max_tokens=10_000)
     session.loop.registry.register(
         {**_NOOP_SCHEMA, "name": "long", "description": "word " * 2_000}, lambda: "ok"
@@ -227,14 +227,14 @@ _HINDI = "रिपोर्ट पढ़ें और हर खुले स�
     ids=["english", "hindi"],
 )
 def test_the_estimate_is_not_below_what_the_provider_bills(text: str, billed: int) -> None:
-    """BB-348: four characters per token was a third too low, so calls crossed the cap."""
+    """BB-1348: four characters per token was a third too low, so calls crossed the cap."""
     assert _ask_with_long_text(text, billed=billed, spare=-1).llm.requests == 0
     # Being careful must not refuse calls that fit with room to spare.
     assert _ask_with_long_text(text, billed=billed, spare=billed // 2).llm.requests == 1
 
 
 def test_a_request_with_tools_counts_the_prompt_the_provider_adds_for_them() -> None:
-    """BB-348: Claude adds up to 675 tokens, more than a sub-agent's whole short prompt."""
+    """BB-1348: Claude adds up to 675 tokens, more than a sub-agent's whole short prompt."""
     session = _Harness(_PaidModel(), max_tokens=_PaidModel.max_tokens + 675)
 
     assert session.ask().startswith(REFUSED)
@@ -250,7 +250,7 @@ _IMAGE_BLOCKS = [
 
 @pytest.mark.parametrize("image", _IMAGE_BLOCKS, ids=["anthropic", "openai"])
 def test_an_image_counts_as_an_image_and_not_as_its_text(image: dict[str, Any]) -> None:
-    """BB-348: base64 data would price one screenshot at hundreds of thousands of tokens."""
+    """BB-1348: base64 data would price one screenshot at hundreds of thousands of tokens."""
     largest_image = 4_784  # what Claude bills for a full-size screenshot
 
     def ask_with_screenshot(cap: int) -> _Harness:
@@ -265,7 +265,7 @@ def test_an_image_counts_as_an_image_and_not_as_its_text(image: dict[str, Any]) 
 
 
 def test_a_finished_answer_is_returned_after_it_reaches_the_turn_cap() -> None:
-    """BB-348: the answer was paid for and then thrown away."""
+    """BB-1348: the answer was paid for and then thrown away."""
     session = _Harness(_PaidModelWithoutLimit(), max_cost_per_turn=0.05)
 
     assert session.ask() == "the answer"
@@ -273,7 +273,7 @@ def test_a_finished_answer_is_returned_after_it_reaches_the_turn_cap() -> None:
 
 
 def test_a_cap_reached_by_a_returned_answer_stops_the_next_call() -> None:
-    """BB-348: returning the answer must not weaken the cap."""
+    """BB-1348: returning the answer must not weaken the cap."""
     session = _Harness(_PaidModelWithoutLimit(), max_cost_usd=0.05)
 
     assert session.ask() == "the answer"
@@ -305,7 +305,7 @@ def test_a_missing_provider_is_reported_instead_of_a_cap() -> None:
 
 
 def test_a_routed_client_reports_its_output_limit() -> None:
-    """BB-348: the router's wrapper hid max_tokens, so routed calls were estimated at zero."""
+    """BB-1348: the router's wrapper hid max_tokens, so routed calls were estimated at zero."""
     model = _PaidModel()
     routed = ResilientClient(
         inner=model,  # type: ignore[arg-type]  # a fake with the methods the wrapper calls
@@ -356,7 +356,7 @@ def _tracker_with_daily_cap(limit_usd: float, read_ledger: Callable[[], float]) 
 
 
 def test_the_daily_cap_adds_the_ledger_and_what_this_session_has_not_recorded() -> None:
-    """BB-348: up to $0.084 fits under $0.30 after $0.20, and not after another $0.105."""
+    """BB-1348: up to $0.084 fits under $0.30 after $0.20, and not after another $0.105."""
     tracker = _tracker_with_daily_cap(0.30, lambda: 0.20)
     session = _Harness(_PaidModel(), tracker=tracker)
 
@@ -385,7 +385,7 @@ def test_a_ledger_that_cannot_be_read_does_not_stop_the_turn(
 def test_an_unpriced_model_warns_once_that_its_dollar_cap_cannot_work(
     cap: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """BB-348: every call ran and nothing said the dollar cap was inactive."""
+    """BB-1348: every call ran and nothing said the dollar cap was inactive."""
     session = _Harness(_PaidModel(model=UNPRICED), **{cap: 0.01})
 
     with caplog.at_level(logging.WARNING, logger="hachi.core.agent"):
@@ -467,7 +467,7 @@ def test_a_sub_agent_refuses_a_call_that_could_cross_an_inherited_cap(
 
 
 def test_a_sub_agent_refuses_a_call_that_could_cross_the_daily_cap() -> None:
-    """BB-348: the daily cap was checked between turns, so no sub-agent ever saw it."""
+    """BB-1348: the daily cap was checked between turns, so no sub-agent ever saw it."""
     llm = _PaidModel()
 
     reply = _delegate(llm, _tracker_with_daily_cap(0.30, lambda: 0.29))
@@ -500,7 +500,7 @@ def _turn_that_delegates(run_sub_agent: Callable[[CostTracker], str], **caps: An
 
 
 def test_a_sub_agent_spends_from_its_parents_turn() -> None:
-    """BB-348: each sub-agent used to get a whole turn cap of its own."""
+    """BB-1348: each sub-agent used to get a whole turn cap of its own."""
     # The turn has spent $0.105 of $0.15 when it delegates, so $0.084 more doesn't fit.
     llm = _PaidModel()
 

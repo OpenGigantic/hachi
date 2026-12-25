@@ -1,7 +1,7 @@
 """The spending state that a session's loop shares with its sub-agents' loops.
 
 It travels with the session's cost tracker, which every sub-agent already receives, so a
-limit kept here can't be left out of a delegated task (BB-69, BB-348).
+limit kept here can't be left out of a delegated task (BB-69, BB-1348).
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ class SpendScope:
         """Add what the session has spent since the last call to the daily ledger.
 
         A turn and a title can finish at the same time, so the lock covers reading the
-        total and writing the difference, and each dollar is written once (BB-368). If
+        total and writing the difference, and each dollar is written once (BB-1368). If
         *write* fails, the next call writes the amount again.
 
         Args:

@@ -1,4 +1,4 @@
-"""Starting Hachi when one of its databases is damaged (BB-355)."""
+"""Starting Hachi when one of its databases is damaged (BB-1355)."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _damage(name: str) -> Path:
 
 @pytest.mark.parametrize("name", NEEDED)
 def test_run_names_the_damaged_database_and_leaves_it_alone(hachi: Hachi, name: str) -> None:
-    """BB-355: the message was "file is not a database", with a hint to set an API key."""
+    """BB-1355: the message was "file is not a database", with a hint to set an API key."""
     damaged = _damage(name)
 
     result = hachi("run", "do it")
@@ -55,7 +55,7 @@ def test_run_names_the_damaged_database_and_leaves_it_alone(hachi: Hachi, name: 
 
 @pytest.mark.parametrize("command", ["gateway", "serve"])
 def test_server_does_not_start_on_a_damaged_database(hachi: Hachi, command: str) -> None:
-    """BB-355: the gateway said it was ready, and then every session failed."""
+    """BB-1355: the gateway said it was ready, and then every session failed."""
     damaged = _damage("sessions.db")
 
     result = hachi(command, "--port", "0")
@@ -93,7 +93,7 @@ def test_doctor_reports_damaged_databases_and_changes_nothing(hachi: Hachi) -> N
 
 @pytest.mark.parametrize("name", NEEDED)
 def test_doctor_fix_moves_the_file_aside_so_hachi_starts_again(hachi: Hachi, name: str) -> None:
-    """BB-355: nothing in Hachi helped the user to get going again."""
+    """BB-1355: nothing in Hachi helped the user to get going again."""
     damaged = _damage(name)
 
     fixed = hachi("doctor", "--fix")

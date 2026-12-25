@@ -413,7 +413,7 @@ class MemoryManager:
         self.job_queue = job_queue
         self.strict_errors: bool = True
         self._memory_writer: Any = None  # MemoryWriter; set by orchestrator for M1 write path
-        # The provider this conversation uses, so its text goes to no other one (BB-350).
+        # The provider this conversation uses, so its text goes to no other one (BB-1350).
         self.provider_id: str = ""
         # An AgentSession turns this off and extracts facts itself, because it knows who
         # wrote each message.

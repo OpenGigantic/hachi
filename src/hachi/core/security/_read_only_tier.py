@@ -1,7 +1,7 @@
 """What the sandbox tier allows: reading, and nothing that changes something.
 
 The tier decides, not the permissions file, because every sandbox file that Hachi generated
-before BB-358 says ``allow_write=true``. Tools are listed by what they read, so a tool that
+before BB-1358 says ``allow_write=true``. Tools are listed by what they read, so a tool that
 nobody has listed, such as one from an MCP server, is refused.
 """
 

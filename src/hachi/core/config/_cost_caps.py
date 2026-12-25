@@ -15,7 +15,7 @@ def parse_cost_cap(value: float | str, setting: str) -> float:
     """Return a cost cap in USD, where 0 means no cap.
 
     No amount of spending crosses a cap of infinity or NaN, so accepting one would
-    leave the user without the cap they asked for (BB-348).
+    leave the user without the cap they asked for (BB-1348).
 
     Args:
         value: What the user entered.

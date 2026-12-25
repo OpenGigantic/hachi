@@ -35,7 +35,7 @@ def queue_fact_job(
         queue: The durable queue.
         typed: The message. The text of attached files is left out.
         source: Where it was typed, which each fact names.
-        provider_id: The model provider that may read it (BB-350).
+        provider_id: The model provider that may read it (BB-1350).
         has_reminder: Whether Hachi changed a schedule because of it.
     """
     from hachi.jobs.queue import Job, JobStatus

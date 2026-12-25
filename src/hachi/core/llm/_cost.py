@@ -350,7 +350,7 @@ def known_pricing(
 
     The registry's price wins over the bundled table's. ``None`` means nobody has priced
     the model, which :func:`pricing_for` and :class:`CostTracker` count as $0 (BB-56).
-    A model can cost more when *prompt_tokens*, cached ones included, is large (BB-367).
+    A model can cost more when *prompt_tokens*, cached ones included, is large (BB-1367).
     """
     price: object | None = None
     if registry is not None:

@@ -1,4 +1,4 @@
-"""Finding misspelled keys and bad values in a parsed settings file (BB-357)."""
+"""Finding misspelled keys and bad values in a parsed settings file (BB-1357)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ EXAMPLE = Path(__file__).parents[3] / "settings.example.toml"
     ],
 )
 def test_misspelled_key_is_found_with_the_key_it_resembles(text: str, key: str, meant: str) -> None:
-    """BB-357: only the names of whole sections were checked."""
+    """BB-1357: only the names of whole sections were checked."""
     [problem] = find_unknown_keys(tomllib.loads(text))
 
     assert problem.key == key
@@ -77,7 +77,7 @@ def test_misspelled_choice_gets_the_choice_it_resembles() -> None:
 
 @pytest.mark.parametrize("cap", [-1.0, float("inf"), float("nan")])
 def test_cost_cap_that_could_not_stop_anything_is_a_bad_value(cap: float) -> None:
-    """BB-357: a cap of -1 or infinity passed the check and protected nothing (BB-348)."""
+    """BB-1357: a cap of -1 or infinity passed the check and protected nothing (BB-1348)."""
     [problem] = find_bad_values({"limits": {"max_session_cost_usd": cap}})
 
     assert problem.key == "limits.max_session_cost_usd"

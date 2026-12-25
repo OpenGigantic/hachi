@@ -65,7 +65,7 @@ def may_pass(exc: Exception) -> bool:
 
     An error without a status, such as one of the connection, is judged by its words.
     """
-    if getattr(exc, "transient", None) is False:  # Such as a wait that ran out (BB-356).
+    if getattr(exc, "transient", None) is False:  # Such as a wait that ran out (BB-1356).
         return False
     if (status := read_status(exc)) is not None:
         # The SDK repeats every server error, and leaves the ones that name a wait to the loop.

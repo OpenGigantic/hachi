@@ -764,7 +764,7 @@ class ExecutionLoop:
     def _stop_before_tools(self, response: LLMResponse, task: str) -> str | None:
         """End the turn if its budget or its time doesn't allow the tools that *response* asks for.
 
-        A finished answer is already paid for, so it is never held back (BB-348). An answer that
+        A finished answer is already paid for, so it is never held back (BB-1348). An answer that
         the model declined to finish ends the turn too (BB-650).
         """
         if declined := _turn_outcome.declined_reply(response):
@@ -1057,7 +1057,7 @@ class ExecutionLoop:
                     gen_kwargs["dynamic_system"] = dynamic_system
                 room.add_note(gen_kwargs)
 
-                # BB-348: refuse a call that could cross a cap while it is still free.
+                # BB-1348: refuse a call that could cross a cap while it is still free.
                 refusal = self._refuse_next_call(gen_kwargs)
                 if refusal:
                     return self._stop_at_cap(refusal, user_input_for_turn)

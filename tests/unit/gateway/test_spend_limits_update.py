@@ -1,4 +1,4 @@
-"""``PUT /config/limits`` saves a cap only when it can be enforced (BB-348)."""
+"""``PUT /config/limits`` saves a cap only when it can be enforced (BB-1348)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _put(client: TestClient, body: str):  # noqa: ANN202 - httpx or httpx2, whic
 def test_a_cap_that_cannot_be_enforced_is_rejected(
     client: TestClient, field: str, value: str
 ) -> None:
-    """BB-348: these answered 200 and left no cap at all."""
+    """BB-1348: these answered 200 and left no cap at all."""
     response = _put(client, f'{{"{field}": {value}}}')
 
     assert response.status_code == 400

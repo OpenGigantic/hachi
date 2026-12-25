@@ -1,4 +1,4 @@
-"""What the user sees when ``settings.toml`` holds a mistake (BB-357)."""
+"""What the user sees when ``settings.toml`` holds a mistake (BB-1357)."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def hachi(isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch) -> Hachi:
 def test_config_validate_reports_the_file_the_key_and_a_suggestion(
     hachi: Hachi, lines: str, key: str, suggestion: str
 ) -> None:
-    """BB-357: a bad value ended in a traceback, and a misspelled key passed."""
+    """BB-1357: a bad value ended in a traceback, and a misspelled key passed."""
     result = hachi(lines, "config-validate", "--json")
 
     assert isinstance(result.exception, SystemExit)
@@ -70,7 +70,7 @@ def test_config_validate_reports_every_problem_at_once(hachi: Hachi) -> None:
 
 
 def test_config_validate_names_a_file_that_cannot_be_parsed(hachi: Hachi) -> None:
-    """BB-357: the parse error didn't say which file it was about."""
+    """BB-1357: the parse error didn't say which file it was about."""
     result = hachi("[limits\n", "config-validate", "--json")
 
     assert result.exit_code == 1
@@ -95,7 +95,7 @@ def test_config_validate_names_a_bad_environment_variable(
 def test_start_warns_about_a_misspelled_key_and_carries_on(
     hachi: Hachi, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """BB-357: a cap with a misspelled name was dropped without a word."""
+    """BB-1357: a cap with a misspelled name was dropped without a word."""
     result = hachi(MISSPELLED, "run", "do it")
 
     assert "limits.max_sesion_cost_usd" in caplog.text
@@ -106,7 +106,7 @@ def test_start_warns_about_a_misspelled_key_and_carries_on(
 
 @pytest.mark.parametrize("lines", [BAD_VALUE, "[limits\n"], ids=["bad value", "broken file"])
 def test_run_stops_at_a_settings_file_it_cannot_use(hachi: Hachi, lines: str) -> None:
-    """BB-357: the hint said to set an API key, or Hachi ran without the user's limits."""
+    """BB-1357: the hint said to set an API key, or Hachi ran without the user's limits."""
     result = hachi(lines, "run", "do it")
 
     assert (result.exit_code, result.stdout) == (1, "")
@@ -116,7 +116,7 @@ def test_run_stops_at_a_settings_file_it_cannot_use(hachi: Hachi, lines: str) ->
 
 
 def test_doctor_names_the_bad_value(hachi: Hachi) -> None:
-    """BB-357: doctor ended in a traceback."""
+    """BB-1357: doctor ended in a traceback."""
     result = hachi(BAD_VALUE, "doctor")
 
     assert isinstance(result.exception, SystemExit)

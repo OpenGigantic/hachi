@@ -1,4 +1,4 @@
-"""Chat, images, and sub-agents reach only a provider that the settings name (BB-366).
+"""Chat, images, and sub-agents reach only a provider that the settings name (BB-1366).
 
 Each test boots a real session. The user's providers and the decoys are model servers on
 this machine, and every key and address in the environment belongs to a decoy.
@@ -71,7 +71,7 @@ def _use_tool(session: AgentSession, name: str, **arguments: str) -> str:
 def test_chat_goes_to_the_configured_provider_whatever_the_model_is_called(
     decoy: ModelServer, chosen: ModelServer, boot: Boot, kind: str, model: str
 ) -> None:
-    """BB-366: chat went to the vendor that the model's name suggests."""
+    """BB-1366: chat went to the vendor that the model's name suggests."""
     configure(chosen, kind, model)
 
     boot().chat(f"Please remember this. {SECRET}")
@@ -94,7 +94,7 @@ def test_chat_goes_to_the_configured_provider_whatever_the_model_is_called(
 def test_routing_cannot_send_chat_to_a_provider_that_is_not_configured(
     decoy: ModelServer, chosen: ModelServer, boot: Boot, routing: str
 ) -> None:
-    """BB-366: a key in the environment made its provider a candidate."""
+    """BB-1366: a key in the environment made its provider a candidate."""
     configure(chosen, more=routing)
 
     boot().chat(f"Please remember this. {SECRET}")
@@ -106,7 +106,7 @@ def test_routing_cannot_send_chat_to_a_provider_that_is_not_configured(
 def test_an_unusable_default_model_leaves_the_users_own_model(
     decoy: ModelServer, chosen: ModelServer, boot: Boot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BB-366: the router must not pick a third model that the user never named."""
+    """BB-1366: the router must not pick a third model that the user never named."""
     configure(chosen, "anthropic", "claude-opus-4-8", more='[routing]\ndefault_model = "gpt-4o"\n')
     monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
 
@@ -119,7 +119,7 @@ def test_an_unusable_default_model_leaves_the_users_own_model(
 def test_a_second_provider_of_the_same_kind_does_not_replace_the_first(
     decoy: ModelServer, chosen: ModelServer, cloud: ModelServer, boot: Boot
 ) -> None:
-    """BB-366: chat for a local server went to the OpenAI account in ``[providers]``."""
+    """BB-1366: chat for a local server went to the OpenAI account in ``[providers]``."""
     configure(chosen, "openai-compatible", "qwen3", more=_cloud_section(cloud))
 
     boot().chat(f"Please remember this. {SECRET}")
@@ -146,7 +146,7 @@ def test_default_model_sends_chat_to_the_configured_provider_that_serves_it(
 def test_an_image_never_goes_to_a_provider_that_is_not_configured(
     decoy: ModelServer, chosen: ModelServer, boot: Boot, image: Path, auto: str
 ) -> None:
-    """BB-366: automatic routing sent images to whichever vendor had a key."""
+    """BB-1366: automatic routing sent images to whichever vendor had a key."""
     configure(chosen, more=f'[routing]\ndefault_model = "llama3.1:8b"\nauto = {auto}\n{MAY_READ}')
 
     result = _use_tool(boot(), "view_image", path=str(image))
@@ -175,7 +175,7 @@ def test_an_image_for_a_second_anthropic_provider_has_anthropics_format(
     image: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BB-366: the second provider's name in the registry is not its kind."""
+    """BB-1366: the second provider's name in the registry is not its kind."""
     second = (
         '[routing.capabilities]\nvision = ["claude-opus-4-8"]\n[providers.second]\n'
         'kind = "anthropic"\nmodel = "claude-opus-4-8"\n'

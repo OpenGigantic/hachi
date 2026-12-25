@@ -2,7 +2,7 @@
 
 A server can answer 200 OK without sending a model's reply: a network's sign-in page,
 a wrong address, or a failure described in the body. Hachi must not show those as an
-empty answer (BB-354).
+empty answer (BB-1354).
 """
 
 from __future__ import annotations

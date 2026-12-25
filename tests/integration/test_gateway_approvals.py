@@ -1,4 +1,4 @@
-"""BB-346: a gateway session asks before it does what the guided tier denies.
+"""BB-1346: a gateway session asks before it does what the guided tier denies.
 
 Each test runs the real gateway server over HTTP with real agent sessions.
 Only the model is fake: a local OpenAI-compatible server that calls the tool the prompt names.

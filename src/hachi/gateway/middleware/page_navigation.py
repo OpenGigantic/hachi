@@ -3,7 +3,7 @@
 ``hachi serve`` serves the web UI and the API on one port, and API routes match first.
 Four pages share their URL with a ``GET`` route: ``/approvals``, ``/integrations``,
 ``/memory`` and ``/skills``. Moving between pages inside the UI makes no request for the
-page, but a refresh or a direct link does, and it got the route's JSON (BB-351).
+page, but a refresh or a direct link does, and it got the route's JSON (BB-1351).
 
 The middleware sends a request to ``index.html`` only when it is a page load: a ``GET``
 for a page in :data:`PAGE_PATHS`, without a token, with the headers browsers send when

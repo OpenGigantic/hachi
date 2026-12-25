@@ -345,7 +345,7 @@ describe('Home runs', () => {
   it.each([
     ['no cap', null, 'spent $0.25, no per-task cap'],
     ['an unknown cap', undefined, 'spent $0.25'],
-  ])('shows a run with %s without a limit (BB-349)', (_state, budget, text) => {
+  ])('shows a run with %s without a limit (BB-1349)', (_state, budget, text) => {
     show({ runs: [{ ...run(1), budget }] });
     expect(screen.getByText(text)).toBeTruthy();
   });

@@ -14,7 +14,7 @@ from hachi.gateway.errors import failed_turn_message, register_provider_error_ha
 
 
 def test_unusable_reply_answers_503_with_the_reason() -> None:
-    """BB-354, BB-356: the web UI shows the message of a ``provider_unavailable`` error."""
+    """BB-1354, BB-1356: the web UI shows the message of a ``provider_unavailable`` error."""
     app = FastAPI()
     register_provider_error_handlers(app)
 

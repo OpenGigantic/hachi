@@ -1,7 +1,7 @@
 """Carry on a saved conversation when a client uses its id again.
 
 The gateway keeps its live sessions in memory, so after a restart it has none. A message
-for a saved conversation starts an agent that goes on with it (BB-353), if the caller is
+for a saved conversation starts an agent that goes on with it (BB-1353), if the caller is
 its owner. To every other caller the gateway answers as if the id didn't exist.
 
 A chat that was quiet for long rests: its agent ends, and the next message starts another in

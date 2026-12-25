@@ -161,7 +161,7 @@ def test_a_working_hand_written_provider_starts_unchanged(
     has_ollama: bool,
     at_terminal: bool,
 ) -> None:
-    """BB-347: setup replaced it with a detected or default provider."""
+    """BB-1347: setup replaced it with a detected or default provider."""
     monkeypatch.setenv("EXAMPLE_MODEL_KEY", "placeholder")
     machine.install_ollama(installed=has_ollama)
     machine.sit_at_terminal(present=at_terminal)
@@ -178,7 +178,7 @@ def test_a_working_hand_written_provider_starts_unchanged(
 def test_a_hand_written_permission_tier_is_enforced_from_the_first_start(
     machine: _Machine, monkeypatch: pytest.MonkeyPatch, command: list[str]
 ) -> None:
-    """BB-347: setup raised a hand-written sandbox tier to guided."""
+    """BB-1347: setup raised a hand-written sandbox tier to guided."""
     monkeypatch.setenv("EXAMPLE_MODEL_KEY", "placeholder")
     machine.write_settings(HAND_WRITTEN)
 
@@ -259,7 +259,7 @@ def test_a_provider_section_without_a_kind_is_left_alone(
 def test_a_missing_key_is_reported_for_the_configured_provider(
     machine: _Machine, monkeypatch: pytest.MonkeyPatch, command: list[str], at_terminal: bool
 ) -> None:
-    """BB-347: setup switched to another provider, and the report named that one."""
+    """BB-1347: setup switched to another provider, and the report named that one."""
     monkeypatch.setenv("GROQ_API_KEY", "placeholder")
     machine.install_ollama()
     machine.sit_at_terminal(present=at_terminal)
@@ -280,7 +280,7 @@ def test_a_missing_key_is_reported_for_the_configured_provider(
 def test_a_provider_picked_in_the_wizard_survives_a_missing_key(
     machine: _Machine, at_terminal: bool
 ) -> None:
-    """BB-347: a start without the key in its environment switched the provider."""
+    """BB-1347: a start without the key in its environment switched the provider."""
     OnboardingService(paths=machine.paths).quick_setup(kind="anthropic")
     before = machine.settings_bytes()
     machine.install_ollama()
@@ -330,7 +330,7 @@ def test_an_unusable_settings_file_is_reported_and_kept(
     settings: bytes,
     problem: str,
 ) -> None:
-    """BB-347: setup tried to write over it, and the start ended in a traceback."""
+    """BB-1347: setup tried to write over it, and the start ended in a traceback."""
     monkeypatch.setenv("GROQ_API_KEY", "placeholder")
     machine.install_ollama()
     machine.sit_at_terminal(present=at_terminal)
@@ -485,7 +485,7 @@ def test_the_default_provider_from_a_start_without_keys_gives_way_to_a_key(
     "settings", [HAND_WRITTEN, HAND_WRITTEN.replace("api_key_env", "api_key_ref"), KEYLESS_ENDPOINT]
 )
 def test_doctor_asks_for_nothing_when_the_settings_work(machine: _Machine, settings: str) -> None:
-    """BB-347: doctor told people with a working file to run setup."""
+    """BB-1347: doctor told people with a working file to run setup."""
     machine.write_settings(settings)
     create_default_secret_store(paths=machine.paths).set("EXAMPLE_MODEL_KEY", "placeholder")
 

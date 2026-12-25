@@ -2,7 +2,7 @@
 
 A conversation has the id that its gateway session uses and the id it is saved under. Both
 reach the live session when there is one, and the saved history when there is none
-(BB-353). A caller who may not use the conversation gets what an unknown id gets.
+(BB-1353). A caller who may not use the conversation gets what an unknown id gets.
 """
 
 from __future__ import annotations

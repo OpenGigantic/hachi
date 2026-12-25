@@ -9,7 +9,7 @@ Hachi has one rule for them: a lone surrogate becomes U+FFFD (�), the characte
 stands for unreadable text, and two halves that belong together become the character they
 encode. All other text stays as it is. The gateway applies it to JSON request bodies,
 ``AgentSession.chat`` to the user's message, and the execution loop to tool results, to
-what it sends to a model, and to what comes back (BB-352).
+what it sends to a model, and to what comes back (BB-1352).
 """
 
 from __future__ import annotations

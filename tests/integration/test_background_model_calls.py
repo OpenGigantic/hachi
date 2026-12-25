@@ -1,4 +1,4 @@
-"""Background model calls reach only the provider that the user configured (BB-350).
+"""Background model calls reach only the provider that the user configured (BB-1350).
 
 Each test reads a real ``settings.toml`` and runs model servers on this machine: one for
 the configured provider, and decoys that every other key in the environment points to.
@@ -45,7 +45,7 @@ def _memory_text() -> str:
 def test_fact_extraction_goes_only_to_the_configured_provider(
     decoy: ModelServer, chosen: ModelServer, kind: str, model: str
 ) -> None:
-    """BB-350: the text went to Anthropic whenever ANTHROPIC_API_KEY was set."""
+    """BB-1350: the text went to Anthropic whenever ANTHROPIC_API_KEY was set."""
     configure(chosen, kind, model)
 
     result = handle_extract_fact(session_id="s1", text=EXCHANGE)
@@ -61,7 +61,7 @@ def test_fact_extraction_goes_only_to_the_configured_provider(
 def test_fact_extraction_works_without_an_anthropic_key(
     decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BB-350: without that key, extraction was skipped for every other provider."""
+    """BB-1350: without that key, extraction was skipped for every other provider."""
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     configure(chosen)
 
@@ -72,7 +72,7 @@ def test_fact_extraction_works_without_an_anthropic_key(
 def test_fact_extraction_on_anthropic_uses_the_users_key(
     decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BB-350: extraction always ran on claude-haiku-4-5."""
+    """BB-1350: extraction always ran on claude-haiku-4-5."""
     configure(chosen, "anthropic", "claude-haiku-5-5")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
     monkeypatch.setenv("ANTHROPIC_API_KEY", OWN_KEY)
@@ -128,7 +128,7 @@ def test_a_model_without_tool_calls_is_reported(
 def test_a_session_sends_its_background_calls_to_the_configured_provider(
     decoy: ModelServer, chosen: ModelServer, boot: Callable[[], AgentSession], routing: str
 ) -> None:
-    """BB-350: a turn's title, summary, and facts stay with the provider the user chose."""
+    """BB-1350: a turn's title, summary, and facts stay with the provider the user chose."""
     configure(chosen, more=routing)
     session = boot()
 
@@ -150,7 +150,7 @@ def test_a_session_on_anthropic_sends_its_background_calls_to_anthropic(
     boot: Callable[[], AgentSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BB-350: titles and facts ran on claude-haiku-4-5 whatever the model was."""
+    """BB-1350: titles and facts ran on claude-haiku-4-5 whatever the model was."""
     configure(chosen, "anthropic", "claude-haiku-5-5")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", chosen.url)
     session = boot()
@@ -251,7 +251,7 @@ def test_the_small_model_must_be_allowed(
 def test_background_calls_use_the_models_set_for_them(
     decoy: ModelServer, chosen: ModelServer, boot: Callable[[], AgentSession]
 ) -> None:
-    """BB-350: the settings page saved a model for titles and memory that nothing read."""
+    """BB-1350: the settings page saved a model for titles and memory that nothing read."""
     configure(
         chosen,
         more='[routing]\ndefault_model = "llama3.1:8b"\n[routing.capabilities]\n'
@@ -288,7 +288,7 @@ def test_a_model_of_another_configured_provider_goes_to_that_provider(
     start_server: Callable[[], ModelServer],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BB-350: the user can send background work to a second provider that they set up."""
+    """BB-1350: the user can send background work to a second provider that they set up."""
     second = start_server()
     monkeypatch.setenv("SECOND_KEY", "key-of-the-second-provider")
     configure(
@@ -308,7 +308,7 @@ def test_a_model_of_another_configured_provider_goes_to_that_provider(
 def test_a_model_of_a_provider_that_is_not_configured_is_not_used(
     decoy: ModelServer, chosen: ModelServer, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """BB-350: a key in the environment does not make its provider the user's choice."""
+    """BB-1350: a key in the environment does not make its provider the user's choice."""
     configure(
         chosen,
         "deepseek",
@@ -349,7 +349,7 @@ def _run_queued_job() -> str:
 def test_a_job_that_runs_in_another_process_keeps_its_provider(
     decoy: ModelServer, queued_job: ModelServer
 ) -> None:
-    """BB-350: a queued job went to whichever provider the next process had a key for."""
+    """BB-1350: a queued job went to whichever provider the next process had a key for."""
     script = (
         "from hachi.core.runtime.job_handlers import handle_extract_fact\n"
         "from hachi.jobs import JobRegistry, JobWorker, SQLiteJobQueue\n"
@@ -371,7 +371,7 @@ def test_a_job_queued_before_a_provider_change_goes_to_neither_provider(
     start_server: Callable[[], ModelServer],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """BB-350: text from a chat with one provider must not reach the next one."""
+    """BB-1350: text from a chat with one provider must not reach the next one."""
     replacement = start_server()
     configure(replacement, "openai-compatible", "gpt-4o")
 
@@ -386,7 +386,7 @@ def test_a_job_queued_before_a_provider_change_goes_to_neither_provider(
 def test_a_job_queued_after_a_provider_change_goes_to_the_new_provider(
     decoy: ModelServer, chosen: ModelServer, start_server: Callable[[], ModelServer]
 ) -> None:
-    """BB-350: one client was kept for the life of the process."""
+    """BB-1350: one client was kept for the life of the process."""
     configure(chosen)
     handle_extract_fact(session_id="s1", text=EXCHANGE)
     replacement = start_server()

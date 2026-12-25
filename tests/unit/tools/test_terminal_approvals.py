@@ -1,4 +1,4 @@
-"""BB-346: what a person sees and approves when a terminal tool needs permission."""
+"""BB-1346: what a person sees and approves when a terminal tool needs permission."""
 
 from __future__ import annotations
 

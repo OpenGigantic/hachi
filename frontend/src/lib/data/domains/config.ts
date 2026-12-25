@@ -356,7 +356,7 @@ export async function setProviderLive(patch: Partial<Provider>): Promise<void> {
  * Sends only the cap that changed: the gateway keeps a cap it isn't sent and
  * clears one it is sent as 0. Shows the new cap at once, then reads back what the
  * gateway stored. A failed save puts the previous cap back, because a cap that was
- * never saved protects nobody (BB-349).
+ * never saved protects nobody (BB-1349).
  */
 export async function setSpendCapLive(
   cap: 'taskCap' | 'dailyCap',

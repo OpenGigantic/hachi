@@ -1175,7 +1175,7 @@ def test_arrow_setup_can_change_access_and_spending_before_saving(
 def test_setup_asks_again_for_a_spending_limit_that_limits_nothing(
     typed: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BB-348: these were accepted and left the session without a limit."""
+    """BB-1348: these were accepted and left the session without a limit."""
     paths = _paths(tmp_path)
     console, _buf = _console()
     _memory_secret_store(monkeypatch, {"ANTHROPIC_API_KEY": "sk-ant-saved"})

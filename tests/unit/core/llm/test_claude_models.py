@@ -1,4 +1,4 @@
-"""The bundled Claude models match Anthropic's published prices and limits (BB-367).
+"""The bundled Claude models match Anthropic's published prices and limits (BB-1367).
 
 The numbers were read on 2026-12-23 from these pages:
 
@@ -65,7 +65,7 @@ def _cost(model: str, usage: TokenUsage, registry: ModelRegistry | None) -> floa
 def test_each_kind_of_token_has_its_published_price(
     registry: ModelRegistry, model: str, has_registry: bool
 ) -> None:
-    """BB-367: the current models counted as $0, so no cost cap could stop them.
+    """BB-1367: the current models counted as $0, so no cost cap could stop them.
 
     BB-380: without a registry, cached tokens were priced at a rate that some models don't use.
     """
@@ -89,7 +89,7 @@ def test_each_model_has_its_published_limits(registry: ModelRegistry, model: str
 
 
 def test_a_new_model_reads_images(registry: ModelRegistry) -> None:
-    """BB-367: a model that isn't in the list can't be chosen to read an image."""
+    """BB-1367: a model that isn't in the list can't be chosen to read an image."""
     vision = {descriptor.id for descriptor in registry.by_capability(Capability.VISION)}
     assert {"claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"} <= vision
 
@@ -108,7 +108,7 @@ def test_a_new_model_reads_images(registry: ModelRegistry) -> None:
 def test_a_long_prompt_costs_more_on_haiku(
     registry: ModelRegistry, usage: TokenUsage, usd: float, has_registry: bool
 ) -> None:
-    """BB-367: Haiku 5.5 costs five times as much for a prompt over 100,000 tokens."""
+    """BB-1367: Haiku 5.5 costs five times as much for a prompt over 100,000 tokens."""
     used = registry if has_registry else None
     assert _cost("claude-haiku-5-5", usage, used) == pytest.approx(usd)
 
@@ -123,7 +123,7 @@ def test_background_calls_use_the_same_prices(isolated_hachi_home: object) -> No
 @pytest.mark.parametrize("auto", [True, False])
 @pytest.mark.parametrize("prefer", ["balanced", "quality", "cost"])
 def test_an_image_never_goes_to_a_retired_model(auto: bool, prefer: str) -> None:
-    """BB-367: images went to ``claude-opus-4``, which Anthropic has retired."""
+    """BB-1367: images went to ``claude-opus-4``, which Anthropic has retired."""
     config = ResolvedConfig.model_validate(
         {
             "provider": {"kind": "anthropic", "model": "claude-haiku-4-5"},

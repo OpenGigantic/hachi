@@ -105,7 +105,7 @@ def test_a_stopped_turn_is_not_reported_as_answered(event: str, reply: str, line
 
 
 def test_a_cost_cap_that_cannot_work_gets_a_line() -> None:
-    """BB-348: a dollar cap did nothing for an unpriced model, and nothing said so."""
+    """BB-1348: a dollar cap did nothing for an unpriced model, and nothing said so."""
     buf = StringIO()
     ActivityLog(Console(file=buf, width=80)).on_event("budget.unenforced", {"message": "long"})
 

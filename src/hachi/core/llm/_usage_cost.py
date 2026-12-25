@@ -38,7 +38,7 @@ def read_rates(
 
     Args:
         price: The model's price. Fields that it lacks count as 0, or as the defaults below.
-        prompt_tokens: The size of the prompt. A model can cost more for a large one (BB-367).
+        prompt_tokens: The size of the prompt. A model can cost more for a large one (BB-1367).
         cache_multipliers: The read and write multipliers of a price without its own.
     """
     threshold = getattr(price, "long_prompt_tokens", None)

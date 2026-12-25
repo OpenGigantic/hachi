@@ -1,4 +1,4 @@
-"""BB-360: what the agent reads out of a file is labeled as data, and stays exact."""
+"""BB-1360: what the agent reads out of a file is labeled as data, and stays exact."""
 
 from __future__ import annotations
 

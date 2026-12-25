@@ -1,4 +1,4 @@
-"""How long Hachi waits for a model server that goes quiet (BB-356).
+"""How long Hachi waits for a model server that goes quiet (BB-1356).
 
 The server on this machine reads each request and then says nothing until the test
 ends, or opens its answer and pauses before the first word.
@@ -101,7 +101,7 @@ def test_server_that_never_answers_is_asked_once(
     monkeypatch: pytest.MonkeyPatch,
     build: Callable[[_QuietServer], BaseLLMClient],
 ) -> None:
-    """BB-356: each silent wait was repeated, so one turn took three waits or more."""
+    """BB-1356: each silent wait was repeated, so one turn took three waits or more."""
     monkeypatch.setenv("ANTHROPIC_BASE_URL", server.url)
 
     with pytest.raises(ProviderReplyError) as caught:
@@ -114,7 +114,7 @@ def test_server_that_never_answers_is_asked_once(
 def test_a_background_call_on_anthropic_waits_less_than_a_turn(
     server: _QuietServer, monkeypatch: pytest.MonkeyPatch, isolated_hachi_home: Path
 ) -> None:
-    """BB-356: a queued job waited as long as a turn, and held up the jobs behind it."""
+    """BB-1356: a queued job waited as long as a turn, and held up the jobs behind it."""
     monkeypatch.setenv("ANTHROPIC_BASE_URL", server.url)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setattr("hachi.core.llm._background._ANTHROPIC_TIMEOUT_SECONDS", SHORT)
@@ -132,14 +132,14 @@ def test_a_background_call_on_anthropic_waits_less_than_a_turn(
 def test_model_that_thinks_longer_than_the_first_wait_is_not_cut_off(
     server: _QuietServer,
 ) -> None:
-    """BB-356: a long reasoning step after the answer opened counted as no answer."""
+    """BB-1356: a long reasoning step after the answer opened counted as no answer."""
     server.pause_after_opening = SHORT * 3
 
     assert _loop(_openai(server)).run() == "thought it over"
 
 
 def test_stop_during_a_silent_wait_ends_the_turn_as_stopped(server: _QuietServer) -> None:
-    """BB-356: the turn ignored Stop, asked twice more, and then reported a timeout."""
+    """BB-1356: the turn ignored Stop, asked twice more, and then reported a timeout."""
     loop = _loop(_openai(server))
     replies: list[str] = []
     turn = threading.Thread(target=lambda: replies.append(loop.run()))
@@ -155,7 +155,7 @@ def test_stop_during_a_silent_wait_ends_the_turn_as_stopped(server: _QuietServer
 def test_run_waits_as_long_as_the_settings_say_and_names_the_server(
     server: _QuietServer, isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BB-356: ``routing.resilience.timeout_s`` was documented and did nothing."""
+    """BB-1356: ``routing.resilience.timeout_s`` was documented and did nothing."""
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     settings = get_hachi_paths().global_config_toml
     settings.parent.mkdir(parents=True, exist_ok=True)

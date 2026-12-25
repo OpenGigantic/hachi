@@ -178,7 +178,7 @@ class ProviderRegistry:
                             cfg_dict[attr] = val
 
             # The first provider of a kind is registered under the kind's name. A later one
-            # gets its own name, or it would take over the first one's chats (BB-366).
+            # gets its own name, or it would take over the first one's chats (BB-1366).
             name = setting if reg.get_by_name(kind) else kind
             if kind == "anthropic":
                 reg.register(AnthropicProvider(cfg_dict, secret_store, name))

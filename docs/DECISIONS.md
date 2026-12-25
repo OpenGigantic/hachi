@@ -2586,11 +2586,11 @@ The "Episodic recall offloaded from inline turn path" entry (2026-06-28) accepte
 
 Proposed.
 Search the original messages and the saved facts for the current message, and show them with their dates.
-[ADR-0011](architecture/adr/0011-recall-what-was-said.md) has the reasons and the alternatives, and replaces the 2026-06-28 entry once a maintainer accepts it.
+[ADR-0012](architecture/adr/0012-recall-what-was-said.md) has the reasons and the alternatives, and replaces the 2026-06-28 entry once a maintainer accepts it.
 ## Tell page loads from API calls in the gateway (2026-12-23)
 
 Found.
-Four web UI pages share their URL with a `GET` API route, so a refresh showed the route's JSON (BB-351).
+Four web UI pages share their URL with a `GET` API route, so a refresh showed the route's JSON (BB-1351).
 A test had recorded the clash and suggested moving the pages under `/app/*` or the API under `/api/*`.
 
 Decided.
@@ -2604,7 +2604,7 @@ The request already says which of the two it wants: a browser marks a page load 
 ## Replace lone surrogates instead of rejecting them (2026-12-23)
 
 Found.
-A string with half of a surrogate pair can't be encoded as UTF-8, and one such message broke its session for good (BB-352).
+A string with half of a surrogate pair can't be encoded as UTF-8, and one such message broke its session for good (BB-1352).
 Such text can come from a JSON request, a channel, a command-line argument, a file, a tool, or the model.
 
 Decided.
@@ -2619,7 +2619,7 @@ The character carries no meaning on its own, so replacing it loses nothing the s
 
 Found.
 A session has two ids: the UUID that `POST /sessions` returns, and the id of its row in `sessions.db`.
-Issue 1 kept both and left the full resume for later, so after a restart neither id could take a message (BB-353).
+Issue 1 kept both and left the full resume for later, so after a restart neither id could take a message (BB-1353).
 
 Decided.
 Both ids stay, and the row now holds the UUID.
@@ -2645,7 +2645,7 @@ A counter in the row gives event numbers that never go back, also when the clock
 ## Send the user's text only to a provider that the settings name (2026-12-23)
 
 Found.
-The router built a client for any model in its bundled list, with whatever key the environment held, so a chat for a local server could go to OpenAI or Anthropic (BB-366).
+The router built a client for any model in its bundled list, with whatever key the environment held, so a chat for a local server could go to OpenAI or Anthropic (BB-1366).
 
 Decided.
 Once a provider is set, only `[provider]` and the entries in `[providers]` can receive chat, images, sub-agent tasks, or background calls.

@@ -102,7 +102,7 @@ def _row(text: str, label: str) -> str:
 
 
 def test_the_trust_bar_measures_todays_spend_against_the_daily_cap(live_data: _LiveData) -> None:
-    """BB-349: the bar shows the saved cap, and compares it with the whole day's spend."""
+    """BB-1349: the bar shows the saved cap, and compares it with the whole day's spend."""
     text = _trust_bar_text(live_data(_ALL_CAPS, {**_SPEND_TODAY, "cumulative_usd": 1.5}))
     assert "$1.50 / $2.50 today  ▓▓▓░░" in text
 
@@ -115,7 +115,7 @@ def test_the_trust_bar_measures_todays_spend_against_the_daily_cap(live_data: _L
 def test_the_trust_bar_says_when_there_is_no_daily_cap(
     live_data: _LiveData, spend: dict[str, Any], amount: str
 ) -> None:
-    """BB-349: without a cap there is no limit to show, and no bar that implies one."""
+    """BB-1349: without a cap there is no limit to show, and no bar that implies one."""
     text = _trust_bar_text(live_data(_NO_CAPS, spend))
     assert "$5.00" not in text
     assert "░" not in text
@@ -123,7 +123,7 @@ def test_the_trust_bar_says_when_there_is_no_daily_cap(
 
 
 def test_the_trust_bar_shows_no_amounts_it_could_not_load(live_data: _LiveData) -> None:
-    """BB-349: a gateway that doesn't answer leaves the spend unknown."""
+    """BB-1349: a gateway that doesn't answer leaves the spend unknown."""
     text = _trust_bar_text(live_data(_ALL_CAPS, _SPEND_TODAY, is_up=False))
     assert "$" not in text
     assert "░" not in text
@@ -142,14 +142,14 @@ def test_the_trust_bar_shows_no_amounts_it_could_not_load(live_data: _LiveData) 
 def test_the_budgets_pane_shows_the_saved_caps(
     live_data: _LiveData, limits: dict[str, Any], is_up: bool, rows: tuple[str, str, str]
 ) -> None:
-    """BB-349: the pane printed $5.00, $1.00, and 32 000 whatever the settings said."""
+    """BB-1349: the pane printed $5.00, $1.00, and 32 000 whatever the settings said."""
     text = _budgets_text(live_data(limits, _SPEND_TODAY, is_up=is_up))
     labels = ("daily spend cap", "per-task cap", "token cap / turn")
     assert tuple(_row(text, label) for label in labels) == rows
 
 
 def test_a_background_task_shows_no_budget(live_data: _LiveData) -> None:
-    """BB-349: the gateway reports no budget for a job, so its details don't show one."""
+    """BB-1349: the gateway reports no budget for a job, so its details don't show one."""
     data = live_data(_NO_CAPS, _SPEND_TODAY)
 
     def _show(pilot: Pilot[None]) -> str:

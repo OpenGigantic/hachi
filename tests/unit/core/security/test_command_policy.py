@@ -171,7 +171,7 @@ ALLOWED = [
 
 @pytest.mark.parametrize("command", BLOCKED)
 def test_guided_tier_blocks_forms_that_can_run_code(tmp_path: Path, command: str) -> None:
-    """BB-345: an allowlisted name doesn't make every form of the command safe."""
+    """BB-1345: an allowlisted name doesn't make every form of the command safe."""
     result = _gate(tmp_path).check_command(command)
     assert result.allowed is False
     assert "blocked" in result.reason
@@ -201,7 +201,7 @@ def test_sandbox_tier_with_a_terminal_uses_the_same_rules(tmp_path: Path) -> Non
     "name", [".git/config", "sub/.git/hooks/pre-commit", ".GIT/config", ".git"]
 )
 def test_guided_tier_does_not_write_a_repository_s_own_data(tmp_path: Path, name: str) -> None:
-    """BB-345: a hook or a setting written there runs the next time Git does."""
+    """BB-1345: a hook or a setting written there runs the next time Git does."""
     gate = _gate(tmp_path)
     assert gate.check_path(str(tmp_path / name), "write").allowed is False
     assert gate.check_path(str(tmp_path / name), "read").allowed is True

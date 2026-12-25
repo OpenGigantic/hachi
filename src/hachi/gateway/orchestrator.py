@@ -2755,7 +2755,7 @@ def boot_agent(
 
     # 7. Initialize the Memory Manager.
     # Background calls go to the user's own provider, unless the settings name another
-    # model for them (BB-350).
+    # model for them (BB-1350).
     settings = ResolvedConfig.model_validate(config)
     summary_client = session_background_client(settings, Capability.COMPACTION, client)
     known = _registry_for_cost and _registry_for_cost.context_window_of(model_name)
@@ -3004,7 +3004,7 @@ def boot_agent(
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
-        # The loop and its sub-agents check the cap again before each call (BB-348).
+        # The loop and its sub-agents check the cap again before each call (BB-1348).
         cost_tracker.spend_scope.daily_budget = DailyBudget(
             limit_usd=max_daily_cost_usd,
             read_ledger=lambda: session_store.get_daily_spend(today_utc_str()),

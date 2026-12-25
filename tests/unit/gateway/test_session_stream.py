@@ -118,7 +118,7 @@ def waiting_approval() -> Iterator[None]:
 
 @pytest.mark.usefixtures("waiting_approval")
 def test_leaving_the_chat_keeps_a_turn_that_waits_for_an_approval() -> None:
-    """BB-346: the person may have left to answer on the approvals screen."""
+    """BB-1346: the person may have left to answer on the approvals screen."""
     plane = _Plane([[_event(1)]])
 
     _stream(plane, disconnected=True)
@@ -128,7 +128,7 @@ def test_leaving_the_chat_keeps_a_turn_that_waits_for_an_approval() -> None:
 
 @pytest.mark.usefixtures("waiting_approval")
 def test_the_stream_stays_open_while_an_approval_waits() -> None:
-    """BB-346: the reply comes after the answer, which can take longer than the idle limit."""
+    """BB-1346: the reply comes after the answer, which can take longer than the idle limit."""
     plane = _Plane([[], [], [], [_event(7)], GatewayProtocolError("closed")])
 
     chunks = _stream(plane, idle=1)

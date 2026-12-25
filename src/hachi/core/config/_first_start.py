@@ -109,7 +109,7 @@ def has_chosen_provider(
 
     The provider that Hachi writes when it finds none isn't a choice, so a key that
     appears later can still replace it. A file that can't be parsed counts as a choice,
-    because nobody can tell what it says (BB-347).
+    because nobody can tell what it says (BB-1347).
 
     Args:
         paths: The Hachi folders to use.

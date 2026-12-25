@@ -2,7 +2,7 @@
 
 A gateway session has an id of its own, which its clients use. ``sessions.db`` keeps that
 id next to the conversation, so a gateway that restarts can carry on where a client left
-off (BB-353).
+off (BB-1353).
 """
 
 from __future__ import annotations

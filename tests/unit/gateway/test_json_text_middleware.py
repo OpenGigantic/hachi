@@ -1,4 +1,4 @@
-"""BB-352: ``JsonTextMiddleware`` repairs JSON bodies and passes everything else through."""
+"""BB-1352: ``JsonTextMiddleware`` repairs JSON bodies and passes everything else through."""
 
 from __future__ import annotations
 
