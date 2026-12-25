@@ -167,10 +167,12 @@ struct VisionPeer {
             } else if args.contains("--speech-pipe") {
                 let wakeWord = argValue("--wake-word", in: args) ?? "hachi"
                 let wakeEnabled = !args.contains("--no-wake")
+                let steering = args.contains("--steering")
                 let locale = argValue("--locale", in: args) ?? "en_US"
                 try await serveSpeechPipe(
                     wakeWord: wakeWord,
                     wakeEnabled: wakeEnabled,
+                    steering: steering,
                     locale: locale,
                     enableOrb: enableOrb
                 )
@@ -715,13 +717,71 @@ struct VisionPeer {
         state = try requireState(stateURL)
         try require(state.armPresses == 1, "rearmObservation click expected arm=1, got \(state.armPresses).")
 
+        // 20. Verify Liquid Glass full-screen perimeter, virtual Jarvis cursor, and user cursor preservation.
+        state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
+        session.enableOverlay()
+        let savedUserPos = CGPoint(x: 40.0, y: 40.0)
+        CGWarpMouseCursorPosition(savedUserPos)
+        try await Task.sleep(nanoseconds: 25_000_000)
+        let glassObs = try await session.observe(mode: .warmStream)
+        let armGlass = armCenterInPicturePixels(state: state, obs: glassObs)
+        _ = try await session.click(
+            observationID: glassObs.id,
+            pixelX: armGlass.x,
+            pixelY: armGlass.y,
+            verifyVisualChange: false
+        )
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let restoredCursor = CGEvent(source: nil)?.location ?? .zero
+        try require(
+            session.overlay.isLiquidGlassActive && session.overlay.isVirtualCursorVisible,
+            "Liquid Glass frame or Virtual Jarvis Cursor did not activate."
+        )
+        try require(
+            hypot(restoredCursor.x - savedUserPos.x, restoredCursor.y - savedUserPos.y) <= 8.0,
+            "User physical cursor was not preserved (expected near \(savedUserPos), got \(restoredCursor))."
+        )
+        state = try requireState(stateURL)
+        try require(state.armPresses == 1, "Liquid Glass virtual-cursor click expected arm=1, got \(state.armPresses).")
+
+        // 21. Verify mid-task Jarvis steering accepts wake-word speech while acting/thinking
+        // while staying echo-gated during speaking.
+        var steeredFinals: [String] = []
+        let steerCtrl = HachiUtteranceController(
+            config: SpeechWakeConfig(
+                enabled: true,
+                word: "jarvis",
+                aliases: ["hey jarvis", "jarvus"],
+                silenceMsAfterSpeech: 5000,
+                silenceMsAfterWakeOnly: 5000,
+                echoTailSeconds: 0.9,
+                allowSteeringWhileBusy: true
+            ),
+            onWake: { _ in },
+            onPartial: { _ in },
+            onFinal: { text, _ in steeredFinals.append(text) },
+            onStateChange: { _, _ in }
+        )
+        steerCtrl.setExternalState(.acting)
+        steerCtrl.handle(SpeechSegment(text: "Jarvis, skip the ads and open paper two", isFinal: true))
+        steerCtrl.flushNow()
+        try require(
+            steeredFinals == ["skip the ads and open paper two"],
+            "Mid-task Jarvis steering failed during acting state: \(steeredFinals)."
+        )
+        steerCtrl.setExternalState(.speaking)
+        steerCtrl.handle(SpeechSegment(text: "Jarvis echo while speaking", isFinal: true))
+        steerCtrl.flushNow()
+        try require(steeredFinals.count == 1, "Steering controller failed to echo-gate while speaking.")
+
         await session.close()
-        print("Nineteen native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, waitForSettle, Swabble UtteranceController wake/echo gating, non-activating Aurora Orb + NSStatusItem, and zero-encode rearmObservation.")
+        print("Twenty-one native vision checks passed: zero AX canvas nodes, on-demand vs warm-stream benchmark, Retina 2x & 1x scaling clicks, warm-stream repaint freshness, stale replay refusal, ambiguous refusal, moved-target refusal, occlusion refusal, Screen Recording / PostEvent denial & revocation, SecureInputFocus refusal, physical-input preemption, focus-safe overlay, clipboard-preserving pasteText, full-display capture, Retina inspectRegion crop click, waitForSettle, Swabble UtteranceController wake/echo gating, non-activating Aurora Orb + NSStatusItem, zero-encode rearmObservation, Liquid Glass frame + Virtual Jarvis Cursor + user cursor preservation, and mid-task Jarvis steering.")
     }
 
     private static func serveSpeechPipe(
         wakeWord: String,
         wakeEnabled: Bool,
+        steering: Bool,
         locale: String,
         enableOrb: Bool
     ) async throws {
@@ -729,10 +789,20 @@ struct VisionPeer {
         if enableOrb {
             overlay.enableAuroraOrb(showStatusItem: true)
         }
+        let lowerWake = wakeWord.lowercased()
+        let aliases: [String]
+        if lowerWake == "jarvis" {
+            aliases = ["hey jarvis", "jarvus", "hachi", "hey hachi"]
+        } else if lowerWake == "hachi" {
+            aliases = ["hatchi", "hachee", "hey hachi"]
+        } else {
+            aliases = []
+        }
         let cfg = SpeechWakeConfig(
             enabled: wakeEnabled,
             word: wakeWord,
-            aliases: wakeWord.lowercased() == "hachi" ? ["hatchi", "hachee", "hey hachi"] : []
+            aliases: aliases,
+            allowSteeringWhileBusy: steering
         )
         let controller = HachiUtteranceController(
             config: cfg,

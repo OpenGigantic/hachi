@@ -203,7 +203,19 @@ final class StatefulQuartzExecutor {
     private var heldButton: CGMouseButton?
     private var heldPosition: CGPoint?
     private var heldModifiers: CGEventFlags = []
+    var preserveUserCursor: Bool = true
     var onSyntheticEvent: ((CGPoint?) -> Void)?
+
+    private func captureUserCursor() -> CGPoint? {
+        guard preserveUserCursor else { return nil }
+        return CGEvent(source: nil)?.location
+    }
+
+    private func restoreUserCursor(_ saved: CGPoint?) {
+        guard let saved else { return }
+        onSyntheticEvent?(saved)
+        CGWarpMouseCursorPosition(saved)
+    }
 
     var hasHeldInput: Bool {
         heldButton != nil || !heldModifiers.isEmpty
@@ -239,6 +251,8 @@ final class StatefulQuartzExecutor {
     }
 
     func click(at point: CGPoint, kind: MouseButtonKind = .left) throws {
+        let savedCursor = captureUserCursor()
+        defer { restoreUserCursor(savedCursor) }
         try move(to: point)
         let button: CGMouseButton = (kind == .right) ? .right : .left
         let downType: CGEventType = (kind == .right) ? .rightMouseDown : .leftMouseDown
@@ -272,6 +286,8 @@ final class StatefulQuartzExecutor {
         steps: Int = 10,
         isInterrupted: () -> Bool
     ) throws {
+        let savedCursor = captureUserCursor()
+        defer { restoreUserCursor(savedCursor) }
         try move(to: start)
         guard let down = makeMouseEvent(type: .leftMouseDown, at: start, button: .left) else {
             throw VisionRefusal.nativeError
@@ -315,6 +331,8 @@ final class StatefulQuartzExecutor {
     }
 
     func scroll(at point: CGPoint, deltaX: Int32, deltaY: Int32) throws {
+        let savedCursor = captureUserCursor()
+        defer { restoreUserCursor(savedCursor) }
         try move(to: point)
         guard let ev = CGEvent(
             scrollWheelEvent2Source: nil,
