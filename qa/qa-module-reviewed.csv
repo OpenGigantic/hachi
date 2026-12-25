@@ -748,3 +748,4 @@ tests/unit/tools/test_mixed_signs_in_times.py,Files & Workspace
 tests/unit/tools/test_prices_beside_times.py,Files & Workspace
 tests/unit/tools/test_times_beside_lengths.py,Files & Workspace
 tests/unit/tools/test_advice_about_times.py,Files & Workspace
+tests/unit/tools/test_one_number_in_two_columns.py,Files & Workspace

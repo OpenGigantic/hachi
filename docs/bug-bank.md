@@ -11047,3 +11047,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   That was so before, too.
 - Avoid: If the third repair of a guess does damage again, take the guess back.
 - Locked by: `test_the_name_of_a_product_changes_no_cell` in `tests/unit/tools/test_versions_or_measures.py`.
+
+### BB-1055: One number in two columns switched the second answer off
+
+- Symptom: `SELECT Team, SUM(to_number(Planned)) AS planned, SUM(to_number(Actual)) FROM data GROUP BY Team` gave 3.5 hours for one team and 75 minutes for the other one, without a word.
+- Root cause: BB-1000 made the second answer give `to_number` the number of the cell, and gave up if a number stood in two columns, such as 50.
+  Beside a column with several units, it also compared the numbers of the cells with sizes.
+- Fix: If a number has two meanings, the check tries both, and finds nothing only if the answer stays the same with one of them.
+  `to_number` gives the number of the cell only if the question uses no column with several units without a function.
+- Avoid: A check that gives up has to be as rare as a check that is wrong, so count how often it does.
+- Locked by: `tests/unit/tools/test_one_number_in_two_columns.py`.

@@ -16,7 +16,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import partial
-from itertools import zip_longest
+from itertools import product, zip_longest
 from typing import TYPE_CHECKING
 
 from hachi.tools._amount_conditions import asks_for_words, write_pattern
@@ -26,7 +26,7 @@ from hachi.tools._parts_of_amounts import read_whole
 from hachi.tools._quoted_texts import read_quoted_texts
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     from hachi.tools._amounts import AmountReader, Value
     from hachi.tools._column_uses import Meanings, Uses
@@ -51,6 +51,7 @@ _ASKS_FOR_A_SIZE = re.compile(r"(?:<|(?<!<)>|[<>]=)\s*$")
 IS_RANDOM = re.compile(r"\brandom(?:blob)?\s*\(", re.IGNORECASE)
 _NAMES_A_UNIT = re.compile(r"\bunit_of\s*\(|\bto_number\s*\([^()]*,\s*'[^.,']", re.IGNORECASE)
 _MOST_COLUMNS_NAMED = 3
+_CALL = re.compile(r"\bto_number\s*\([^()]*\)", re.IGNORECASE)
 _READ = "read_amount"  # Written as digits, the number for 0:20 wouldn't be exactly the same.
 
 
@@ -84,19 +85,20 @@ def find_lost_values(
         return ""
     copy_the_rest(db, other, finding)
     other.create_function(_READ, 1, partial(_find_number, amounts=finding.amounts))
-    other.create_function("to_number", 1, copy.to_number)
+    if not _compares_sizes(finding):  # Otherwise, the copy needs the size of each amount.
+        other.create_function("to_number", 1, copy.to_number)
     other.create_function("to_number", 2, copy.convert)
     limit()
     # Without an order by the amounts, rows that tie can change places, also at the limit.
     whole = finding.sql if uses.is_sorted_by_them else finding.sql[: uses.limit]
-    for asked in dict.fromkeys((finding.sql, whole)):
+    for asked, copy.choose in product(dict.fromkeys((finding.sql, whole)), (min, max)):
+        if copy.choose is max and not copy.is_unclear:
+            continue
         rows = db.execute(asked)
         others = other.execute(_write_numbers(asked, meanings, finding.amounts))
         shown = map(copy.show, rows), map(copy.show, others)
         if are_same(*shown, is_ordered=uses.is_sorted_by_them):
             return ""
-    if copy.is_unclear:
-        return ""
     advice = " and ".join(dict.fromkeys(copy.advise(column) for column in columns))
     return _LOST.format(advice=advice) + (_NO_NAMES if _JOINS_BY_NAME.search(finding.sql) else "")
 
@@ -179,6 +181,17 @@ def _find_number_columns(finding: Finding) -> list[Column]:
     ]
 
 
+def _compares_sizes(finding: Finding) -> bool:
+    """Return whether a column with several units, such as h and min, is used without a function."""
+    code = _CALL.sub("", finding.sql)
+    return any(
+        len(column.writing.known_units) > 1
+        and re.search(write_pattern(column.name), code, re.IGNORECASE)
+        for table in finding.used_tables
+        for column in table.columns
+    )
+
+
 def _find_texts_with_numbers(finding: Finding, uses: Uses) -> list[Column]:
     """Return the columns of texts with some numbers, so that a 38 is the same in each column."""
     return [
@@ -237,6 +250,8 @@ class _Copy:
         other_cells: The other cells for the same number, such as ``2000 g``.
         sizes: The numbers from columns with several units, where 2 for ``2 kg`` misleads.
         is_unclear: Whether the question asked for the number of a cell that has two.
+        choose: Which of the two it gets, the smaller or the larger one. If the answer is the same
+            as in the files with one of them, nothing is lost.
     """
 
     numbers: Sequence[Column]
@@ -247,19 +262,18 @@ class _Copy:
     other_cells: dict[Value, set[str]] = field(default_factory=dict)
     sizes: set[Value] = field(default_factory=set)
     is_unclear: bool = False
+    choose: Callable[[Iterable[float]], float] = min
 
     def to_number(self, value: Value) -> Value:
         """Return what ``to_number`` gives for the cell that a number in the copy stands for."""
         if not isinstance(value, (int, float)):
             return self.amounts.to_number(value)
-        if value in self.sizes or value not in self.cells:
-            self.is_unclear = self.is_unclear or (value in self.sizes and value in self.cells)
-            return value
-        cells = {self.cells[value], *self.other_cells.get(value, ())}
-        numbers = {self.amounts.find_number(cell) for cell in cells}
-        self.is_unclear = self.is_unclear or len(numbers) > 1
-        number = numbers.pop()
-        return value if number is None else number
+        cells = {self.cells.get(value, ""), *self.other_cells.get(value, ())} - {""}
+        found = {self.amounts.find_number(cell) for cell in cells} - {None}
+        numbers = [number for number in found if number is not None]
+        numbers += [value] if value in self.sizes or not numbers else []
+        self.is_unclear = self.is_unclear or len(set(numbers)) > 1
+        return self.choose(numbers)
 
     def convert(self, value: Value, way: Value) -> Value:
         """Return what ``to_number`` gives with a unit, a sign, or the form of a time.
