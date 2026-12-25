@@ -92,3 +92,13 @@ def test_advice_has_every_spelling(
 
     assert advice.format(listed) in ask(table, sql + condition)
     assert ask(table, sql + better.format(listed)) == rows
+
+
+@pytest.mark.parametrize("small", ["LOWER(Von)", 'UPPER("Von")', "lower( d.Von )"])
+def test_a_column_in_small_letters_is_not_blamed(ask: Ask, small: str) -> None:
+    """BB-1009: the advice was to use LOWER(Von), which the question already had."""
+    trips = "Name,Von,Nach,km\nAnn,Ulm,Bonn,30\nBen,ULM,Bonn,31\nCid,Ulm,bonn,30\nDan,Bonn,Ulm,29\n"
+    sql = f"SELECT SUM(km) FROM data d GROUP BY {small}, {{}} ORDER BY 1"
+
+    assert "Use LOWER(Nach) to take them for the same" in ask(trips, sql.format("Nach"))
+    assert ask(trips, sql.format("LOWER(Nach)")) == "29 / 91"

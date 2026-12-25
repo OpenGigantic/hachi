@@ -44,6 +44,7 @@ _TWO_NAMES = re.compile(
     re.IGNORECASE,
 )
 _CASE_OF_A_NAME = re.compile(rf"\bcase\s+{_NAME}\s+when\b(.*?)\bend\b", re.IGNORECASE | re.DOTALL)
+_IN_ONE_SIZE = re.compile(rf"\b(?:lower|upper)\s*\(\s*{_NAME}\s*\)", re.IGNORECASE)
 _NAME_BEHIND_WHEN = re.compile(rf"\bwhen\s+{_NAME}", re.IGNORECASE)
 _QUOTED = re.compile(r"'((?:[^']|'')*)'")
 _KEEPS_APART = re.compile(r"\bcollate\s+binary\b", re.IGNORECASE)
@@ -132,14 +133,16 @@ class _Spellings:
     def __init__(self, sql: str, *, is_shared: bool) -> None:
         self.example: tuple[str, str, str] | None = None
         self._sql = sql
-        self._code = _QUOTED.sub("''", sql).lower()
+        code = _QUOTED.sub("''", sql).lower()
+        # In GROUP BY LOWER(home), away, only the second column can have two groups for one text.
+        self._code = code if is_shared else _IN_ONE_SIZE.sub("", code)
         self._is_shared = is_shared
         self._first: dict[tuple[str, str], str] = {}
         self._columns: dict[tuple[str, str], dict[str, str]] = {}  # The ones that have a text.
         self._split_ones: set[tuple[str, str]] = set()  # Texts with several spellings.
 
     def has(self, column: Column) -> bool:
-        """Return whether a question names a column of texts."""
+        """Return whether the spelling of a column of texts matters in the question."""
         return _holds_texts(column) and column.name.lower() in self._code
 
     def _find_key(self, column: str, text: str) -> tuple[str, str]:

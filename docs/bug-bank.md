@@ -10700,3 +10700,12 @@ The agent pays far more attention to a comment beside the function than to a doc
   Behind `CASE TRUE`, `CASE FALSE`, `CASE 1`, and `CASE 0`, `WHEN` has a condition.
 - Avoid: If a check stops refusing a question, look at which other checks have to see it now.
 - Locked by: `test_two_columns_in_a_case_can_have_other_spellings` and `test_a_condition_behind_when_is_no_text` in `tests/unit/tools/test_case_with_a_value.py`.
+
+### BB-1009: The advice was to use LOWER, which the question already did
+
+- Symptom: `GROUP BY LOWER(Von), Nach` was refused with the advice to use `LOWER(Von)`, so nobody could follow it.
+  The groups fell apart because of `Nach`.
+- Root cause: The message names the first column that has a text in two spellings, whether they matter or not.
+- Fix: A column that is only used in `LOWER` or `UPPER` is left out, unless the question compares two columns.
+- Avoid: Advice has to change the question, so test it on a question that already follows a part of it.
+- Locked by: `test_a_column_in_small_letters_is_not_blamed` in `tests/unit/tools/test_advice_for_spellings.py`.
