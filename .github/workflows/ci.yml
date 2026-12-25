@@ -523,6 +523,24 @@ jobs:
         working-directory: native
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      - name: Verify Rust ObjectGraph parser parity
+        shell: bash
+        run: |
+          shopt -s nullglob
+          host_wheels=( host-dist/*.whl )
+          if [ "${#host_wheels[@]}" -ne 1 ]; then
+            echo "Expected one host wheel in host-dist, found ${#host_wheels[@]}."
+            exit 1
+          fi
+          cargo build --locked --manifest-path native/Cargo.toml -p hachi-og-parser --bin og_parity_driver
+          suffix=""
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            suffix=".exe"
+          fi
+          HACHI_OG_PARITY_BIN="$(pwd)/native/target/debug/og_parity_driver${suffix}" \
+            uv run --no-project --python 3.11 --with "${host_wheels[0]}" --with pytest \
+            pytest -o addopts="" --noconftest -v tests/test_og_rust_parser_parity.py
+
       - name: Build the native wheel
         working-directory: native
         run: uvx --from maturin==1.12.6 maturin build --release --locked --compatibility manylinux_2_34 --interpreter python --out ../dist-native
