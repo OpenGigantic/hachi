@@ -1,0 +1,134 @@
+"""Conditions about the text of an amount that don't mean what they say."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    Ask = Callable[..., str]
+
+_SIDES = 'text,amount\nSalary,"3,000.00 CR"\nRent,"1,200.50 DR"\n'
+_BRACKETS = 'text,amount\nSalary,"3,000.00"\nRent,"(1,200.50)"\n'
+_GAPS = 'item,price,stock\na,"1,200",5\nb,-,n/a\nc,n/a,7\nd,950,-\ne,-,1\n'
+_GERMAN = "Artikel;Preis\na;950\nb;1.200\nc;12.500\nd;300\ne;1.800\n"
+_SHARES = "shop,margin\na,5%\nb,12%\nc,30%\n"
+
+
+@pytest.mark.parametrize(
+    ("table", "mark"), [(_SIDES, "'%DR'"), (_BRACKETS, "'(%'")], ids=["sides", "brackets"]
+)
+@pytest.mark.parametrize(
+    "negated", ["-to_number(amount)", "0 - to_number(amount)", "to_number(amount) * -1"]
+)
+def test_a_payment_does_not_lose_its_minus_twice(
+    ask: Ask, table: str, mark: str, negated: str
+) -> None:
+    """BB-881: the balance was 4200.5, because to_number had made it negative already."""
+    case = "SELECT SUM(CASE WHEN amount LIKE {} THEN {} ELSE to_number(amount) END) FROM data"
+    short = f"SELECT SUM(IIF(amount LIKE {mark}, {negated}, to_number(amount))) FROM data"
+
+    factor = f"SUM(to_number(amount) * CASE WHEN amount LIKE {mark} THEN -1 ELSE 1 END)"
+
+    for sql in (case.format(mark, negated), short, f"SELECT {factor} FROM data"):
+        refused = ask(table, sql)
+        assert refused.startswith("Error")
+        assert "to_number(amount) is already -1200.5 for" in refused
+        assert "Leave out the minus" in refused
+    assert ask(table, "SELECT SUM(to_number(amount)) FROM data") == "1799.5"
+    assert ask(table, case.format(mark, "-ABS(to_number(amount))")) == "1799.5"
+    side = "SUM(CASE WHEN amount {} THEN {} ELSE 0 END)"
+    received = side.format(f"NOT LIKE {mark}", "to_number(amount)")
+    sent = side.format(f"LIKE {mark}", "to_number(amount)")
+    assert "ABS(to_number(amount))" in ask(table, f"SELECT {received} - {sent} FROM data")
+    assert ask(table, f"SELECT {received} + {sent} FROM data") == "1799.5"
+    size = sent.replace("to_number(amount)", "ABS(to_number(amount))")
+    assert ask(table, f"SELECT {received} - {size} FROM data") == "1799.5"
+    assert ask(table, f"SELECT -{sent} FROM data") == "1200.5"
+    paid = f"SELECT SUM(CASE WHEN amount LIKE {mark} THEN {negated} ELSE 0 END) FROM data"
+    assert ask(table, paid) == "1200.5"
+
+
+def test_the_advice_shows_that_a_payment_is_below_zero(ask: Ask) -> None:
+    sql = "SELECT SUM(CASE WHEN amount LIKE '%DR' THEN -amount ELSE amount END) FROM data"
+
+    refused = ask(_SIDES, sql)
+
+    assert "-1200.5 for '1,200.50 DR'" in refused
+
+
+@pytest.mark.parametrize(
+    ("condition", "right"),
+    [
+        ("price = '-'", "price IS NULL"),
+        ("'-' = price", "price IS NULL"),
+        ("price IN ('-', 'n/a')", "price IS NULL"),
+        ("price LIKE 'n/a'", "price IS NULL"),
+        ("price IS NOT '-'", "price IS NULL"),
+        ("stock = 'n/a'", "stock IS NULL"),
+        ("LOWER(TRIM(price)) = 'n/a'", "price IS NULL"),
+        ("CASE price WHEN '-' THEN 1 ELSE 0 END", "price IS NULL"),
+    ],
+)
+def test_a_cell_without_a_value_is_not_found_by_its_text(
+    ask: Ask, condition: str, right: str
+) -> None:
+    """BB-882: no row had a "-", because such a cell is empty in a column of numbers."""
+    refused = ask(_GAPS, f"SELECT item FROM data WHERE {condition}")
+
+    assert refused.startswith("Error")
+    assert f"Use {right}" in refused
+
+
+def test_what_is_right_without_empty_cells_is_answered(ask: Ask) -> None:
+    assert ask(_GAPS, "SELECT item FROM data WHERE price IS NULL") == "b / c / e"
+    assert ask(_GAPS, "SELECT item FROM data WHERE price <> '-'") == "a / d"
+    assert ask(_GAPS, "SELECT item FROM data WHERE price NOT IN ('-', 'n/a')") == "a / d"
+    assert ask(_GAPS, "SELECT COUNT(*) FROM data WHERE item = '-'") == "0"
+    assert ask(_GAPS, "SELECT COUNT(*) FROM data WHERE price = '-' OR price IS NULL") == "3"
+
+
+def test_a_blank_cell_in_a_column_of_numbers_is_null(ask: Ask) -> None:
+    """The question for blank cells found none, and that sounded like a full column."""
+    table = "item,stock\na,5\nb,\nc,7\nd,\n"
+
+    assert "Use stock IS NULL" in ask(table, "SELECT COUNT(*) FROM data WHERE stock = ''")
+    assert ask(table, "SELECT COUNT(*) FROM data WHERE stock IS NULL OR stock = ''") == "2"
+    assert ask(table, "SELECT COUNT(*) FROM data WHERE stock <> ''") == "2"
+
+
+def test_a_mark_in_another_column_does_not_make_an_amount_negative(ask: Ask) -> None:
+    case = "CASE WHEN text LIKE '%-%' THEN -to_number(amount) ELSE to_number(amount) END"
+
+    assert ask(_BRACKETS, f"SELECT SUM({case}) FROM data") == "1799.5"
+
+
+@pytest.mark.parametrize(
+    ("condition", "right"),
+    [
+        ("Preis > '1.500'", "c / e"),
+        ("Preis BETWEEN '1.000' AND '2.000'", "b / e"),
+        ("Preis = '1.200'", "b"),
+        ("Preis > 1500", "c / e"),
+        ("Preis > 1200.5", "c / e"),
+    ],
+)
+def test_a_limit_in_quotes_is_read_like_the_file(ask: Ask, condition: str, right: str) -> None:
+    """BB-883: '1.500' was 1.5, so each price was above it."""
+    assert ask(_GERMAN, f"SELECT Artikel FROM data WHERE {condition}") == right
+
+
+@pytest.mark.parametrize(
+    "condition", ["margin > 0.1", "to_number(margin) >= 0.1", "0.1 < margin", "margin > .1"]
+)
+def test_a_share_is_not_compared_with_a_fraction(ask: Ask, condition: str) -> None:
+    refused = ask(_SHARES, f"SELECT shop FROM data WHERE {condition}")
+
+    assert refused.startswith("Error")
+    assert "'5%' is 5 here, so write 10 for 10%" in refused
+    assert ask(_SHARES, "SELECT shop FROM data WHERE margin > 10") == "b / c"
+    assert ask(_SHARES, "SELECT shop FROM data WHERE margin > '10%'") == "b / c"
+    assert ask(f"{_SHARES}d,0.5%\n", "SELECT shop FROM data WHERE margin < 0.7") == "d"

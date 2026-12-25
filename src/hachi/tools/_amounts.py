@@ -6,6 +6,7 @@ tell which one it is. Where they don't, nothing here guesses.
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -152,6 +153,8 @@ class AmountFinder:
         has_codes: Whether some are a name, such as ``0170 12345`` and ``18+``, or a list. ``1,2``
             and ``1,20`` are different lists, but the same amount.
         example: The first one that can be read in two ways.
+        below_zero: The first one that is below zero without a minus before it, such as ``(300)``.
+        smallest_share: The one of those with ``%`` that is nearest to 0, but not 0.
     """
 
     others: int = 0
@@ -163,6 +166,9 @@ class AmountFinder:
     shortened: dict[str, str] = field(default_factory=dict)
     has_codes: bool = False
     example: str = ""
+    below_zero: str = ""
+    smallest_share: str = ""
+    _smallest: float = math.inf
 
     def add(self, cell: str) -> None:
         """Count a text that isn't a plain number."""
@@ -175,6 +181,11 @@ class AmountFinder:
         self.has_codes = self.has_codes or bool(_CODE.match(cell))
         if unit is None and len(self.shortened) < _MOST_KEPT and _TWO_DECIMALS.search(cell):
             self.has_codes |= self.shortened.setdefault(cell.removesuffix("0"), cell) != cell
+        value = as_comma if as_point is None else as_point
+        if not self.below_zero and value is not None and value < 0 and cell[0] not in "-\u2212":
+            self.below_zero = cell
+        if unit and unit.name == "%" and value and abs(value) < self._smallest:
+            self._smallest, self.smallest_share = abs(value), cell
         if as_comma is None:
             self.only_point += 1
         elif as_point is None:
@@ -239,6 +250,7 @@ class AmountReader:
         mistake: Why an amount can't be read, and what to change, or empty.
         has_conflicts: Whether two columns write the same text for different numbers.
         keeps_units_apart: Whether the question sees itself to the units.
+        quoted: The texts that it has in quotes. They are written like the amounts in the files.
     """
 
     def __init__(self) -> None:
@@ -246,6 +258,7 @@ class AmountReader:
         self.mistake = ""
         self.has_conflicts = False
         self.keeps_units_apart = False
+        self.quoted: Collection[str] = ()
         self._units: dict[str, tuple[str, list[Unit]]] = {}  # Each column and its units.
         self._seen: set[Unit] = set()  # Those of the amounts that became numbers.
         self._known: dict[str, float | None] = {}  # What can be read in two ways, by its column.
@@ -397,7 +410,8 @@ class AmountReader:
                 self._note_unclear(text)
             return self._known[text]
         decimal = next(iter(self._decimals)) if len(self._decimals) == 1 else None
-        if NUMBER.fullmatch(text) and (is_from_question or decimal != ","):
+        is_written = decimal == "," and (not is_from_question or text in self.quoted)
+        if NUMBER.fullmatch(text) and not is_written:
             return float(text)
         if decimal and (value := read_amount(text, decimal)) is not None:
             return value

@@ -11,6 +11,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
+from hachi.tools._amount_conditions import find_misleading_condition
 from hachi.tools._amount_questions import find_wrong_amounts
 from hachi.tools._amounts import AmountReader
 from hachi.tools._compound_questions import find_compounds
@@ -57,6 +58,7 @@ _PART_IS_TEXT = (
     "CAST({function}(...) AS INTEGER) instead, or AS REAL for decimals."
 )
 _IN_QUOTES = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\""
+_QUOTED = re.compile(r"'([^']*)'")
 _NOT_CODE = re.compile(rf"{_IN_QUOTES}|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _GROUPS_BY_LINE = re.compile(r"\bgroup\s+by\s+(?:\w+\()?text\b", re.IGNORECASE)
 _UNION = re.compile(r"\b(?:union|except|intersect)\b", re.IGNORECASE)
@@ -235,6 +237,8 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     A note beside a wrong answer isn't enough, because a model goes on with the answer.
     """
     columns = [column for table in finding.used_tables for column in table.columns]
+    if mistake := find_misleading_condition(finding.sql, columns, finding.amounts):
+        return mistake
     if mistake := find_wrong_amounts(db, finding.sql, columns, finding.amounts):
         return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
@@ -398,6 +402,7 @@ class _Desk:
             The rows, the question with the names of files in quotes, and the tables that it reads.
         """
         self.amounts.keeps_units_apart = keeps_units_apart(sql)
+        self.amounts.quoted = frozenset(_QUOTED.findall(sql))
         tried: set[str] = set()
         while True:
             used = _limit(self.db, self.size)

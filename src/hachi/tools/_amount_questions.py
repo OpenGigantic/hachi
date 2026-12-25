@@ -485,7 +485,9 @@ class _Look:
         if is_misread(text) or is_other:
             advice = self._advise(self.places[place])
             if number is not None:  # The first amount of the column can have another sign.
-                advice = f"{advice.partition(', which')[0]}, which is {number:.15g} for {amount!r}"
+                call, _, example = advice.partition(", which is ")
+                advice = f"{call}, which is {number:.15g} for {amount!r}"
+                advice += f" and {example}" if example[:1] == "-" and number >= 0 else ""
             self.mistake = _MISREAD.format(amount=text, advice=advice)
             raise ValueError  # The rest of the question isn't needed.
         return value

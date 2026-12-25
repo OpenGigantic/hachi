@@ -62,10 +62,12 @@ class Column:
     is_code: bool = False  # Whether 3.1 and 3.10 are different here.
     writing: AmountFinder = field(default_factory=AmountFinder)
     decimal: Sign | None = None  # The sign before the decimals, if the amounts tell.
+    gaps: set[str] = field(default_factory=set)  # The texts in its cells without a value.
 
     def add(self, cell: str) -> None:
         """Count a cell, which has no spaces around it."""
         if is_missing(cell):
+            self.gaps.add(cell.lower())
             return
         self.values += 1
         if NUMBER.fullmatch(cell):
@@ -165,7 +167,7 @@ class Column:
         if len(units := self.writing.known_units) > 1:
             return describe_conversion(show_name(self.name), units)
         is_unclear = self.writing.is_unclear and self.decimal is None
-        example = self.writing.example if is_unclear else self.amount
+        example = self.writing.example if is_unclear else self.writing.below_zero or self.amount
         return describe_reading(show_name(self.name), example, self.decimal, is_unclear=is_unclear)
 
 

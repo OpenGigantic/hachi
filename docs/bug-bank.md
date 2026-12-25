@@ -9258,3 +9258,31 @@ The agent pays far more attention to a comment beside the function than to a doc
   If all cells of a column are like `52.520`, and nothing else in the file tells, the refusal names both readings.
 - Avoid: A rule about what is usual in a country is a guess, so look for something in the file that speaks against it first.
 - Locked by: `test_another_column_shows_that_a_point_is_before_decimals` and `test_three_digits_in_each_row_can_be_decimals`.
+
+### BB-881: A balance added the payments instead of subtracting them
+
+- Symptom: For `3,000.00 CR` and `1,200.50 DR`, the question `CASE WHEN amount LIKE '%DR' THEN -to_number(amount) ELSE to_number(amount) END` gave 4200.5 instead of 1799.5.
+  It was the question that a model writes after Hachi's own refusal, which only named an amount above zero.
+- Root cause: `to_number` makes amounts with `DR` or in brackets negative, and neither the refusal nor the answer said so.
+- Fix: The refusal shows an amount below zero too: "3000 for '3,000.00 CR' and -1200.5 for '1,200.50 DR'".
+  A question that turns the sign of only such amounts around, or subtracts their sum, is refused.
+- Avoid: Follow the advice of a refusal to its end, with the question that a model writes next.
+- Locked by: `test_a_payment_does_not_lose_its_minus_twice`, `test_the_advice_shows_that_a_payment_is_below_zero`, and `test_a_mark_in_another_column_does_not_make_an_amount_negative`.
+
+### BB-882: A search for "n/a" in a column of numbers found nothing
+
+- Symptom: `COUNT(*) … WHERE price = '-'` was 0 for a file with two such cells, and so was `stock = ''` for blank cells.
+- Root cause: A cell without a value is NULL in a column of numbers, and a model knows the text of the file.
+- Fix: Such a question is refused with "Use price IS NULL".
+  A question that asks for `IS NULL` too is answered.
+- Avoid: If a table differs from its file, a question for what the file says needs an answer that names the difference.
+- Locked by: `test_a_cell_without_a_value_is_not_found_by_its_text`, `test_what_is_right_without_empty_cells_is_answered`, and `test_a_blank_cell_in_a_column_of_numbers_is_null`.
+
+### BB-883: A limit in quotes was read in another way than the file
+
+- Symptom: In a German file, `Preis > '1.500'` found every price above 1.5, and `margin > 0.1` found the shop with 5%.
+- Root cause: A number in quotes was read as SQL writes it, not as the file does, and nothing noticed that 5% is 5 and not 0.05.
+- Fix: A text in quotes is read like the amounts of the column.
+  A share is only compared with a fraction if the file has shares below 1%, and the refusal says "write 10 for 10%".
+- Avoid: A value in quotes comes from the file, and a value without quotes comes from SQL.
+- Locked by: `test_a_limit_in_quotes_is_read_like_the_file` and `test_a_share_is_not_compared_with_a_fraction`.
