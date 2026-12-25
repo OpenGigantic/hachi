@@ -43,6 +43,7 @@ class DesktopApprovalScope:
 
     approved_owners: frozenset[str] = frozenset()
     approved_window_ids: frozenset[int] = frozenset()
+    allow_full_display: bool = False
     allow_keyboard: bool = True
     allow_paste: bool = True
     max_actions: int = 50
@@ -59,7 +60,7 @@ class DesktopApprovalScope:
 class DesktopReceiptTarget:
     """Redacted target descriptor embedded in an ADR-0011 desktop receipt."""
 
-    kind: Literal["desktop_window"]
+    kind: Literal["desktop_window", "desktop_display"]
     target_id: str
     label: str
 

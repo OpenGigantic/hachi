@@ -27,10 +27,11 @@ if TYPE_CHECKING:
     from hachi.core.devices._desktop_vision_protocol import (
         DesktopActionResult,
         DesktopClickRequest,
+        DesktopDisplaySummary,
+        DesktopObserveRequest,
         DesktopStepProposal,
         DesktopVisionError,
         DesktopVisionObservation,
-        DesktopVisionPipeTransport,
         DesktopVisionStatus,
         DesktopVisionTransport,
         DesktopWindowFrame,
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
         parse_desktop_step_proposal,
         picture_pixel_to_desktop_point,
     )
+    from hachi.core.devices._desktop_vision_transport import DesktopVisionPipeTransport
     from hachi.core.devices._notifier import DesktopNotifier, DigestBuffer, EmailNotifier
     from hachi.core.devices._voice import (
         AudioPlayer,
@@ -62,10 +64,12 @@ _EXPORTS = {
     "ReceiptSink": "_desktop_receipts",
     "DesktopActionResult": "_desktop_vision_protocol",
     "DesktopClickRequest": "_desktop_vision_protocol",
+    "DesktopDisplaySummary": "_desktop_vision_protocol",
+    "DesktopObserveRequest": "_desktop_vision_protocol",
     "DesktopStepProposal": "_desktop_vision_protocol",
     "DesktopVisionError": "_desktop_vision_protocol",
     "DesktopVisionObservation": "_desktop_vision_protocol",
-    "DesktopVisionPipeTransport": "_desktop_vision_protocol",
+    "DesktopVisionPipeTransport": "_desktop_vision_transport",
     "DesktopSessionConfig": "_desktop_vision",
     "DesktopVisionSession": "_desktop_vision",
     "DesktopVisionStatus": "_desktop_vision_protocol",
@@ -94,7 +98,9 @@ __all__ = [
     "DesktopApprovalScope",
     "DesktopClickRequest",
     "DesktopControlMode",
+    "DesktopDisplaySummary",
     "DesktopNotifier",
+    "DesktopObserveRequest",
     "DesktopReceiptContext",
     "DesktopReceiptOutcome",
     "DesktopReceiptTarget",

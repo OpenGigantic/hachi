@@ -28,6 +28,8 @@ from hachi.core.devices._desktop_receipts import (
 from hachi.core.devices._desktop_vision_protocol import (
     DesktopActionResult,
     DesktopClickRequest,
+    DesktopDisplaySummary,
+    DesktopObserveRequest,
     DesktopStepProposal,
     DesktopVisionError,
     DesktopVisionObservation,
@@ -136,36 +138,60 @@ class DesktopVisionSession:
         """List visible layer-0 windows without recording a receipt."""
         return self._transport.list_windows(owner_contains=owner_contains)
 
+    def list_displays(self) -> tuple[DesktopDisplaySummary, ...]:
+        """List active macOS displays without recording a receipt."""
+        return self._transport.list_displays()
+
     def observe(
         self,
-        *,
-        mode: Literal["on_demand", "warm_stream"] = "warm_stream",
-        capture_scale: float | None = None,
-        image_format: Literal["png", "jpeg"] = "jpeg",
-        jpeg_quality: float = 0.80,
-        max_dimension: int | None = 1280,
+        request: DesktopObserveRequest | None = None,
     ) -> DesktopVisionObservation:
-        """Capture one frame and clean up the previous temporary frame when enabled."""
+        """Capture one window frame and clean up the previous temporary frame."""
         if self._stopped:
             raise DesktopVisionError(
                 "Desktop session was stopped. Start a new session to observe again.",
                 code="desktop.session_stopped",
             )
-        obs = self._transport.observe(
-            mode=mode,
-            capture_scale=capture_scale,
-            image_format=image_format,
-            jpeg_quality=jpeg_quality,
-            max_dimension=max_dimension,
+        obs = self._transport.observe(request or DesktopObserveRequest())
+        self._rotate_frame(obs.image_path)
+        return obs
+
+    def observe_display(
+        self,
+        request: DesktopObserveRequest | None = None,
+    ) -> DesktopVisionObservation:
+        """Capture one full-display frame when full-display mode is explicitly approved."""
+        if self._stopped:
+            raise DesktopVisionError(
+                "Desktop session was stopped. Start a new session to observe again.",
+                code="desktop.session_stopped",
+            )
+        if not self._config.scope.allow_full_display:
+            raise DesktopVisionError(
+                "Full-display capture is disabled for this desktop session.",
+                code="desktop.full_display_disallowed",
+            )
+        opts = request or DesktopObserveRequest(max_dimension=1440)
+        obs = self._transport.observe_display(opts)
+        display_label = (
+            f"display:{opts.display_id}" if opts.display_id is not None else "display:main"
         )
+        self._target = DesktopReceiptTarget(
+            kind="desktop_display",
+            target_id=display_label,
+            label=display_label,
+        )
+        self._rotate_frame(obs.image_path)
+        return obs
+
+    def _rotate_frame(self, new_path: str) -> None:
         if (
             self._config.cleanup_frames
             and self._last_frame_path
-            and self._last_frame_path != obs.image_path
+            and self._last_frame_path != new_path
         ):
             _unlink_frame(self._last_frame_path)
-        self._last_frame_path = obs.image_path
-        return obs
+        self._last_frame_path = new_path
 
     def switch_window(
         self,
