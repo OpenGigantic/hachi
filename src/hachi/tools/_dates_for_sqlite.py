@@ -1,0 +1,163 @@
+"""Find dates and times that SQLite's own functions can't read, or read in another zone.
+
+They only know ``2026-02-28`` and ``08:15``. For ``8:15`` and ``20260228`` they have no value, so
+such rows would be missing in the answer.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from typing import TYPE_CHECKING, NamedTuple
+
+from hachi.tools._dates import write_out_date
+from hachi.tools._file_table import quote, show_name
+from hachi.tools._parts_of_amounts import read_whole
+from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from hachi.tools._dates import DateReader
+    from hachi.tools._file_table import Column, Table
+    from hachi.tools._table_questions import Finding
+
+_NO_VALUE = (
+    "{function}(...) has no value for {cell!r}, because SQLite's own functions only read dates "
+    "such as '2026-02-28' and times such as '08:15'. Use {advice}."
+)
+_IN_UTC = (
+    "The times in {name} are in different zones ({zones}). {function}(...) gives the time in UTC, "
+    "and that changes the answer here. For the time that is written there, use "
+    "substr(to_date({name}), 1, 19) in it. For UTC, add '+0 hours', as in "
+    "date(to_date({name}), '+0 hours')."
+)
+_FUNCTION = re.compile(r"\b(strftime|date|time|datetime|julianday|unixepoch)\s*\(", re.IGNORECASE)
+_SHOWS_A_TIME = frozenset({"strftime", "date", "time", "datetime"})
+_IN_QUOTES = re.compile(r"'(?:[^']|'')*'")
+_LOOKS_FOR_GAPS = re.compile(r"\s*is\b", re.IGNORECASE)
+_HAS_A_DIGIT = "GLOB '*[0-9]*'"
+
+
+class _Call(NamedTuple):
+    """A call of a date function, with where the values that it gets begin and end."""
+
+    function: str
+    start: int
+    begin: int
+    end: int
+    inside: str
+
+
+def find_unread_dates(
+    db: sqlite3.Connection, _: sqlite3.Connection, finding: Finding, limit: Callable[[], object]
+) -> str:
+    """Return what to change if SQLite can't read what a date function gets, or reads it as UTC.
+
+    Args:
+        db: The database with the tables.
+        finding: The question.
+        limit: Limits how long this can take.
+
+    Raises:
+        sqlite3.Error: If one of the answers takes too long.
+    """
+    calls = list(_read_calls(finding.sql))
+    if not calls or IS_RANDOM.search(finding.sql):
+        return ""
+    limit()
+    for call in calls:
+        for table in finding.used_tables:
+            columns = [column for column in table.columns if _names(call.inside, column)]
+            cells = _find_unread(db, call, table, columns) if columns else ()
+            for column, cell in zip(columns, cells, strict=False):
+                if advice := _advise(finding.dates, column, str(cell), columns):
+                    return _NO_VALUE.format(function=call.function, cell=str(cell), advice=advice)
+    return _find_other_zones(db, finding, calls)
+
+
+def _read_calls(sql: str) -> Iterator[_Call]:
+    code = _IN_QUOTES.sub(lambda found: "'" + "_" * (len(found[0]) - 2) + "'", sql)
+    for found in _FUNCTION.finditer(code):
+        depth, end = 1, found.end()
+        while depth and end < len(code):
+            depth += {"(": 1, ")": -1}.get(code[end], 0)
+            end += 1
+        if not _LOOKS_FOR_GAPS.match(code, end):  # date(x) IS NULL finds what is no date.
+            inside = sql[found.end() : end - 1]
+            yield _Call(found[1].lower(), found.start(), found.end(), end - 1, inside)
+
+
+def _write_pattern(column: Column) -> str:
+    bare = rf"(?<![\w'\"]){re.escape(column.name)}(?![\w'\"(])"
+    return rf"(?:\w+\s*\.\s*)?(?:{re.escape(quote(column.name))}|{bare})"
+
+
+def _names(inside: str, column: Column) -> bool:
+    code = _IN_QUOTES.sub("''", inside)
+    return bool(re.search(_write_pattern(column), code, re.IGNORECASE))
+
+
+def _find_unread(
+    db: sqlite3.Connection, call: _Call, table: Table, columns: list[Column]
+) -> tuple[object, ...]:
+    """Return the first cells with digits for which a call has no value, or nothing."""
+    if "to_date" in call.inside.lower() or "select" in call.inside.lower():
+        return ()
+    inside = call.inside
+    for column in columns:
+        inside = re.sub(_write_pattern(column), quote(column.name), inside, flags=re.IGNORECASE)
+    names = ", ".join(quote(column.name) for column in columns)
+    have_digits = " AND ".join(f"{quote(column.name)} {_HAS_A_DIGIT}" for column in columns)
+    sql = (
+        f"SELECT {names} FROM {quote(table.name)} "  # noqa: S608 (quoted)
+        f"WHERE {have_digits} AND {call.function}({inside}) IS NULL LIMIT 1"
+    )
+    try:
+        cells: tuple[object, ...] | None = db.execute(sql).fetchone()
+    except sqlite3.OperationalError as exc:
+        if "interrupted" in str(exc):
+            raise
+        return ()  # It also uses what only the whole question knows.
+    return cells or ()
+
+
+def _advise(dates: DateReader, column: Column, cell: str, columns: list[Column]) -> str:
+    """Return how to get the value of a cell that SQLite can't read, or nothing."""
+    name = show_name(column.name)
+    whole = read_whole(cell.strip()) if ":" in cell else None
+    if whole:
+        use = f"to_number({name}), which is {whole.number:.6g} hours for {cell!r}"
+        days = [show_name(each.name) for each in columns if each.is_date]
+        together = f"julianday(to_date({days[0]})) + to_number({name}) / 24.0" if days else ""
+        return f"{use}, or {together} for a day with its time" if together else use
+    # to_date itself would add a remark about a cell such as 12a.
+    day = dates.find_date(write_out_date(cell.strip()), column.dates.order)
+    is_known = day and day != cell
+    return f"to_date({name}), which is {day!r} for {cell!r}" if is_known else ""
+
+
+def _find_other_zones(db: sqlite3.Connection, finding: Finding, calls: list[_Call]) -> str:
+    """Return what to change if the answer is another one with the times as they are written."""
+    columns = [column for table in finding.used_tables for column in table.columns]
+    for column in columns:
+        if len(column.dates.offsets) < len(("+01:00", "+02:00")):
+            continue
+        name, sql, shown = _write_pattern(column), finding.sql, ""
+        alone = re.compile(
+            rf"(?:'[^']*'\s*,)?\s*(?P<time>to_date\s*\(\s*{name}\s*\)|{name})\s*", re.IGNORECASE
+        )
+        for call in reversed(calls):
+            found = alone.fullmatch(call.inside)
+            if found and call.function in _SHOWS_A_TIME:
+                shown = call.function
+                written = f"substr(to_date({quote(column.name)}), 1, 19)"
+                start, end = call.begin + found.start("time"), call.begin + found.end("time")
+                sql = sql[:start] + written + sql[end:]
+        if not shown:
+            continue
+        rows = show_rows(db.execute(finding.sql)), show_rows(db.execute(sql))
+        if not are_same(*rows, is_ordered="order by" in sql.lower()):
+            zones = ", ".join(sorted(column.dates.offsets))
+            return _IN_UTC.format(name=show_name(column.name), zones=zones, function=shown)
+    return ""

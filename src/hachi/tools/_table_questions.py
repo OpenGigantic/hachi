@@ -17,6 +17,7 @@ from hachi.tools._compound_questions import find_compounds
 from hachi.tools._cut_dates import find_cut_dates
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates import DateReader
+from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._dropped_rests import find_dropped_rests
 from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._file_table import (
@@ -421,6 +422,7 @@ class _Desk:
             find_lost_values,
             find_misread_dates,
             find_cut_dates,
+            find_unread_dates,
             find_words_among_dates,
             find_empty_cells_first,
             find_words_for_no_value,

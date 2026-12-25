@@ -75,6 +75,15 @@ def test_the_last_day_is_a_whole_day(ask: Ask, condition: str) -> None:
     assert "date(to_date(paid)) <= '2026-01-31'" in refused
 
 
+def test_the_advice_puts_a_name_with_a_space_in_quotes(ask: Ask) -> None:
+    table = _PAID.replace("paid", "paid at")
+    refused = ask(table, "SELECT SUM(amount) FROM data WHERE \"paid at\" <= '2026-01-31'")
+    advice = "date(to_date(\"paid at\")) <= '2026-01-31'"
+
+    assert advice in refused
+    assert ask(table, f"SELECT SUM(amount) FROM data WHERE {advice}") == "12"
+
+
 def test_after_a_day_is_after_its_end(ask: Ask) -> None:
     refused = ask(_PAID, "SELECT COUNT(*) FROM data WHERE paid > '2026-01-31'")
 

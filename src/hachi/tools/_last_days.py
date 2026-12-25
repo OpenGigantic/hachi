@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from hachi.tools._file_table import show_name
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
 
@@ -60,7 +61,7 @@ def find_early_ends(
     shown = show_rows(db.execute(sql)), show_rows(db.execute(whole))
     if are_same(*shown, is_ordered="order by" in sql.lower()):
         return ""
-    return _ENDS_TOO_EARLY.format(day=days[0].text, name=days[0].name or "...")
+    return _ENDS_TOO_EARLY.format(day=days[0].text, name=show_name(days[0].name or "..."))
 
 
 def _is_last(each: QuotedText) -> bool:

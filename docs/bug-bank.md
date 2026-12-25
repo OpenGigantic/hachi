@@ -9983,3 +9983,23 @@ The agent pays far more attention to a comment beside the function than to a doc
   If that changes the answer, it's sent back with two ways to say what is meant: `date(...)` for whole days, or a time.
 - Avoid: Test each comparison of dates with a time in the afternoon of the first and the last day.
 - Locked by: `test_the_last_day_is_a_whole_day`, `test_after_a_day_is_after_its_end`, and `test_other_periods_are_answered` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-946: Three days of work had 8.5 hours
+
+- Symptom: `SUM((julianday(end) - julianday(begin)) * 24)` over a time sheet gave the hours of one day of three.
+- Root cause: SQLite reads `08:15`, but has no value for `8:15`, and a sum leaves out what has no value.
+  The same goes for a date such as `20240215`.
+- Fix: For each call of a date function, `query_file` looks for a cell with digits that gives no value there.
+  If there is one, the question is sent back with a function that reads it.
+- Avoid: A missing value from a function is a mistake to report, not a gap in the file.
+- Locked by: `test_a_row_without_a_value_is_not_left_out` and `test_what_sqlite_reads_is_answered` in `tests/unit/tools/test_dates_for_sqlite.py`.
+
+### BB-947: An order from half past midnight counted for the month before
+
+- Symptom: In an export of a shop with `+01:00` in winter and `+02:00` in summer, `strftime('%Y-%m', created)` put an order from 0:30 into the month before.
+- Root cause: SQLite turns a time with a zone into UTC.
+  With one zone in a column, `to_date` drops it, but with two it stays, and the remark about it only came with `to_date` in the question.
+- Fix: The question also runs with the times as they are written.
+  If that changes the answer, it's sent back with a way for each meaning.
+- Avoid: Test times near midnight, on both sides of a clock change.
+- Locked by: `test_an_order_at_night_stays_in_its_month` and `test_zones_that_change_nothing_are_no_reason_to_refuse` in `tests/unit/tools/test_dates_for_sqlite.py`.

@@ -133,6 +133,12 @@ def _describe_orders(name: str, cell: str) -> str:
     )
 
 
+def write_out_date(text: str) -> str:
+    """Return ``20260228`` as ``2026-02-28``, and any other text as it is."""
+    found = _WHOLE_NUMBER.fullmatch(text)
+    return "-".join(found.groups()) if found else text
+
+
 class DateReader:
     """Reads the dates in the files of one question.
 
@@ -211,8 +217,7 @@ class DateReader:
         text = str(value or "").strip()
         if not text:
             return None
-        if found := _WHOLE_NUMBER.fullmatch(text):
-            text = "-".join(found.groups())
+        text = write_out_date(text)
         order = None if form is None else self._read_form(str(form))
         day = self.find_date(text) if order is None else self._read_as(text, order)
         if not day and read_date(text):
