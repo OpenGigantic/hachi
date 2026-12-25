@@ -20,9 +20,15 @@ _PLACE = re.compile(
     re.IGNORECASE,
 )
 _VERSION = re.compile(
-    r"(?i:(?<![a-z])(?:versions?|releases?|ver|firmware|kernel|sdk|python|node(?:js)?|php|android|"
-    r"ios|macos)(?![a-z]))|(?<=[a-z])(?:Version|Release)(?![a-z])"
+    r"(?i:(?<![a-z])(?:versions?|releases?|ver|firmware)(?![a-z]))"
+    r"|(?<=[a-z])(?:Version|Release)(?![a-z])"
 )
+# Such a column can also have the share of a system, or a price in pesos.
+_PRODUCT = re.compile(
+    r"(?<![a-z])(?:kernel|sdk|python|node(?:js)?|php|android|ios|macos)(?![a-z])", re.IGNORECASE
+)
+# An OZ is a place in a German bill of quantities, or it is ounces.
+_PLACE_OR_MEASURE = re.compile(r"(?<![^\W\d_])(?:oz|step)(?![^\W\d_])", re.IGNORECASE)
 # The price of an item is no item, and a position in metres is no place in a list.
 _MEASURE = re.compile(
     r"(?<![^\W\d_])(?:prices?|costs?|fees?|amounts?|totals?|sums?|values?|rates?|scores?|hours?|"
@@ -37,6 +43,7 @@ _BEFORE_A_RELEASE = re.compile(
 _CELLS_TO_LOOK_AT = 2_000
 _LEAST_IN_A_LIST = 5  # Three numbers can rise from place to place by chance.
 _DECIMALS_OF_A_PRICE = 2
+_HIGHEST_PART = 30  # Of two decimals, seven in ten are above it.
 
 
 class DottedFinder:
@@ -58,8 +65,11 @@ class DottedFinder:
         self._has_parts_of_one = False  # Whether there is one like 0.25.
         self._has_tens = False  # Whether there is one like 1.10, and one like 1.9.
         self._has_ones = False
+        self._has_two_digits = False  # Behind the point, as in 3.12.
         self._is_grouped = True  # Whether each point can divide thousands.
         self._has_letters = False
+        self._has_candidates = False  # Whether there is one like 3.13rc1.
+        self._are_low = True  # Whether each second part is one of a version, and not .05 or .75.
         self._has_others = False
         self._has_twins = False  # Whether there are 1.1 and 1.10.
         self._falls = False  # Whether 1.10 follows on 1.9.
@@ -78,7 +88,9 @@ class DottedFinder:
         if "." in cell:
             self.example = self.example or cell
             self._is_grouped &= bool(_GROUPED.fullmatch(cell))
-        self._has_letters |= bool(found["letters"]) or not cell[0].isdigit()
+        letters = (found["letters"] or "").lower().strip("-_. ")
+        self._has_candidates |= bool(_BEFORE_A_RELEASE.match(letters))
+        self._has_letters |= bool(letters) or not cell[0].isdigit()
         if not self._has_letters:
             self._add_number(cell)
 
@@ -86,14 +98,17 @@ class DottedFinder:
         points = cell.count(".")
         self._deep_ones += points > 1 and not _GROUPED.fullmatch(cell)
         self._pointed_ones += points > 0
+        self._first_parts.add(cell.partition(".")[0])
         if points:
-            self._first_parts.add(cell[: cell.index(".")])
+            is_low = _read_parts(cell)[1] <= _HIGHEST_PART and not _HAS_A_ZERO.search(cell)
+            self._are_low &= is_low
         self._has_parts_of_one |= points == 1 and cell.startswith("0.")
         if points == 1:
             decimals = len(cell) - cell.index(".") - 1
             self._priced_ones += decimals == _DECIMALS_OF_A_PRICE
             self._has_ones |= decimals == 1
             self._has_tens |= decimals > 1 and cell.endswith("0")
+            self._has_two_digits |= decimals > 1
         if points <= 1:
             self._has_twins |= self._texts.setdefault(float(cell), cell) != cell
         if self._last and self._rises:
@@ -112,6 +127,8 @@ class DottedFinder:
             is_version: Whether that speaks of versions.
             has_points: Whether some of its cells are numbers with a point.
         """
+        if is_version and not _names(_VERSION, name):
+            is_version = self._has_candidates or self._is_dense
         if self._has_others or not self._cells:
             return is_version and has_points
         if is_version:
@@ -124,7 +141,15 @@ class DottedFinder:
         can_be_a_place = not self._has_parts_of_one or (is_a_list and has_tens)
         is_place = _names(_PLACE, name) and can_be_a_place and (is_a_list or self._has_twins)
         is_numbered = is_a_list and (self._goes_by_steps or has_tens) and not _is_a_measure(name)
+        is_either = _names(_PLACE_OR_MEASURE, name) and not self._has_parts_of_one
+        is_place |= is_either and (is_a_list or (self._is_dense and self._has_ones))
         return self._are_deep(name) or is_place or is_numbered
+
+    @property
+    def _is_dense(self) -> bool:
+        """Whether the cells are close to each other, as 3.9, 3.10, and 3.12 are."""
+        has_few_first_ones = len(self._first_parts) * 3 <= len(self._texts) * 2
+        return self._has_two_digits and self._are_low and has_few_first_ones
 
     def _are_deep(self, name: str) -> bool:
         """Return whether enough cells are like 1.10.2. Among prices, 12.7.5 is a mistake."""
@@ -138,7 +163,7 @@ class DottedFinder:
 
 
 def names_a_version(name: str) -> bool:
-    return _names(_VERSION, name)
+    return _names(_VERSION, name) or _names(_PRODUCT, name)
 
 
 def _names(kind: re.Pattern[str], name: str) -> bool:

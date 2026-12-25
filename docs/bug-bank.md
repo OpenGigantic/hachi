@@ -10474,3 +10474,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   `MIN` and `MAX` of a number are numbers, and beside `'h:mm'`, the advice for `'7.30'` is 7.5.
 - Avoid: If you mark values with small differences, prove that calculating with two of them can't give a third.
 - Locked by: `tests/unit/tools/test_lengths_of_shifts.py`.
+
+### BB-990: Shares and prices below the name of a product were sorted as versions
+
+- Symptom: Below names such as `iOS`, `PHP`, or `node`, shares and prices were sorted as versions, so 38.5 was above 38.95 and `PHP BETWEEN 100 AND 101.5` missed 101.35.
+  Below `OZ` and `Step`, the places 1.1, 1.3, 1.9, 2.2, and 2.11 were sorted as numbers.
+- Root cause: The names of products counted like the word "version", whatever the cells were.
+  `OZ` and `Step` had been taken off the names of places, because they can also be ounces and the step of a number.
+- Fix: Under a name that can mean both, the cells decide.
+  They are versions if few different numbers stand in front of the point, and those behind it are at most 30 and don't begin with a zero.
+  They are places if they rise by their parts and fall as numbers.
+- Avoid: If a name can stand for two things, let it open the question, and let the cells answer it.
+- Locked by: `tests/unit/tools/test_columns_named_after_products.py`.
