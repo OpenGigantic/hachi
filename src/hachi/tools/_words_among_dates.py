@@ -63,7 +63,7 @@ def find_words_among_dates(
     ]
     if not columns or IS_RANDOM.search(finding.sql):
         return ""
-    rest = replace(finding, sql=_READS_A_DATE.sub("NULL", finding.sql))
+    rest = replace(finding, sql=_READS_A_DATE.sub(_write_nothing, finding.sql))
     meanings = find_meanings(rest, columns)
     uses = find_uses(rest.sql, meanings)
     texts = list(read_quoted_texts(rest.sql))
@@ -89,6 +89,11 @@ def find_words_among_dates(
     word = min(words) if instead == _AFTER_ALL else max(words)
     place = "before" if word < "0" else "after"
     return _NO_DATE.format(word=word, name=show_name(name), place=place)
+
+
+def _write_nothing(call: re.Match[str]) -> str:
+    """Return ``NULL`` with spaces, so that all that is behind the call keeps its place."""
+    return "NULL".ljust(len(call[0]))
 
 
 def _is_word(cell: str) -> bool:

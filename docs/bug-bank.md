@@ -9951,3 +9951,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Test a rule that leans on a list with the list taken away.
   With 14 units left on it, 53 of 2,460 answers were wrong without a word instead of 82.
 - Locked by: `test_a_column_has_a_unit_that_nobody_listed` and `test_a_unit_is_the_only_word_behind_the_numbers` in `tests/unit/tools/test_units_by_their_column.py`.
+
+### BB-943: A question about overdue tools ended with "no such column: date"
+
+- Symptom: `WHERE due > date(lent, '+30 days')` failed with a message about a column that nobody had named, if a cell of `due` was TBD.
+  With `strftime` among the columns, the TBD was listed as late, without a word.
+- Root cause: The check for words among dates looks at the question without its calls of date functions.
+  It found the end of the question there, and used that position to cut the original, which is longer.
+- Fix: The calls are blanked out, so each position is the same in both.
+- Avoid: A position belongs to one text.
+  Don't use it in another one that was made shorter.
+- Locked by: `test_a_date_function_elsewhere_changes_nothing` in `tests/unit/tools/test_words_among_dates.py`.
