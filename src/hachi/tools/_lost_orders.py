@@ -295,8 +295,16 @@ def _explain(
         better, _ = _find_better(finding, dates, calls)
         return _HAS_NO_VALUE.format(function=function, text=text, better=better)
 
-    def _changes(places: dict[Place, str]) -> bool:
-        rows, others = (show_rows(db.execute(each)) for each in (sql, write_orders(sql, places)))
+    def _changes(chosen: dict[Place, str]) -> bool:
+        # The order behind the argument of MAX would also count outside of its brackets.
+        around = {
+            place: "BINARY"
+            for place in places
+            if any(place.start <= each.start and each.end <= place.end for each in chosen)
+            and not _SELECTS.search(sql[slice(*place)])
+        }
+        better = write_orders(sql, around | chosen)
+        rows, others = (show_rows(db.execute(each)) for each in (sql, better))
         return not are_same(rows, others, is_ordered="order by" in sql.lower())
 
     mistakes = {

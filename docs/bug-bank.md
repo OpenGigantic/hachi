@@ -11084,3 +11084,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   A comparison such as `paid = 0` is still refused.
 - Avoid: Before a check refuses a question, look at whether its answer is wrong.
 - Locked by: `test_a_column_with_only_no_is_false` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-1059: The advice for the highest version put a dash above 3.10
+
+- Symptom: With a dash and 3.9 for one team, `HAVING MAX(version) < '3.10'` found that team.
+  Then it was refused, and with the advice `COLLATE parts` it found none.
+- Root cause: The check writes the right order behind `version` and compares the answers.
+  In SQLite, an order inside of `MAX(...)` also counts outside of it, so the comparison with 3.10 changed as well.
+- Fix: The check keeps the order of a comparison around the place that it tests.
+- Avoid: After you change one place of a question, look at whether another one changes with it.
+- Locked by: `test_a_dash_is_compared_as_before_beside_the_highest_version` in `tests/unit/tools/test_order_of_codes.py`.
