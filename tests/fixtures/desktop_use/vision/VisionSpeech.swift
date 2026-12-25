@@ -212,7 +212,7 @@ final class HachiUtteranceController {
         externalState = newState
         if isGatedState(newState) && !pttActive {
             resetAccumulator(notifyIdle: false)
-        } else if wasGated && newState == .idle {
+        } else if wasGated && !isGatedState(newState) {
             ignoreUntil = Date().addingTimeInterval(config.echoTailSeconds)
         }
         onStateChange(newState, caption)

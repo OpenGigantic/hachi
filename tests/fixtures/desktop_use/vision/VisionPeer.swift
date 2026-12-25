@@ -722,6 +722,7 @@ struct VisionPeer {
         // 20. Verify Liquid Glass full-screen perimeter, virtual Jarvis cursor, and user cursor preservation.
         state = try await sendMutation(.reset, sessionID: sessionID, stateURL: stateURL, previousGeneration: state.generation)
         session.enableOverlay()
+        session.restoreUserCursor()
         let savedUserPos = CGPoint(x: 40.0, y: 40.0)
         CGWarpMouseCursorPosition(savedUserPos)
         try await Task.sleep(nanoseconds: 25_000_000)
@@ -734,14 +735,18 @@ struct VisionPeer {
             verifyVisualChange: false
         )
         try await Task.sleep(nanoseconds: 50_000_000)
-        let restoredCursor = CGEvent(source: nil)?.location ?? .zero
         try require(
             session.overlay.isLiquidGlassActive && session.overlay.isVirtualCursorVisible,
             "Liquid Glass frame or Virtual Jarvis Cursor did not activate."
         )
+        // Pointer stays on target mid-turn so hover menus & suboptions remain open,
+        // then restores cleanly when the turn/session ends.
+        session.restoreUserCursor()
+        try await Task.sleep(nanoseconds: 25_000_000)
+        let restoredCursor = CGEvent(source: nil)?.location ?? .zero
         try require(
             hypot(restoredCursor.x - savedUserPos.x, restoredCursor.y - savedUserPos.y) <= 8.0,
-            "User physical cursor was not preserved (expected near \(savedUserPos), got \(restoredCursor))."
+            "User physical cursor was not restored at turn end (expected near \(savedUserPos), got \(restoredCursor))."
         )
         state = try requireState(stateURL)
         try require(state.armPresses == 1, "Liquid Glass virtual-cursor click expected arm=1, got \(state.armPresses).")

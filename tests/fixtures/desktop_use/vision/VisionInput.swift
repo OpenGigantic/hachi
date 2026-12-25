@@ -209,16 +209,19 @@ final class StatefulQuartzExecutor {
     private var heldButton: CGMouseButton?
     private var heldPosition: CGPoint?
     private var heldModifiers: CGEventFlags = []
+    private var savedUserCursor: CGPoint?
     var preserveUserCursor: Bool = true
     var onSyntheticEvent: ((CGPoint?) -> Void)?
+    var onCursorStep: ((CGPoint) -> Void)?
 
-    private func captureUserCursor() -> CGPoint? {
-        guard preserveUserCursor else { return nil }
-        return CGEvent(source: nil)?.location
+    private func rememberUserCursorIfNeeded() {
+        guard preserveUserCursor, savedUserCursor == nil else { return }
+        savedUserCursor = CGEvent(source: nil)?.location
     }
 
-    private func restoreUserCursor(_ saved: CGPoint?) {
-        guard let saved else { return }
+    func restoreSavedUserCursor() {
+        guard preserveUserCursor, let saved = savedUserCursor else { return }
+        savedUserCursor = nil
         onSyntheticEvent?(saved)
         CGWarpMouseCursorPosition(saved)
         onSyntheticEvent?(saved)
@@ -250,16 +253,38 @@ final class StatefulQuartzExecutor {
     }
 
     func move(to point: CGPoint) throws {
+        rememberUserCursorIfNeeded()
+        let start = CGEvent(source: nil)?.location ?? point
+        let dx = point.x - start.x
+        let dy = point.y - start.y
+        let dist = hypot(dx, dy)
+        // Smooth interpolated hover travel keeps cascading menus and suboptions open
+        // instead of teleporting directly over intermediate menu items.
+        if dist > 8.0 {
+            let steps = min(14, max(5, Int((dist / 48.0).rounded(.up))))
+            for i in 1...steps {
+                let rawT = CGFloat(i) / CGFloat(steps)
+                let eased = rawT * rawT * (3.0 - 2.0 * rawT)
+                let stepPt = CGPoint(x: start.x + dx * eased, y: start.y + dy * eased)
+                guard let moveEv = makeMouseEvent(type: .mouseMoved, at: stepPt, button: .left) else {
+                    throw VisionRefusal.nativeError
+                }
+                moveEv.post(tap: .cghidEventTap)
+                onCursorStep?(stepPt)
+                usleep(4_500)
+            }
+            usleep(6_000)
+            return
+        }
         guard let move = makeMouseEvent(type: .mouseMoved, at: point, button: .left) else {
             throw VisionRefusal.nativeError
         }
         move.post(tap: .cghidEventTap)
-        usleep(3_000)
+        onCursorStep?(point)
+        usleep(4_000)
     }
 
     func click(at point: CGPoint, kind: MouseButtonKind = .left) throws {
-        let savedCursor = captureUserCursor()
-        defer { restoreUserCursor(savedCursor) }
         try move(to: point)
         let button: CGMouseButton = (kind == .right) ? .right : .left
         let downType: CGEventType = (kind == .right) ? .rightMouseDown : .leftMouseDown
@@ -290,11 +315,9 @@ final class StatefulQuartzExecutor {
     func drag(
         from start: CGPoint,
         to end: CGPoint,
-        steps: Int = 10,
+        steps: Int = 12,
         isInterrupted: () -> Bool
     ) throws {
-        let savedCursor = captureUserCursor()
-        defer { restoreUserCursor(savedCursor) }
         try move(to: start)
         guard let down = makeMouseEvent(type: .leftMouseDown, at: start, button: .left) else {
             throw VisionRefusal.nativeError
@@ -321,6 +344,7 @@ final class StatefulQuartzExecutor {
             }
             heldPosition = pt
             dragEv.post(tap: .cghidEventTap)
+            onCursorStep?(pt)
             usleep(8_000)
         }
 
@@ -338,8 +362,6 @@ final class StatefulQuartzExecutor {
     }
 
     func scroll(at point: CGPoint, deltaX: Int32, deltaY: Int32) throws {
-        let savedCursor = captureUserCursor()
-        defer { restoreUserCursor(savedCursor) }
         try move(to: point)
         guard let ev = CGEvent(
             scrollWheelEvent2Source: nil,

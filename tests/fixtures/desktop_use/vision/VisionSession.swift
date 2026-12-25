@@ -380,6 +380,13 @@ final class VisionDesktopSession {
         self.executor.onSyntheticEvent = { [weak physicalMonitor] pt in
             physicalMonitor?.noteSyntheticEvent(at: pt)
         }
+        self.executor.onCursorStep = { [weak overlay] pt in
+            overlay?.moveJarvisCursor(toDesktopPoint: pt)
+        }
+    }
+
+    func restoreUserCursor() {
+        executor.restoreSavedUserCursor()
     }
 
     func startPhysicalMonitor() {
@@ -432,6 +439,7 @@ final class VisionDesktopSession {
         overlay.disable()
         physicalMonitor.stop()
         executor.releaseAll()
+        executor.restoreSavedUserCursor()
         if let stream = warmStream {
             await stream.stop()
             warmStream = nil

@@ -323,9 +323,9 @@ private final class LiquidGlassCanvasView: NSView {
     private let effectsContainerLayer = CALayer()
     private let trailLayer = CAShapeLayer()
     private let cursorSpriteLayer = CALayer()
-    private let cursorSpriteSize = CGSize(width: 116, height: 48)
-    // Pointer tip inside the sprite image in AppKit bottom-left coordinates (x=8, y=40).
-    private let cursorTipOffset = CGPoint(x: 8, y: 40)
+    private let cursorSpriteSize = CGSize(width: 28, height: 30)
+    // Pointer tip inside the sprite image in AppKit bottom-left coordinates (x=6, y=24).
+    private let cursorTipOffset = CGPoint(x: 6, y: 24)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -521,16 +521,16 @@ private final class LiquidGlassCanvasView: NSView {
 
         let arrow = NSBezierPath()
         arrow.move(to: p)
-        arrow.line(to: NSPoint(x: p.x, y: p.y - 21.0))
-        arrow.line(to: NSPoint(x: p.x + 5.8, y: p.y - 16.0))
-        arrow.line(to: NSPoint(x: p.x + 10.2, y: p.y - 23.0))
-        arrow.line(to: NSPoint(x: p.x + 13.4, y: p.y - 21.2))
-        arrow.line(to: NSPoint(x: p.x + 9.2, y: p.y - 14.3))
-        arrow.line(to: NSPoint(x: p.x + 16.2, y: p.y - 14.0))
+        arrow.line(to: NSPoint(x: p.x, y: p.y - 14.5))
+        arrow.line(to: NSPoint(x: p.x + 4.0, y: p.y - 11.0))
+        arrow.line(to: NSPoint(x: p.x + 7.0, y: p.y - 16.0))
+        arrow.line(to: NSPoint(x: p.x + 9.2, y: p.y - 14.7))
+        arrow.line(to: NSPoint(x: p.x + 6.3, y: p.y - 9.9))
+        arrow.line(to: NSPoint(x: p.x + 11.2, y: p.y - 9.6))
         arrow.close()
 
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 6, color: primary.withAlphaComponent(0.82).cgColor)
+        ctx.setShadow(offset: .zero, blur: 5, color: primary.withAlphaComponent(0.82).cgColor)
         if let grad = NSGradient(colors: [
             NSColor.white.withAlphaComponent(0.96),
             primary.withAlphaComponent(0.88),
@@ -542,32 +542,9 @@ private final class LiquidGlassCanvasView: NSView {
             arrow.fill()
         }
         NSColor.white.withAlphaComponent(0.96).setStroke()
-        arrow.lineWidth = 1.35
+        arrow.lineWidth = 1.15
         arrow.stroke()
         ctx.restoreGState()
-
-        let badgeStr = cursorBadgeText as NSString
-        let badgeAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.96),
-        ]
-        let textSize = badgeStr.size(withAttributes: badgeAttrs)
-        let pillRect = NSRect(
-            x: p.x + 15.0,
-            y: p.y - 28.0,
-            width: min(cursorSpriteSize.width - p.x - 18.0, textSize.width + 12.0),
-            height: 17.0
-        )
-        let pill = NSBezierPath(roundedRect: pillRect, xRadius: 8.5, yRadius: 8.5)
-        NSColor(calibratedRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.78).setFill()
-        pill.fill()
-        primary.withAlphaComponent(0.82).setStroke()
-        pill.lineWidth = 1.0
-        pill.stroke()
-        badgeStr.draw(
-            at: NSPoint(x: pillRect.minX + 6.0, y: pillRect.minY + (pillRect.height - textSize.height) / 2.0),
-            withAttributes: badgeAttrs
-        )
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
