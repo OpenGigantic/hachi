@@ -76,7 +76,7 @@ from hachi.core.memory._records import (
 )
 from hachi.core.memory._redaction import redact_text
 from hachi.core.memory._session import MemoryManager, build_episode_summary, extract_facts
-from hachi.core.memory._snapshot import file_snapshot
+from hachi.core.memory._snapshot import continue_snapshot, file_snapshot
 from hachi.core.memory._turn_changes import (
     MemoryChanges,
     current_changes,
@@ -132,6 +132,7 @@ __all__ = [
     "build_episode_summary",
     "build_graph_recall_section",
     "compose_resume_pack",
+    "continue_snapshot",
     "current_changes",
     "delegation_fact",
     "describe_backend",

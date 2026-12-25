@@ -9624,3 +9624,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: One placeholder in a hundred cells says as little about a column as in one cell.
   Count different texts, not cells.
 - Locked by: `test_the_same_word_in_most_cells_does_not_hide_the_numbers` and `test_many_different_texts_beside_a_few_numbers_stay_texts` in `tests/unit/tools/test_unknown_units.py`, and `test_the_same_word_in_most_cells_is_no_reason_to_compare_letters` in `tests/unit/tools/test_dates_in_files.py`.
+
+### BB-914: Each fact that Hachi learned made Claude read the whole chat again
+
+- Symptom: In a live chat with Haiku 5.5, 97% of the second question came from the prompt cache, and 13% of the third one.
+  A fact from the chat before had been saved in the meantime.
+- Root cause: The memory block in the system prompt was built again at each turn, although its heading says "frozen at session start".
+  The cache of a provider ends at the first change, and the whole chat follows the system prompt.
+- Fix: The block of a chat stays as it is while facts are only added, and the new ones stand beside the question.
+  If a fact of the block is forgotten or changed, the block is built again at once.
+  In the same live chat, all later questions now have 96% or more from the cache, and the chat costs $0.0073 instead of $0.0105.
+- Avoid: Whatever stands before the conversation must not change during it.
+  Measure the share from the cache with real answers, turn by turn, because a simulation only knows the changes that you thought of.
+- Locked by: `test_a_fact_that_is_saved_during_a_chat_leaves_the_cached_prompt_alone` in `tests/test_memory_tools_queue.py`, and `test_a_new_fact_leaves_the_block_of_a_chat_as_it_was`, `test_a_fact_that_newer_ones_push_out_still_counts_as_saved`, and `test_a_fact_that_is_forgotten_or_changed_leaves_the_block` in `tests/unit/core/test_memory_snapshot.py`.
