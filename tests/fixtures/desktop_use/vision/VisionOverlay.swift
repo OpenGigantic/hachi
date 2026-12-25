@@ -971,6 +971,9 @@ final class VisionOverlayHUD {
         currentState = state
         orbView?.orbState = state
         glassView?.orbState = state
+        // Keep the floating orb click-through while Hachi is executing so Quartz clicks
+        // underneath the orb always reach the target application window.
+        orbPanel?.ignoresMouseEvents = (state == .thinking || state == .acting || state == .speaking)
         if let caption {
             orbView?.caption = caption
         }

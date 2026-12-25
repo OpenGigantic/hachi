@@ -232,6 +232,10 @@ func isPointOccluded(windowID: CGWindowID, desktopPoint: CGPoint, margin: CGFloa
         if owner == "Window Server" && (name == "StatusIndicator" || name == "Cursor") {
             continue
         }
+        // Skip sibling Hachi Desktop Helper overlay/orb processes (e.g. --speech-pipe orb).
+        if owner == "Hachi Desktop Helper" {
+            continue
+        }
         guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary else {
             continue
         }

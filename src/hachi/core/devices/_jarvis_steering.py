@@ -51,12 +51,55 @@ _MECHANICAL_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_URL_PAREN_RE = re.compile(r"\(\s*(?:https?://)?[a-z0-9.-]+\.[a-z]{2,}(?:/[^\s)]*)?\s*\)", re.I)
+_BARE_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_MD_SYNTAX_RE = re.compile(r"[`*_#>]+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
 def is_natural_narration(text: str) -> bool:
     """Return True when ``text`` sounds like a calm human milestone rather than tool gibberish."""
     cleaned = " ".join(text.split()).strip()
     if len(cleaned) < 4:
         return False
     return not any(pattern.search(cleaned) for pattern in _MECHANICAL_PATTERNS)
+
+
+def summarize_spoken_reply(
+    reply: str,
+    *,
+    max_chars: int = 240,
+    fallback: str = "Task complete, sir.",
+) -> str:
+    """Convert an agent Markdown reply into a crisp 1-2 sentence spoken Jarvis response."""
+    raw = reply.replace("[INCOMPLETE]", "").strip()
+    if not raw:
+        return fallback
+    lines: list[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip().lstrip("-•*").strip()
+        if not stripped:
+            if lines:
+                break
+            continue
+        lines.append(stripped)
+    text = " ".join(lines)
+    text = _MARKDOWN_LINK_RE.sub(r"\1", text)
+    text = _URL_PAREN_RE.sub("", text)
+    text = _BARE_URL_RE.sub("", text)
+    text = _MD_SYNTAX_RE.sub("", text)
+    text = re.sub(r"\s+([,.;:!?])", r"\1", " ".join(text.split())).strip()
+    if not text:
+        return fallback
+    sentences = _SENTENCE_SPLIT_RE.split(text)
+    chosen = sentences[0]
+    if len(sentences) > 1 and len(chosen) + 1 + len(sentences[1]) <= max_chars:
+        chosen = f"{chosen} {sentences[1]}"
+    if len(chosen) > max_chars:
+        clipped = chosen[:max_chars].rsplit(" ", 1)[0].rstrip(",;:-")
+        return f"{clipped}." if clipped else fallback
+    return chosen
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +185,10 @@ class JarvisSteeringCoordinator:
             return False
         if not priority and (now - self._last_narration_ts) < self._policy.min_interval_seconds:
             return False
-        trimmed = cleaned[: self._policy.max_spoken_chars]
+        limit = (
+            max(self._policy.max_spoken_chars, 260) if priority else self._policy.max_spoken_chars
+        )
+        trimmed = cleaned[:limit]
         queued = self._companion.speak_inline(trimmed, caption=(caption or trimmed)[:72])
         if queued:
             self._last_narration_ts = now

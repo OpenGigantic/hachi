@@ -47,6 +47,7 @@ from hachi.core.devices import (
     recommend_reasoning_effort,
     resolve_desktop_helper_path,
     set_desktop_overlay_state,
+    summarize_spoken_reply,
     uninstall_jarvis_bundle,
 )
 from hachi.core.llm import BaseLLMClient, CostTracker, Message, create_llm_client
@@ -243,7 +244,8 @@ def _execute_desktop_goal(
     started = time.perf_counter()
     reply = loop.run(max_iterations=req.max_turns)
     elapsed = time.perf_counter() - started
-    coordinator.narrate_milestone("Task complete, sir.", caption="Done", priority=True)
+    spoken_summary = summarize_spoken_reply(reply)
+    coordinator.narrate_milestone(spoken_summary, caption=spoken_summary[:72], priority=True)
     set_desktop_overlay_state(session, state="idle", caption="Done")
     loop.shutdown()
     failed = sum(1 for r in sink.receipts if r.effect_status != "succeeded")

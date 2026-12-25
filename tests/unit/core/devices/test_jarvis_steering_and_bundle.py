@@ -26,6 +26,7 @@ from hachi.core.devices import (
     install_jarvis_bundle,
     is_natural_narration,
     read_jarvis_bundle_manifest,
+    summarize_spoken_reply,
     uninstall_jarvis_bundle,
 )
 
@@ -173,6 +174,20 @@ class TestJarvisSteeringCoordinator:
         assert ("heard", "Listening...") in overlay_events
         assert ("heard", "open YouTube") in overlay_events
         assert ("thinking", "open YouTube and play music") in overlay_events
+
+    def test_summarize_spoken_reply_strips_markdown_and_keeps_answer(self) -> None:
+        reply = (
+            "You have **14,342.67 credits left** on Sarvam API (indus.sarvam.ai), "
+            "shown on the Billing page. Your account is on the pay-as-you-go plan.\n\n"
+            "- Extra bullet that should not be read aloud"
+        )
+        spoken = summarize_spoken_reply(reply)
+        assert "**" not in spoken
+        assert "indus.sarvam.ai" not in spoken
+        assert "14,342.67 credits left" in spoken
+        assert "Extra bullet" not in spoken
+        assert summarize_spoken_reply("") == "Task complete, sir."
+        assert summarize_spoken_reply("What should I look for?") == "What should I look for?"
 
 
 class TestJarvisOptionalBundle:
