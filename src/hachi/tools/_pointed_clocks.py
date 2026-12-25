@@ -39,6 +39,10 @@ _BESIDE_THEM = frozenset(
     "shift schicht work arbeit arbeits kerja train zug actual planned scheduled expected estimated "  # noqa: SIM905
     "ist soll plan geplant tatsächlich rencana jadwal real prevista effettivo prévu réel".split()
 )
+_CAN_BE_A_TIME_HERE = (
+    "number, or times such as '{example}'; as numbers, they have no zero at the end, and "
+    "to_number({name}, 'h:mm') gives the hours"
+)
 _QUARTERS = frozenset((0, 15, 30, 45))
 _ODD_QUARTERS = frozenset((15, 45))  # Half an hour is also 7.50, and 7.30 can be any number.
 _LEAST_CELLS = 2
@@ -61,6 +65,7 @@ class PointedClockFinder:
         latest: The latest hour.
         example: The first time that would be wrong as a number: with minutes, and without a word.
         with_word: The first time with a word.
+        with_zero: The first one with a zero at the end that a number loses, such as ``7.30``.
         is_padded: Whether each hour has two digits.
         has_zero: Whether one begins with a zero.
     """
@@ -75,6 +80,7 @@ class PointedClockFinder:
     latest: int = 0
     example: str = ""
     with_word: str = ""
+    with_zero: str = ""
     is_padded: bool = True
     has_zero: bool = False
 
@@ -96,11 +102,20 @@ class PointedClockFinder:
             self.cells += 1
             self.signs.add(found["sign"])
             is_number = found["sign"] == "." and not found["word"]
-            if not self.example and is_number and int(found["minute"]):
-                self.example = cell
+            if is_number and int(found["minute"]):
+                self.example = self.example or cell
+                self.with_zero = self.with_zero or (cell if cell.endswith("0") else "")
             self.minutes.add(int(found["minute"]))
             self.is_padded &= len(found["hour"]) > 1
             self.has_zero |= found["hour"].startswith("0") and len(found["hour"]) > 1
+
+    def describe(self, name: str) -> str:
+        """Return what a question has to know about a column of numbers that can be times.
+
+        Args:
+            name: The column, as a question has to write it.
+        """
+        return _CAN_BE_A_TIME_HERE.format(name=name, example=self.with_zero or self.example)
 
     def fits(self, name: str, *, is_in_a_span: bool = False) -> bool:
         """Return whether the name and the cells allow that these are times of day.

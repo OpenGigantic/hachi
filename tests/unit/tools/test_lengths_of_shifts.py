@@ -87,3 +87,17 @@ def test_the_first_hour_of_a_group_is_no_text(ask: Ask, time: str) -> None:
 
     assert f"Write the number without quotes, which is 7.5 for '{time}'" in refused
     assert ask(_RACE, earliest.format("7.5")) == "Ann"
+
+
+def test_the_description_says_that_these_can_be_times(ask: Ask) -> None:
+    """The answer has 18.3 for 18.30, and nothing told what that is."""
+    described = ask(_SHOP, "SELECT no_such_column FROM data")
+
+    assert "Bis (number, or times such as '18.30'; as numbers, they have no zero" in described
+    assert "to_number(Bis, 'h:mm') gives the hours)" in described
+
+
+def test_a_price_has_no_such_description(ask: Ask) -> None:
+    prices = "item;price\nTea;18.30\nMilk;7.45\nPie;9.15\n"
+
+    assert "price (number)" in ask(prices, "SELECT no_such_column FROM data")

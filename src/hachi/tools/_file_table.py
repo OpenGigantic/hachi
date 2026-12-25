@@ -301,7 +301,8 @@ class Column:
             return f"{name} (dates; to sort, compare, or calculate use {use})"
         if self.is_number or (self.is_code and self.dotted.example):
             codes = f"codes such as {self.dotted.example!r}, sorted by their parts"
-            return f"{name} ({'number' if self.is_number else codes})"
+            number = self.clocks.describe(name) if self.has_pointed_clocks else "number"
+            return f"{name} ({number if self.is_number else codes})"
         if self.is_amount:
             return f"{name} (amounts, sorted by their value; to calculate use {self.advise()})"
         if self.numbers and not self.is_code:

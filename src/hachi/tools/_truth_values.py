@@ -27,6 +27,7 @@ _IS_A_TEXT = (
     "{name} = {yes}. To count these rows, use SUM({name} = {yes})."
 )
 _NOT_CODE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_BETWEEN = re.compile(r"\bbetween\b(?:(?!\b(?:between|and)\b).)*\band\b", re.IGNORECASE | re.DOTALL)
 _SEE = "_see_truth"
 _DIGIT = re.compile(r"[0-9]")
 _YES = frozenset({"true", "yes", "y", "t", "x", "ja", "oui", "si", "s\u00ed", "sim", "да", "tak"})
@@ -40,6 +41,7 @@ _IS_BARE = (
     r"\b(?:where|and|or|not|when|on|having)[\s(]*{name}\s*(?:\)\s*,|[\s)]*(?:$|;|\b(?:and|or|group|"
     r"order|limit|then|union|except|intersect|window|select|as)\b))"
     r"|\b(?:sum|avg|total)\s*\(\s*{name}\s*\)|\biif\s*\(\s*{name}\s*,"
+    r"|\b(?:where|and|or|not|on|having)\s+{name}\s*\)"  # An inner question ends there.
 )
 
 
@@ -139,8 +141,12 @@ def _advise(name: str, texts: list[str], known: Collection[str] = ()) -> str:
 
 
 def _leave_out_texts(sql: str) -> str:
-    """Return a question of the same length, with only quotes for its texts and comments."""
-    return _NOT_CODE.sub(lambda found: "'" * len(found[0]), sql)
+    """Return a question of the same length, with only quotes for its texts and comments.
+
+    The ``AND`` of a ``BETWEEN`` is left out, too, because a value is behind it.
+    """
+    code = _NOT_CODE.sub(lambda found: "'" * len(found[0]), sql)
+    return _BETWEEN.sub(lambda found: found[0][: -len("and")] + "   ", code)
 
 
 def _find_calculated(sql: str) -> set[str]:

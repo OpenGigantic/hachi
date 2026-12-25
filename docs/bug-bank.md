@@ -10529,3 +10529,23 @@ The agent pays far more attention to a comment beside the function than to a doc
   If a number is still minutes in one and hours in the other, the question is refused with a reason.
 - Avoid: What a cell means depends on its column, so don't look it up by its text alone.
 - Locked by: `tests/unit/tools/test_plain_numbers_in_two_columns.py`.
+
+### BB-995: The share of the tasks that are done was 0 percent
+
+- Symptom: `SELECT (SELECT COUNT(*) FROM data WHERE done) * 100.0 / COUNT(*) FROM data` gave 0 without a word, if `done` has the texts TRUE and FALSE.
+  Without the outer question, Hachi says how to compare the text.
+- Root cause: The pattern for a bare condition knows what can follow on it, such as `GROUP BY`.
+  A closing bracket with a calculation or a `FROM` behind it was missing.
+- Fix: A bracket that closes right behind the name ends the condition, whatever follows.
+  The `AND` of a `BETWEEN` isn't the beginning of a condition anymore.
+- Avoid: Put each new pattern for a question also into an inner one, with a calculation behind it.
+- Locked by: `tests/unit/tools/test_truth_in_an_inner_question.py`.
+
+### BB-996: A shift that ends at 18.30 ended at 18.3
+
+- Symptom: `SELECT Beginn, Ende FROM data` shows 9 and 18.3 for the cells `9.00` and `18.30`, and nothing said that these can be times.
+- Root cause: The columns stay numbers since BB-959, because the same cells can be prices.
+  Their description was only "number".
+- Fix: The description of such a column names a time as it is in the file, and how to get hours.
+- Avoid: If Hachi can't tell what a value means, say so where the value is described, and not only when a question goes wrong.
+- Locked by: `test_the_description_says_that_these_can_be_times` in `tests/unit/tools/test_lengths_of_shifts.py`.

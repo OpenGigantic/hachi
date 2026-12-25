@@ -718,3 +718,4 @@ tests/unit/tools/test_codes_without_separators.py,Files & Workspace
 tests/unit/tools/test_advice_for_spellings.py,Files & Workspace
 tests/unit/tools/test_exchange_rates.py,Files & Workspace
 tests/unit/tools/test_plain_numbers_in_two_columns.py,Files & Workspace
+tests/unit/tools/test_truth_in_an_inner_question.py,Files & Workspace
