@@ -26,6 +26,7 @@ _NAMES_A_CLOCK = re.compile(  # What makes 7.30 a time, and not a number.
     r"|\.(?P<past>[0-5][0-9])(?P<half>\s?[ap]\.?m\.?))",
     re.IGNORECASE,
 )
+_HAS_A_POINT = re.compile(r"([0-9]{1,3})(?:\.([0-5][0-9]))?(?:\s?(?:h|hrs|hs))?", re.IGNORECASE)
 _HOURS_WITH_MINUTES = re.compile(r"([-\u2212]?)([0-9]{1,3})\s?[hH]\s?([0-5][0-9])")  # 8h30
 _PART = re.compile(r"([0-9]{1,9}(?:\.[0-9]{1,6})?)\s?([^\W\d_]+)")
 _PARTS = re.compile(rf"(?P<minus>[-\u2212]?)(?P<parts>{_PART.pattern}(?:,?\s?{_PART.pattern})+)")
@@ -72,7 +73,10 @@ def convert_clock(cell: str, form: str) -> float | None:
         form: ``h:mm`` for the hours in it, or ``m:ss`` for the minutes. It only says what a time
             with two parts means, because ``1:02:45`` always begins with the hours.
     """
-    whole = read_whole(cell.strip())
+    text = cell.strip()
+    if pointed := _HAS_A_POINT.fullmatch(text):
+        text = f"{pointed[1]}:{pointed[2] or '00'}"
+    whole = read_whole(text)
     if whole is None or whole.unit:
         return None
     return whole.number * (1 if whole.is_open or form == HOURS_FIRST else 60)

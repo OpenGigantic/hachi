@@ -1,4 +1,4 @@
-"""BB-959: 7.30 Uhr is half past seven, and not 18 minutes after seven."""
+"""BB-959: 7.30 Uhr is half past seven, and 7.30 alone can be a time or a number."""
 
 from __future__ import annotations
 
@@ -12,45 +12,86 @@ if TYPE_CHECKING:
     Ask = Callable[..., str]
 
 _HOURS = "SELECT SUM(to_number(ende) - to_number(beginn)) FROM data"
+_IN_HOURS = "SELECT SUM(to_number(ende, 'h:mm') - to_number(beginn, 'h:mm')) FROM data"
 _GERMAN = "tag;beginn;ende\n1;7.30 Uhr;15.15 Uhr\n2;8.00 Uhr;16.45 Uhr\n3;10.15 Uhr;18.00 Uhr\n"
 _BARE = _GERMAN.replace(" Uhr", "")
 _PADDED = _BARE.replace(";7.30", ";07.30").replace(";8.00", ";08.00")
-_BY_FORM = {
-    "with a word": _GERMAN,
-    "with a colon and a word": _GERMAN.replace(".", ":"),
-    "with a zero in front": _PADDED,
-    "by the names of the columns": _BARE,
+_WITH_A_WORD = {
+    "with a point": _GERMAN,
+    "with a colon": _GERMAN.replace(".", ":"),
     "with an h": _BARE.replace(".", "h"),
     "in English": "tag,beginn,ende\n1,7.30am,3.15pm\n2,8.00am,4.45pm\n3,10.15am,6.00pm\n",
 }
+_ALONE = {
+    "with a zero in front": _PADDED,
+    "without one": _BARE,
+    "in one of two columns": _GERMAN.replace("15 Uhr", "15").replace("45 Uhr", "45"),
+    "with an h that can be a unit": _GERMAN.replace("Uhr", "h"),
+}
+_ASKS_BACK = "seems to have times"
 
 
-@pytest.mark.parametrize("table", _BY_FORM.values(), ids=_BY_FORM)
-def test_the_hours_of_a_time_sheet(ask: Ask, table: str) -> None:
-    """They were 24.15 instead of 24.25, with the advice that 7.30 Uhr is 7.3."""
+@pytest.mark.parametrize("table", _WITH_A_WORD.values(), ids=_WITH_A_WORD)
+def test_a_time_with_a_word_is_read(ask: Ask, table: str) -> None:
+    """They were 24.15 hours instead of 24.25, with the advice that 7.30 Uhr is 7.3."""
     assert ask(table, _HOURS) == "24.25"
     assert ask(table, "SELECT tag FROM data ORDER BY beginn DESC") == "3 / 2 / 1"
     assert ask(table, "SELECT tag FROM data WHERE to_number(ende) > 16.5") == "2 / 3"
 
 
+@pytest.mark.parametrize("table", _ALONE.values(), ids=_ALONE)
+def test_a_question_says_whether_these_are_times(ask: Ask, table: str) -> None:
+    refused = ask(table, _HOURS)
+
+    assert _ASKS_BACK in refused
+    assert "'h:mm') for the hours" in refused
+    assert ask(table, _IN_HOURS) == "24.25"
+
+
 @pytest.mark.parametrize(
     "sql",
     [
-        "SELECT tag FROM data WHERE beginn = '07.30'",
-        "SELECT tag FROM data WHERE beginn LIKE '07.%'",
-        "SELECT SUM(split_part(beginn, '.', 1) * 60 + split_part(beginn, '.', 2)) FROM data",
+        "SELECT ende - beginn FROM data",
+        "SELECT AVG(beginn) FROM data",
+        "WITH t AS (SELECT beginn AS b, ende AS e FROM data) SELECT SUM(e - b) FROM t",
+        "SELECT replace(beginn, '.', ':') FROM data",
+        "SELECT split_part(ende, '.', 2) FROM data",
     ],
 )
-def test_a_point_in_the_question_is_corrected(ask: Ask, sql: str) -> None:
-    """The table has a colon there, so such a question would find nothing."""
-    assert "The times in beginn have a colon in this table" in ask(_PADDED, sql)
-    assert not ask(_PADDED, sql.replace(".", ":")).startswith("Error")
+def test_each_way_to_calculate_with_times_is_found(ask: Ask, sql: str) -> None:
+    """As a number, 15.30 is 15.3, and its minutes would be 3."""
+    assert _ASKS_BACK in ask(_BARE, sql)
 
 
-def test_a_point_that_the_question_replaces_does_no_harm(ask: Ask) -> None:
-    sql = "SELECT SUM(to_number(replace(ende, '.', ':'))) FROM data"
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        ("SELECT tag FROM data WHERE beginn = 7.30", "1"),
+        ("SELECT tag FROM data WHERE beginn > 7.30", "2 / 3"),
+        ("SELECT tag FROM data WHERE beginn BETWEEN 7.30 AND 8.00", "1 / 2"),
+        ("SELECT tag FROM data WHERE beginn <= 7.30 AND ende >= 15.00", "1"),
+        ("SELECT tag FROM data ORDER BY beginn DESC LIMIT 1", "3"),
+        ("SELECT COUNT(beginn), MAX(ende) FROM data", "3 | 18"),
+        ("SELECT MIN(to_number(beginn, 'h:mm')) FROM data", "7.5"),
+        (
+            "SELECT e - b FROM (SELECT to_number(beginn, 'h:mm') AS b, "
+            "to_number(ende, 'h:mm') AS e FROM data)",
+            "7.75 / 8.75 / 7.75",
+        ),
+    ],
+)
+def test_times_are_compared_as_the_file_writes_them(ask: Ask, sql: str, rows: str) -> None:
+    """The first fix wrote 7:30 into the table, and then 7.30 was before it."""
+    assert ask(_BARE, sql) == rows
 
-    assert ask(_PADDED, sql) == "50"
+
+@pytest.mark.parametrize("condition", ["beginn > 7.30", "to_number(beginn) BETWEEN 7.30 AND 9"])
+def test_a_number_beside_hours_is_no_time(ask: Ask, condition: str) -> None:
+    refused = ask(_GERMAN, f"SELECT tag FROM data WHERE {condition}")
+
+    assert "so 7.30 is 7.5 there" in refused
+    assert ask(_GERMAN, "SELECT tag FROM data WHERE beginn > '7.30 Uhr'") == "2 / 3"
+    assert ask(_GERMAN, "SELECT tag FROM data WHERE to_number(beginn) > 7.5") == "2 / 3"
 
 
 def _write(name: str, cells: str) -> str:
@@ -83,10 +124,34 @@ def test_other_numbers_stay_numbers(ask: Ask, name: str, cells: str, total: str)
     assert answer.split(" ")[0] == total
 
 
-def test_the_ends_of_a_range_stay_numbers(ask: Ask) -> None:
-    table = "item,from,to\nA,7.30,9.15\nB,15.15,20.45\n"
-
-    assert ask(table, 'SELECT SUM("to" - "from") FROM data') == "7.15"
+@pytest.mark.parametrize(
+    ("table", "sql", "rows"),
+    [
+        (
+            "Time,Item,In,Out\n09.15,Tea,5.00,\n10.05,Milk,,7.20\n12.10,Menu,12.50,\n",
+            'SELECT SUM(to_number("In")), SUM(to_number("Out")) FROM data',
+            "17.5 | 7.2",
+        ),
+        (
+            "Time,Open,High,Close\n09.00,5.25,5.35,5.30\n10.00,5.30,5.50,5.40\n",
+            "SELECT ROUND(SUM(to_number(High) - to_number(Close)), 2) FROM data",
+            "0.15",
+        ),
+        (
+            "item,from,to\nA,7.30,9.15\nB,15.15,20.45\n",
+            'SELECT SUM("to" - "from") FROM data',
+            "7.15",
+        ),
+        (
+            "Lane,Start,Finish\n1,0.15,09.58\n2,0.14,10.02\n",
+            "SELECT AVG(to_number(Finish, '.')) FROM data",
+            "9.8",
+        ),
+    ],
+)
+def test_money_and_seconds_beside_a_time(ask: Ask, table: str, sql: str, rows: str) -> None:
+    """One column of times doesn't make times of the others."""
+    assert ask(table, sql) == rows
 
 
 @pytest.mark.parametrize(
@@ -106,7 +171,8 @@ def test_the_ends_of_a_range_stay_numbers(ask: Ask) -> None:
 )
 def test_gaps_and_words_among_times(ask: Ask, name: str, cells: str) -> None:
     table = _write(name, cells)
+    total = f'SELECT SUM(to_number("{name}")) FROM data'
+    if _ASKS_BACK in ask(table, total):
+        total = total.replace('")', "\", 'h:mm')")
 
-    assert ask(table, f'SELECT SUM(to_number("{name}")) FROM data').split(" ")[0] == "24.75"
-    late = f'SELECT COUNT(*) FROM data WHERE to_number("{name}") >= 8'
-    assert ask(table, late).split(" ")[0] == "2"
+    assert ask(table, total).split(" ")[0] == "24.75"

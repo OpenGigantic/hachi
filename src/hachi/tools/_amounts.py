@@ -328,6 +328,8 @@ class AmountReader:
             ValueError: If it can be read in two ways, if amounts with different units would
                 count as equal, or if *way* is neither a sign nor a unit.
         """
+        if isinstance(value, (int, float)) and way in (HOURS_FIRST, MINUTES_FIRST):
+            value = f"{value:.2f}"  # 7.3 was 7.30 in the file.
         if not isinstance(value, str):
             return None if isinstance(value, bytes) else value
         text = value.strip()

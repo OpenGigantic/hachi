@@ -10114,12 +10114,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   `7:30 Uhr` and `7h30` had no number at all.
 - Root cause: A time was only known with a colon, and anything else with a point was a number.
 - Fix: `7.30 Uhr`, `7.30am`, `7:30 Uhr`, and `7h30` are read as times.
-  `07.30` and `7.30` alone get a colon in the table if the name of the column speaks for times of day, such as `Beginn`, and its cells do so, too: by a zero in front, a colon in others, or only quarters of an hour in two such columns.
-  A question that looks for the point is sent back.
+  `07.30` and `7.30` alone stay the numbers that the file has, so comparisons and the order are right.
+  If the name of the column and its cells speak for times of day, a question that calculates with them is asked which of the two is meant: `to_number(beginn, 'h:mm')` or `to_number(beginn, '.')`.
   The first version of this fix took one sign as enough, and turned `7.50 h`, prices below `open`, and seconds below `time` into times.
-- Avoid: Before a fix reads a value in a new way, collect the values that look the same and mean something else.
+  The second one asked for more signs, but still wrote `7:30` into the table: `beginn > 7.30` compared it with 7.5, and only one of two columns could have become times.
+- Avoid: Don't change a value that can mean two things.
+  Keep it as it is, and ask back only where the answer depends on it, with a way out for each meaning.
+  Before a fix reads a value in a new way, collect the values that look the same and mean something else.
   A comparison on files without them shows no harm, and proves nothing.
-- Locked by: `test_the_hours_of_a_time_sheet`, `test_a_point_in_the_question_is_corrected`, `test_a_point_that_the_question_replaces_does_no_harm`, `test_other_numbers_stay_numbers`, `test_the_ends_of_a_range_stay_numbers`, and `test_gaps_and_words_among_times` in `tests/unit/tools/test_pointed_clocks.py`.
+- Locked by: `test_a_time_with_a_word_is_read`, `test_a_question_says_whether_these_are_times`, `test_each_way_to_calculate_with_times_is_found`, `test_times_are_compared_as_the_file_writes_them`, `test_a_number_beside_hours_is_no_time`, `test_other_numbers_stay_numbers`, `test_money_and_seconds_beside_a_time`, and `test_gaps_and_words_among_times` in `tests/unit/tools/test_pointed_clocks.py`.
 
 ### BB-960: A join of two price lists only ended with "ask for less"
 

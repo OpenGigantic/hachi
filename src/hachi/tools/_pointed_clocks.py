@@ -1,8 +1,8 @@
 """Find columns of times that are written with a point, such as ``07.30`` below ``Beginn``.
 
-As a number, ``7.30`` is 18 minutes after 7. So such a time gets a colon in the table, which each
-function reads in the right way. Hours, prices, and seconds look the same, so a column stays one
-of numbers unless its name and its cells both speak for times of day.
+As a number, ``7.30`` is 18 minutes after 7. Hours, prices, and seconds look the same, so no rule
+can tell for certain. The table keeps the numbers of the file, and a question that calculates with
+them has to say which of the two they are.
 """
 
 from __future__ import annotations
@@ -22,9 +22,10 @@ _TIME = re.compile(
 _HAS_A_DIGIT = re.compile(r"[0-9]")
 _WORDS = re.compile(r"[^\W\d_]+")
 _BEGINS_OR_ENDS = frozenset(
-    "begin beginn begins start starts started anfang end ende ends ended finish schluss mulai "  # noqa: SIM905
-    "selesai inicio inizio debut début alku loppu slut slutt uhrzeit pukul abfahrt ankunft "
-    "departure arrival departs arrives salida llegada partenza arrivo départ arrivée".split()
+    "begin beginn begins start starts started anfang end ende ends ended finish stop stops "  # noqa: SIM905
+    "schluss mulai selesai inicio fin inizio fine debut début alku loppu slut slutt uhrzeit "
+    "pukul abfahrt ankunft departure arrival departs arrives salida llegada partenza arrivo "
+    "départ arrivée".split()
 )
 _CAN_BE_A_TIME = frozenset(
     "von bis from to until fra til dari sampai time zeit jam hora heure ora open opens close "  # noqa: SIM905
@@ -51,6 +52,7 @@ class PointedClockFinder:
         signs: The signs before the minutes.
         minutes: All different minutes.
         latest: The latest hour.
+        example: The first time that would be wrong as a number: with minutes, and without a word.
         is_padded: Whether each hour has two digits.
         has_zero: Whether one begins with a zero.
     """
@@ -63,6 +65,7 @@ class PointedClockFinder:
     signs: set[str] = field(default_factory=set)
     minutes: set[int] = field(default_factory=set)
     latest: int = 0
+    example: str = ""
     is_padded: bool = True
     has_zero: bool = False
 
@@ -82,6 +85,9 @@ class PointedClockFinder:
         if found["minute"]:
             self.cells += 1
             self.signs.add(found["sign"])
+            is_number = found["sign"] == "." and not found["word"]
+            if not self.example and is_number and int(found["minute"]):
+                self.example = cell
             self.minutes.add(int(found["minute"]))
             self.is_padded &= len(found["hour"]) > 1
             self.has_zero |= found["hour"].startswith("0") and len(found["hour"]) > 1
@@ -89,12 +95,12 @@ class PointedClockFinder:
     def fits(self, name: str) -> bool:
         """Return whether the name and the cells allow that these are times of day."""
         words = set(_WORDS.findall(name.lower()))
-        if not self.can_be or "." not in self.signs or self.texts >= self.cells:
+        if not (self.can_be and self.signs) or self.texts >= self.cells:
             return False
         if self.cells < _LEAST_CELLS or words - _BEGINS_OR_ENDS - _CAN_BE_A_TIME - _BESIDE_THEM:
             return False
-        has_round_minutes = all(minute % 5 == 0 for minute in self.minutes)
-        return bool(words & _BEGINS_OR_ENDS or (words & _CAN_BE_A_TIME and has_round_minutes))
+        can_be = words & _CAN_BE_A_TIME and self.minutes <= _QUARTERS  # From and to have prices.
+        return bool(words & _BEGINS_OR_ENDS or can_be)
 
     @property
     def is_certain(self) -> bool:
@@ -120,14 +126,9 @@ def find_pointed_clocks(names: Sequence[str], finders: Sequence[PointedClockFind
         finders: What looked at the cells of each one.
     """
     pairs = enumerate(zip(names, finders, strict=True))
-    fitting = {place: finder for place, (name, finder) in pairs if finder.fits(name)}
-    if any(finder.is_certain for finder in fitting.values()):
-        return list(fitting)
-    quarters = {place: each for place, each in fitting.items() if each.has_only_quarters}
-    is_enough = sum(each.cells for each in quarters.values()) >= _LEAST_CELLS_OF_TWO
-    return list(quarters) if is_enough and len(quarters) > 1 else []
-
-
-def write_with_colon(cell: str) -> str:
-    """Return ``7.30 Uhr`` as ``7:30 Uhr``, and any other text as it is."""
-    return cell.replace(".", ":", 1) if _TIME.fullmatch(cell) else cell
+    found = {place: finder for place, (name, finder) in pairs if finder.fits(name)}
+    if not any(finder.is_certain for finder in found.values()):
+        found = {place: each for place, each in found.items() if each.has_only_quarters}
+        is_enough = sum(each.cells for each in found.values()) >= _LEAST_CELLS_OF_TWO
+        found = found if is_enough and len(found) > 1 else {}
+    return [place for place, finder in found.items() if finder.example]

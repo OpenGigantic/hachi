@@ -11,7 +11,8 @@ from hachi.tools._amount_conditions import (
     write_pattern,
 )
 from hachi.tools._amount_questions import find_wrong_amounts
-from hachi.tools._file_table import quote, show_name
+from hachi.tools._clock_questions import find_clock_as_number, find_time_without_quotes
+from hachi.tools._file_table import quote
 from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
 from hachi.tools._quoted_texts import read_quoted_texts
@@ -53,10 +54,6 @@ _NOT_IN_QUOTES = (
     "{name} has codes such as {code!r}, and for SQLite, {number} without quotes is a number, in "
     "which 1.1 and 1.10 are the same. Write it as a text: '{number}'."
 )
-_HAS_A_COLON = (
-    "The times in {name} have a colon in this table, such as '07:30' for 07.30, so {text!r} "
-    "isn't in them. Write ':' there, or use to_number({name}) for the hours, which is 7.5 for it."
-)
 _TAKES_MODIFIERS = frozenset({"date", "time", "datetime", "julianday", "unixepoch"})
 _IN_PLACE_OF_A_CAST = {"DATE": "date(to_date(...))", "TIME": "time(to_date(...))"}
 _NOT_NAMES = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
@@ -88,7 +85,8 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     reads_lines = LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
     mistake = mistake or _find_other_unit(finding) or find_truth_value(db, finding)
-    mistake = mistake or _find_code_without_quotes(finding) or _find_point_in_a_time(finding)
+    mistake = mistake or _find_code_without_quotes(finding)
+    mistake = mistake or find_clock_as_number(finding) or find_time_without_quotes(finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
     mistake = mistake or find_cut_clock(finding.sql, columns)
@@ -121,16 +119,6 @@ def _find_other_unit(finding: Finding) -> str:
         name = finding.amounts.find_name(each.text) if each.function == "unit_of" else ""
         if name and name != each.text:
             return _OTHER_NAME.format(name=name, text=each.text)
-    return ""
-
-
-def _find_point_in_a_time(finding: Finding) -> str:
-    """Return what to change if a question looks for the point of ``07.30``, which is ``07:30``."""
-    columns = [column for table in finding.used_tables for column in table.columns]
-    names = {column.name.lower(): column.name for column in columns if column.has_pointed_clocks}
-    for each in read_quoted_texts(finding.sql) if names else ():
-        if each.name in names and "." in each.text and each.inside != "replace":
-            return _HAS_A_COLON.format(name=show_name(names[each.name]), text=each.text)
     return ""
 
 
