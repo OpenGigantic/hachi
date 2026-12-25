@@ -212,7 +212,7 @@ final class HachiUtteranceController {
         externalState = newState
         if isGatedState(newState) && !pttActive {
             resetAccumulator(notifyIdle: false)
-        } else if wasGated && newState == .idle {
+        } else if wasGated && !isGatedState(newState) {
             ignoreUntil = Date().addingTimeInterval(config.echoTailSeconds)
         }
         onStateChange(newState, caption)
@@ -243,10 +243,10 @@ final class HachiUtteranceController {
             flushUtterance()
             return
         }
-        // Short tail grace lets Apple SpeechAnalyzer deliver the final spoken word.
+        // Tail grace lets Apple SpeechAnalyzer flush the final spoken words after key release.
         pttReleaseTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(280))
+                try await Task.sleep(for: .milliseconds(700))
             } catch {
                 return
             }

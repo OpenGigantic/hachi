@@ -122,7 +122,11 @@ func makeDisplayFilter(displayID: CGDirectDisplayID) async throws -> (SCDisplay,
         throw CaptureError.windowNotFound
     }
     let selfPID = getpid()
-    let excludedApps = content.applications.filter { $0.processID == selfPID }
+    let excludedApps = content.applications.filter {
+        $0.processID == selfPID
+            || $0.bundleIdentifier == "org.opengigantic.hachi.desktop-vision"
+            || $0.applicationName == "Hachi Desktop Helper"
+    }
     let filter = SCContentFilter(
         display: display,
         excludingApplications: excludedApps,

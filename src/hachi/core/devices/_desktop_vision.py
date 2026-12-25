@@ -482,7 +482,10 @@ class DesktopVisionSession:
                 ),
                 detail="Desktop session was stopped. Start a new session to act again.",
             )
-        if self._actions_attempted >= self._config.scope.max_actions:
+        if (
+            self._config.scope.max_actions > 0
+            and self._actions_attempted >= self._config.scope.max_actions
+        ):
             return self._deny_and_raise(
                 spec,
                 outcome=DesktopReceiptOutcome(

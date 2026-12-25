@@ -47,6 +47,7 @@ from hachi.core.devices import (
     recommend_reasoning_effort,
     resolve_desktop_helper_path,
     set_desktop_overlay_state,
+    summarize_spoken_reply,
     uninstall_jarvis_bundle,
 )
 from hachi.core.llm import BaseLLMClient, CostTracker, Message, create_llm_client
@@ -241,9 +242,11 @@ def _execute_desktop_goal(
         cost_tracker=CostTracker(),
     )
     started = time.perf_counter()
-    reply = loop.run(max_iterations=req.max_turns)
+    effective_max_turns = req.max_turns if req.max_turns > 0 else 10_000
+    reply = loop.run(max_iterations=effective_max_turns)
     elapsed = time.perf_counter() - started
-    coordinator.narrate_milestone("Task complete, sir.", caption="Done", priority=True)
+    spoken_summary = summarize_spoken_reply(reply)
+    coordinator.narrate_milestone(spoken_summary, caption=spoken_summary[:72], priority=True)
     set_desktop_overlay_state(session, state="idle", caption="Done")
     loop.shutdown()
     failed = sum(1 for r in sink.receipts if r.effect_status != "succeeded")
@@ -485,7 +488,12 @@ def desktop_run(
             "or 'steer' (Piper narration + live 'Jarvis, ...' wake-word steering)."
         ),
     ),
-    max_turns: int = typer.Option(14, "--max-turns", min=1, max=40, help="Maximum loop turns."),
+    max_turns: int = typer.Option(
+        0,
+        "--max-turns",
+        min=0,
+        help="Optional maximum loop turns (0 = unlimited).",
+    ),
 ) -> None:
     """Run one opt-in pure-vision macOS desktop automation goal with Jarvis."""
     jarvis_flag: bool | None = None if jarvis == "auto" else (jarvis != "off")
@@ -516,7 +524,12 @@ def desktop_listen(
         "--full-display/--window-only",
         help="Allow full-display capture including Menu Bar and Dock.",
     ),
-    max_turns: int = typer.Option(24, "--max-turns", min=1, max=40, help="Maximum loop turns."),
+    max_turns: int = typer.Option(
+        0,
+        "--max-turns",
+        min=0,
+        help="Optional maximum loop turns per dictated goal (0 = unlimited).",
+    ),
 ) -> None:
     """Stand by for Right-Option Push-to-Command dictation with live 'Jarvis' turn steering."""
     base_req = _validate_desktop_prerequisites(

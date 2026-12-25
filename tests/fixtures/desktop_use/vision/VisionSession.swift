@@ -232,6 +232,10 @@ func isPointOccluded(windowID: CGWindowID, desktopPoint: CGPoint, margin: CGFloa
         if owner == "Window Server" && (name == "StatusIndicator" || name == "Cursor") {
             continue
         }
+        // Skip sibling Hachi Desktop Helper overlay/orb processes (e.g. --speech-pipe orb).
+        if owner == "Hachi Desktop Helper" {
+            continue
+        }
         guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary else {
             continue
         }
@@ -376,6 +380,13 @@ final class VisionDesktopSession {
         self.executor.onSyntheticEvent = { [weak physicalMonitor] pt in
             physicalMonitor?.noteSyntheticEvent(at: pt)
         }
+        self.executor.onCursorStep = { [weak overlay] pt in
+            overlay?.moveJarvisCursor(toDesktopPoint: pt)
+        }
+    }
+
+    func restoreUserCursor() {
+        executor.restoreSavedUserCursor()
     }
 
     func startPhysicalMonitor() {
@@ -428,6 +439,7 @@ final class VisionDesktopSession {
         overlay.disable()
         physicalMonitor.stop()
         executor.releaseAll()
+        executor.restoreSavedUserCursor()
         if let stream = warmStream {
             await stream.stop()
             warmStream = nil
@@ -942,7 +954,7 @@ final class VisionDesktopSession {
            let livePatch = extractPatch(from: preDispatchFrame.image, centerX: cx, centerY: cy, radius: 18)
         {
             let diff = normalizedMeanAbsDiff(beforePatch, livePatch)
-            if diff > 0.06 {
+            if diff > 0.12 {
                 throw VisionRefusal.targetMoved
             }
         }

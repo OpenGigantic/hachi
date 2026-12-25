@@ -26,6 +26,7 @@ from hachi.core.devices import (
     install_jarvis_bundle,
     is_natural_narration,
     read_jarvis_bundle_manifest,
+    summarize_spoken_reply,
     uninstall_jarvis_bundle,
 )
 
@@ -168,11 +169,30 @@ class TestJarvisSteeringCoordinator:
         assert coord.await_push_to_command_goal() is None
         assert coord.await_push_to_command_goal() is None
         assert coord.await_push_to_command_goal() == "open YouTube and play music"
+        listener._events.append(AppleSpeechEvent(v=1, event="final", text="stale echo"))
         coord.close(keep_listener=True)
         assert listener.closed is False
+        assert listener._events == []
         assert ("heard", "Listening...") in overlay_events
         assert ("heard", "open YouTube") in overlay_events
         assert ("thinking", "open YouTube and play music") in overlay_events
+
+    def test_summarize_spoken_reply_strips_markdown_and_keeps_answer(self) -> None:
+        reply = (
+            "You have **14,342.67 credits left** on Sarvam API (indus.sarvam.ai), "
+            "shown on the Billing page. Your account is on the pay-as-you-go plan.\n\n"
+            "- Extra bullet that should not be read aloud"
+        )
+        spoken = summarize_spoken_reply(reply)
+        assert "**" not in spoken
+        assert "indus.sarvam.ai" not in spoken
+        assert "14,342.67 credits left" in spoken
+        assert "Extra bullet" not in spoken
+        assert summarize_spoken_reply("") == "Task complete, sir."
+        assert summarize_spoken_reply("What should I look for?") == "What should I look for?"
+        assert summarize_spoken_reply("[INCOMPLETE] Reached 35 iterations.") == (
+            "I ran out of steps, sir. Hold Right Option if you want me to continue."
+        )
 
 
 class TestJarvisOptionalBundle:
@@ -245,3 +265,19 @@ class TestJarvisOptionalBundle:
         res = runner.invoke(app, ["desktop", "listen", "--help"])
         assert res.exit_code == 0
         assert "Right-Option Push-to-Command" in res.stdout
+
+    def test_full_display_scope_with_empty_allowlist_approves_all_windows(self) -> None:
+        from hachi.core.devices import DesktopApprovalScope
+
+        unrestricted = DesktopApprovalScope(allow_full_display=True)
+        assert unrestricted.is_window_approved(owner="Codex", window_id=42) is True
+
+        scoped = DesktopApprovalScope(
+            approved_owners=frozenset({"Safari"}),
+            allow_full_display=True,
+        )
+        assert scoped.is_window_approved(owner="Codex", window_id=42) is False
+        assert scoped.is_window_approved(owner="Safari", window_id=42) is True
+
+        window_only = DesktopApprovalScope(allow_full_display=False)
+        assert window_only.is_window_approved(owner="Codex", window_id=42) is False
