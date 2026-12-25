@@ -27,6 +27,7 @@ Promote it to a numbered ADR only when the decision is large enough that people 
 | [0009](0009-store-memory-in-sqlite.md) | Store memory in SQLite, with the .og files as the source of truth | Accepted |
 | [0010](0010-remove-chromadb.md) | Remove ChromaDB without migrating its vaults | Accepted |
 | [0011](0011-action-receipts-verification-undo-worker-pack-v2.md) | Action receipts, verification, undo tokens, and worker pack v2 | Accepted |
+| [0012](0012-ship-rust-as-an-optional-wheel.md) | Build an optional native wheel | Proposed |
 
 > Statuses are point-in-time and may lag implementation.
 > Several of these designs have since shipped; the outcome of record for a shipped decision is its `DECISIONS.md` entry, not the ADR's `Status:` line.
