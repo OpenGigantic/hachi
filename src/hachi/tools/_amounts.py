@@ -12,7 +12,14 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
-from hachi.tools._parts_of_amounts import read_whole
+from hachi.tools._parts_of_amounts import (
+    HOURS_FIRST,
+    MINUTES_FIRST,
+    convert_clock,
+    describe_clock,
+    is_ratio,
+    read_whole,
+)
 from hachi.tools._units import Unit, find_currency, find_unit
 
 if TYPE_CHECKING:
@@ -158,7 +165,7 @@ def _has_comma(as_point: float, as_comma: float) -> bool:
 def _divides_thousands(cell: str, decimal: Sign | None) -> bool:
     """Return whether ``1.200`` is 1200, if *decimal* is before the decimals elsewhere."""
     as_point, as_comma = _read_both_ways(cell)
-    if decimal is None or as_point is None or as_comma is None:
+    if decimal is None or as_point is None or as_comma is None or as_point == as_comma:
         return False
     return _has_comma(as_point, as_comma) == (decimal == ".")
 
@@ -170,6 +177,9 @@ class AmountFinder:
     Attributes:
         others: How many texts are no amount that can be read.
         other: The first one of them.
+        has_ratios: Whether one of them is a ratio or a score, such as ``16:9``.
+        open_clock: The first time that can be hours or minutes, such as ``59:12``.
+        has_full_clocks: Whether it has others, such as ``1:02:45`` and ``9:30 AM``.
         only_point: How many can only be read with a point before the decimals.
         only_comma: How many can only be read with a comma there.
         with_comma: How many are like ``1,200``, which could be 1200 or 1.2.
@@ -185,6 +195,9 @@ class AmountFinder:
 
     others: int = 0
     other: str = ""
+    has_ratios: bool = False
+    open_clock: str = ""
+    has_full_clocks: bool = False
     only_point: int = 0
     only_comma: int = 0
     with_comma: int = 0
@@ -203,7 +216,11 @@ class AmountFinder:
         if as_point is None and as_comma is None:
             self.others += 1
             self.other = self.other or cell
+            self.has_ratios = self.has_ratios or is_ratio(cell)
             return
+        if (whole := read_whole(cell)) and not whole.unit:
+            self.has_full_clocks = self.has_full_clocks or not whole.is_open
+            self.open_clock = self.open_clock or (cell if whole.is_open else "")
         unit = find_unit_of(cell)
         self.units[unit] += 1
         self.has_codes = self.has_codes or (":" not in cell and bool(_CODE.match(cell)))
@@ -230,7 +247,13 @@ class AmountFinder:
         has_shares = any(unit.name == "%" for unit in self.known_units)
         is_known = not self.units[None] or (len(self.known_units) < 2 and not has_shares)
         can_compare = len({unit.kind for unit in self.known_units}) < 2 and is_known
+        is_clear = is_clear and not self.mixes_clocks
         return not self.others and not self.has_codes and can_compare and is_clear
+
+    @property
+    def mixes_clocks(self) -> bool:
+        """Whether it has ``1:02:45`` and ``59:12``, which is mostly less than an hour there."""
+        return bool(self.open_clock) and self.has_full_clocks
 
     @property
     def known_units(self) -> list[Unit]:
@@ -238,9 +261,10 @@ class AmountFinder:
         return [unit for unit, _ in self.units.most_common() if unit]
 
     @property
-    def names_rooms(self) -> bool:
-        """Whether 12 B is a room or a house in it. Beside 3 MB, a B is a byte."""
-        return [unit.name for unit in self.known_units] == ["B"]
+    def is_named_only(self) -> bool:
+        """Whether its amounts are names, such as the room 12 B, or a ratio, such as 21:15."""
+        # Beside 3 MB, a B is a byte.
+        return self.has_ratios or [unit.name for unit in self.known_units] == ["B"]
 
     @property
     def mixes_measures(self) -> bool:
@@ -322,6 +346,11 @@ class AmountReader:
         if self._known.setdefault(cell, value) != value:
             self._known[cell] = None
             self.has_conflicts = True
+
+    def leave_open(self, cell: str) -> None:
+        """Note that nothing tells whether ``59:12`` begins with hours or with minutes."""
+        if (whole := read_whole(cell)) and whole.is_open:
+            self._undecided.add(cell)
 
     def learn_units(self, name: str, units: Collection[Unit]) -> None:
         """Note which units a column has. Files that have a column in common add to it.
@@ -416,6 +445,8 @@ class AmountReader:
         elif decimal in (".", ","):
             number = read_amount(text, cast("Sign", decimal))
             self._note_unit(text)
+        elif decimal in (HOURS_FIRST, MINUTES_FIRST):
+            number = convert_clock(text, decimal)
         elif wanted := find_unit(str(decimal)):
             number = self._read_as(text, wanted)
         else:
@@ -445,7 +476,13 @@ class AmountReader:
 
     def _read_as(self, text: str, wanted: Unit) -> float | None:
         """Return the number that an amount has in another unit."""
-        number, unit = self._read(text, is_from_question=False), find_unit_of(text)
+        whole = read_whole(text)
+        if whole and whole.is_open and not self.find_mix(wanted):
+            self.mistake = f"{text!r} has no unit. Use {describe_clock('...', text)}."
+            return None
+        is_hours = whole and not (whole.unit or whole.is_open)
+        unit = find_unit("h") if is_hours else find_unit_of(text)
+        number = self._read(text, is_from_question=False)
         if number is None or unit == wanted:
             return number
         if unit is None:  # The other amounts say what it is, if they agree.
@@ -528,6 +565,8 @@ def describe_reading(name: str, amount: str, decimal: Sign | None, *, is_unclear
         decimal: The sign before its decimals, or None if the amounts don't tell.
         is_unclear: Whether *amount* could be two different numbers.
     """
+    if is_unclear and read_whole(amount):
+        return describe_clock(name, amount)
     shown = repr(amount[:_MOST_CHARS_SHOWN])
     as_point, as_comma = _read_both_ways(amount)
     if is_unclear and decimal is None and as_point is not None and as_comma is not None:

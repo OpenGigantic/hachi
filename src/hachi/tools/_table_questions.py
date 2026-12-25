@@ -26,6 +26,7 @@ from hachi.tools._file_table import (
 )
 from hachi.tools._line_questions import find_split_table, find_table_with
 from hachi.tools._misread_amounts import keeps_units_apart
+from hachi.tools._parts_of_amounts import find_cut_clock
 from hachi.tools._second_answer import find_lost_values
 from hachi.tools._unit_sums import find_mixed_sum, only_adds_up
 
@@ -250,6 +251,7 @@ def _find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
     mistake = mistake or find_mixed_sum(db, finding.sql, finding.amounts)
+    mistake = mistake or find_cut_clock(finding.sql, columns)
     if mistake := mistake or find_wrong_amounts(db, finding.sql, columns, finding.amounts):
         return mistake
     code = _NOT_NAMES.sub("''", finding.sql)
@@ -485,11 +487,13 @@ def _fill(db: sqlite3.Connection, table: Table, amounts: AmountReader) -> None:
 
 def _note_amounts(table: Table, amounts: AmountReader) -> Iterator[list[str | None]]:
     """Yield the cells of each row, and tell *amounts* how each column writes them."""
-    places = [(n, column.decimal) for n, column in enumerate(table.columns) if column.amount]
+    places = [(n, column) for n, column in enumerate(table.columns) if column.amount]
     for row in read_cells(table):
-        for place, decimal in places:
-            if cell := row[place]:
-                amounts.learn(cell, decimal)
+        for place, column in places:
+            if (cell := row[place]) and column.writing.mixes_clocks:
+                amounts.leave_open(cell)
+            elif cell:
+                amounts.learn(cell, column.decimal)
         yield row
 
 

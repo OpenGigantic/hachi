@@ -15,6 +15,7 @@ import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import zip_longest
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,7 @@ from hachi.tools._amount_conditions import asks_for_words, write_pattern
 from hachi.tools._amounts import is_amount
 from hachi.tools._column_uses import find_meanings, find_uses
 from hachi.tools._file_table import choose_kind, quote, show_name
+from hachi.tools._parts_of_amounts import read_whole
 from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
@@ -51,6 +53,7 @@ _CHANGES_EACH_TIME = re.compile(
 _BETWEEN_VALUES = frozenset({"not", "in", "between", "and", "is", "distinct", "from"})
 _NAMES_A_UNIT = re.compile(r"\bunit_of\s*\(|\bto_number\s*\([^()]*,\s*'[^.,']", re.IGNORECASE)
 _MOST_COLUMNS_NAMED = 3
+_READ = "read_amount"  # Written as digits, the number for 0:20 wouldn't be exactly the same.
 
 
 def find_lost_values(
@@ -82,6 +85,7 @@ def find_lost_values(
     if not keeps_words and len(copy.words) > 1 and _lists_words(finding.sql, columns, meanings):
         return ""
     _copy_the_rest(db, other, finding)
+    other.create_function(_READ, 1, partial(_find_number, amounts=finding.amounts))
     limit()
     # Without an order by the amounts, rows that tie can change places, also at the limit.
     whole = finding.sql if uses.is_sorted_by_them else finding.sql[: uses.limit]
@@ -111,9 +115,17 @@ def _find_number_columns(finding: Finding) -> list[Column]:
     is_open = bool(_COMPARES_ALL.search(finding.sql))
     tables = finding.tables if is_open else finding.used_tables  # NATURAL JOIN isn't noted there.
     amounts = [column for table in tables for column in table.columns]
-    amounts = [column for column in amounts if column.is_amount or column.has_words]
+    amounts = [
+        column
+        for column in amounts
+        if column.is_amount or column.has_words or column.writing.mixes_clocks
+    ]
     if _NAMES_A_UNIT.search(finding.sql):
-        amounts = [column for column in amounts if not column.writing.known_units]
+        amounts = [
+            column
+            for column in amounts
+            if not (column.writing.known_units or column.writing.has_full_clocks)
+        ]
     if "to_number" in finding.sql.lower():  # It gives minutes for 90 min, and hours for 2 h.
         amounts = [
             column
@@ -152,7 +164,7 @@ def _write_numbers(sql: str, meanings: Meanings, amounts: AmountReader) -> str:
         word = found[0].lower()
         if word[0] == "'":
             if meanings.get(last):
-                number = _find_limit(word[1:-1].replace("''", "'"), before, amounts)
+                number = _find_limit(found[0], before, amounts)
                 if number:
                     parts += [sql[done : found.start()], number]
                     done = found.end()
@@ -169,11 +181,12 @@ def _write_numbers(sql: str, meanings: Meanings, amounts: AmountReader) -> str:
 
 
 def _find_limit(text: str, before: str, amounts: AmountReader) -> str:
-    """Return the number for a text beside a column of amounts, or an empty text."""
-    number = amounts.find_size(text) if is_amount(text) else None
-    if not text and before in ("<", ">", "="):
+    """Return the number for a text in quotes beside a column of amounts, or an empty text."""
+    inside = text[1:-1].replace("''", "'")
+    if not inside and before in ("<", ">", "="):
         return "-9e999"
-    return "" if number is None else f"{number:.15g}"
+    is_number = is_amount(inside) and not isinstance(_find_number(inside, amounts), str)
+    return f"{_READ}({text})" if is_number else ""
 
 
 def _lists_words(sql: str, columns: Sequence[Column], meanings: Meanings) -> bool:
@@ -248,7 +261,11 @@ class _Copy:
 
 
 def _find_number(cell: Value, amounts: AmountReader) -> Value:
-    number = amounts.find_size(cell) if isinstance(cell, str) else None
+    if not isinstance(cell, str):
+        return cell
+    number = amounts.find_size(cell)
+    if number is None and (whole := read_whole(cell.strip())):
+        number = whole.number / 60  # Beside 1:02:45, 59:12 is mostly less than an hour.
     return cell if number is None else number
 
 

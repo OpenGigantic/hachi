@@ -9422,6 +9422,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   It also said that no fact says it, without a look at the facts.
 - Fix: Only the ID of a fact or a message deletes something.
   An ID that is gone or mistyped changes nothing, and words get a list of the facts and messages that have them.
+  The list of messages also made `import hachi.sdk` load one more tool module, until it was loaded only when it is needed (BB-168).
 - Avoid: Find loosely and delete strictly: what a rule finds has to be shown before it goes.
 - Locked by: `test_a_fact_that_is_gone_already_takes_no_other_message_with_it`, `test_a_fact_under_a_wrong_file_is_named`, `test_words_change_nothing_and_list_what_they_could_mean`, `test_a_reminder_is_not_looked_for_in_the_messages_about_it`, `test_the_text_of_other_people_is_marked`, and `test_words_find_the_messages_that_have_most_of_them`.
 
@@ -9554,7 +9555,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_parts_of_amounts.py` reads such a cell as one number, 9.5 for "9:30" and 1.5 h for "1h 30min".
   With that, all that is known about amounts goes for times too: their order, `to_number`, and the refusal of a sum of texts.
   The second answer now also covers columns with several units, and a limit in another unit.
-  Of 9,000 generated questions about times, 56 of 100 were answered wrongly before, and none now.
+  Of 7,725 generated questions about times, 4,843 were answered wrongly before, and none now.
 - Avoid: Ask for each kind of everyday value (amount, time, date, version) whether its letters have the order of its meaning.
 - Locked by: `tests/unit/tools/test_times_and_durations.py`.
 
@@ -9568,3 +9569,18 @@ The agent pays far more attention to a comment beside the function than to a doc
   If a column has two units that can be converted and at least half of its values are amounts, its order by letters is refused, and the advice names a text that is left out.
 - Avoid: One value that a rule doesn't know must not switch the rule off without a word.
 - Locked by: `tests/unit/tools/test_unknown_units.py`.
+
+### BB-911: The longest run was the one with 59:12, and not 1:05:00
+
+- Symptom: `MAX(took)` of 59:12, 1:02:45, and 1:05:00 gave 59:12, and a sum added 59.2 to 1.05.
+  `to_number(took, 'min')` of 1:30 gave 1.5, which are hours.
+  A column with the ratio 16:2 counted as times, and a comparison with `IN ('2:32', 'x')` was refused.
+- Root cause: BB-909 read "59:12" as 59.2, which is right only as long as nothing in the column tells hours and minutes apart.
+  A unit that was asked for was ignored for times, because they have none.
+  The check of an answer wrote numbers as digits, and those of 2:32 have no end.
+- Fix: A column that has both forms is a third state, like a column whose decimal sign isn't clear.
+  Its order and its sums are refused, and the advice names both readings: `to_number(took, 'h:mm')` for hours, and `to_number(took, 'm:ss')` for minutes.
+  A question that takes both forms apart in the same way is refused too.
+  A time with seconds begins with hours, so it can be converted.
+- Avoid: Test a new kind of value also in a column that mixes two of its forms.
+- Locked by: `tests/unit/tools/test_hours_or_minutes.py`.

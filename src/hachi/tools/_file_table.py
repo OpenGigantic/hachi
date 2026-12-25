@@ -20,6 +20,7 @@ from hachi.tools._amounts import (
     is_missing,
     read_unit,
 )
+from hachi.tools._parts_of_amounts import describe_clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -237,8 +238,8 @@ class Column:
         self.decimal = self.writing.find_decimal(usual if is_known else None)
         if self.numbers:
             self.writing.units[None] += self.numbers
-        self.has_mixed_cells = self.has_mixed_cells or self.writing.names_rooms
-        if self.writing.mixes_measures or self.writing.names_rooms:
+        self.has_mixed_cells = self.has_mixed_cells or self.writing.is_named_only
+        if self.writing.mixes_measures or self.writing.is_named_only:
             self.amount, self.amounts = "", 0
 
     def _can_have_three_decimals(self, usual: Sign) -> bool:
@@ -265,6 +266,8 @@ class Column:
             use = describe_conversion(show_name(self.name), units)
             others = f"all but texts such as {self.writing.other[:_MOST_CHARS_SHOWN]!r}"
             return use.replace("all of them", others) if self.writing.others else use
+        if self.writing.mixes_clocks:
+            return describe_clock(show_name(self.name), self.writing.open_clock)
         if not self.amount:
             return f"to_number({show_name(self.name)})"
         is_unclear = self.writing.is_unclear and self.decimal is None
