@@ -41,7 +41,8 @@ def _oauth2_credential_source(connector: ConnectorDef) -> str | None:
 def connector_status(connector_id: str) -> dict[str, Any]:
     """Return status fields for a single connector.
 
-    No network calls. Only checks env vars and stored token/vault presence.
+    No GitHub API calls. Checks env vars, stored token/vault presence, and the
+    local gh CLI for GitHub.
 
     For ``apikey`` connectors the ``configured`` flag is ``True`` when all
     required credential fields are present (vault or env).  The ``connected``
@@ -86,11 +87,23 @@ def connector_status(connector_id: str) -> dict[str, Any]:
 
         package_installed = importlib.util.find_spec("tavily") is not None
 
+    gh_cli: dict[str, bool] | None = None
     if connector.auth_type == "oauth2":
         connected = _token_store.is_connected(connector_id)
         configured = connector.is_configured()
         status = "connected" if connected else ("configured" if configured else "disconnected")
         source: str | None = _oauth2_credential_source(connector) if configured else None
+        if connector_id == "github":
+            from hachi.integrations.github import _gh_cli
+
+            gh_installed = _gh_cli.gh_cli_installed()
+            gh_authenticated = bool(_gh_cli.gh_cli_token())
+            gh_cli = {"installed": gh_installed, "authenticated": gh_authenticated}
+            if gh_authenticated:
+                connected = True
+                configured = True
+                source = "gh"
+                status = "connected"
     elif connector.auth_type == "apikey":
         configured = is_apikey_connector_configured(connector_id)
         connected = configured  # apikey connectors are "connected" when all creds are present
@@ -118,6 +131,8 @@ def connector_status(connector_id: str) -> dict[str, Any]:
     }
     if package_installed is not None:
         result["package_installed"] = package_installed
+    if gh_cli is not None:
+        result["gh_cli"] = gh_cli
     return result
 
 

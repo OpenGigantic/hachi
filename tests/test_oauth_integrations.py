@@ -447,6 +447,50 @@ class TestConnectorStatus:
         assert status["configured"] is True
         assert status["connected"] is False
 
+    def test_github_status_uses_gh_cli_login(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("HACHI_OAUTH_GITHUB_CLIENT_ID", raising=False)
+        monkeypatch.delenv("GITHUB_CLIENT_ID", raising=False)
+        with (
+            patch("hachi.integrations.github._gh_cli.gh_cli_token", return_value="gho_token"),
+            patch("hachi.integrations.github._gh_cli.gh_cli_installed", return_value=True),
+            patch.object(OAuthTokenStore, "is_connected", return_value=False),
+        ):
+            status = connector_status("github")
+        assert status["configured"] is True
+        assert status["connected"] is True
+        assert status["status"] == "connected"
+        assert status["source"] == "gh"
+        assert status["gh_cli"] == {"installed": True, "authenticated": True}
+
+    def test_github_status_reports_gh_cli_installed_but_logged_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("HACHI_OAUTH_GITHUB_CLIENT_ID", raising=False)
+        monkeypatch.delenv("GITHUB_CLIENT_ID", raising=False)
+        with (
+            patch("hachi.integrations.github._gh_cli.gh_cli_token", return_value=None),
+            patch("hachi.integrations.github._gh_cli.gh_cli_installed", return_value=True),
+            patch.object(OAuthTokenStore, "is_connected", return_value=False),
+        ):
+            status = connector_status("github")
+        assert status["configured"] is False
+        assert status["connected"] is False
+        assert status["source"] is None
+        assert status["gh_cli"] == {"installed": True, "authenticated": False}
+
+    def test_github_status_reports_gh_cli_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("HACHI_OAUTH_GITHUB_CLIENT_ID", raising=False)
+        monkeypatch.delenv("GITHUB_CLIENT_ID", raising=False)
+        with (
+            patch("hachi.integrations.github._gh_cli.gh_cli_token", return_value=None),
+            patch("hachi.integrations.github._gh_cli.gh_cli_installed", return_value=False),
+            patch.object(OAuthTokenStore, "is_connected", return_value=False),
+        ):
+            status = connector_status("github")
+        assert status["configured"] is False
+        assert status["connected"] is False
+        assert status["gh_cli"] == {"installed": False, "authenticated": False}
+
 
 # ---------------------------------------------------------------------------
 # FastAPI route tests

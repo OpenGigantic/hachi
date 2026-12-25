@@ -12,11 +12,11 @@
 //   DELETE /runtime/mcp/{name}       → remove an MCP server
 // ============================================================
 
+import { useStore } from '../../store/store';
+import { EMPTY_VALUE } from '../../ui/format';
 import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
-import { useStore } from '../../store/store';
 import type { Integration, McpServer, McpTool } from '../types';
-import { EMPTY_VALUE } from '../../ui/format';
 
 // ============================================================
 // 1. Raw gateway shapes (mirror Python dicts exactly)
@@ -63,7 +63,9 @@ interface GatewayIntegrationStatus {
   status?: string;
   credential_fields?: CredentialFieldSpec[];
   /** Where the credential was loaded from (C-CREDSOURCE). */
-  source?: 'vault' | 'env' | null;
+  source?: 'vault' | 'env' | 'gh' | null;
+  /** Whether the local gh CLI is installed and logged in (GitHub only). */
+  gh_cli?: { installed: boolean; authenticated: boolean };
   /**
    * When true, web search is falling back to Playwright because Tavily is
    * not configured or unreachable (C-SEARCHFALLBACK).
@@ -142,9 +144,11 @@ export interface IntegrationExtended extends Integration {
   /**
    * Where the credential was loaded from (C-CREDSOURCE).
    * "vault" = user saved via credential dialog, "env" = set in env vars,
-   * null = not yet configured.
+   * "gh" = the local gh CLI login, null = not yet configured.
    */
-  source?: 'vault' | 'env' | null;
+  source?: 'vault' | 'env' | 'gh' | null;
+  /** Whether the local gh CLI is installed and logged in (GitHub only). */
+  gh_cli?: { installed: boolean; authenticated: boolean };
   /**
    * When true, this integration (Tavily/web-search) is falling back to
    * Playwright because Tavily is not reachable (C-SEARCHFALLBACK).
@@ -262,7 +266,7 @@ function adaptCapability(raw: GatewayCapability): IntegrationExtended {
  *
  * Used for the GET /integrations response which includes credential_fields.
  */
-function adaptIntegrationStatus(raw: GatewayIntegrationStatus): IntegrationExtended {
+export function adaptIntegrationStatus(raw: GatewayIntegrationStatus): IntegrationExtended {
   const configured = Boolean(raw.configured);
   const connected = Boolean(raw.connected);
   const authType: IntegrationExtended['auth_type'] = raw.auth_type ?? 'none';
@@ -288,6 +292,7 @@ function adaptIntegrationStatus(raw: GatewayIntegrationStatus): IntegrationExten
     configured,
     credential_fields: Array.isArray(raw.credential_fields) ? raw.credential_fields : [],
     source: raw.source ?? null,
+    gh_cli: raw.gh_cli,
     fallback_active: raw.fallback_active ?? false,
   };
 }
@@ -830,7 +835,7 @@ export function looksLikeMcpSecretKey(key: string): boolean {
 
 /** Coerce an arbitrary string into the gateway's secret-name charset (^[\w.\-]+$). */
 function sanitizeSecretName(raw: string): string {
-  return raw.replace(/[^\w.\-]/g, '_');
+  return raw.replace(/[^\w.-]/g, '_');
 }
 
 /**

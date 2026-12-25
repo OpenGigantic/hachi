@@ -4,7 +4,16 @@ Hachi supports native GitHub and GitLab integrations for repository browsing, co
 
 ## GitHub
 
-### Create an OAuth app
+### Use the gh CLI
+
+If you already use the GitHub CLI, Hachi can use that login.
+Run `gh auth login` on the machine that runs Hachi, then reload Integrations.
+Hachi runs `gh auth token --hostname github.com` on each request and uses that token first.
+The `gh` token usually has the `repo`, `read:org`, `gist`, and `workflow` scopes, so private repositories and the approval-gated write tools work without an OAuth app.
+
+### Create an OAuth app (fallback)
+
+Use this when the machine does not have `gh` logged in.
 
 1. Open GitHub Settings, Developer settings, OAuth Apps, and choose New OAuth App.
 2. Set the application homepage to your Hachi URL.
@@ -23,12 +32,13 @@ By default, the OAuth app requests no extra scopes and accesses public repositor
 ### Private repositories and write actions
 
 GitHub OAuth apps do not provide a read-only scope for private source code (`repo` includes write permissions).
-Hachi keeps the default OAuth scope list empty and offers two opt-in ways to grant private repository and write access:
+Hachi keeps the default OAuth scope list empty and offers three opt-in ways to grant private repository and write access:
 
-- Fine-grained personal access token (recommended): create a token scoped to selected repositories and permissions on GitHub, then store it in Hachi's secret vault with `hachi secrets --set github_personal_token` (or set `GITHUB_TOKEN` / `GH_TOKEN` in the process environment) and enable the `github` capability.
+- gh CLI login (recommended for local use): run `gh auth login` on the machine that runs Hachi.
+- Fine-grained personal access token (least privilege): create a token scoped to selected repositories and permissions on GitHub, then store it in Hachi's secret vault with `hachi secrets --set github_personal_token` (or set `GITHUB_TOKEN` / `GH_TOKEN` in the process environment) and enable the `github` capability.
 - Explicit OAuth scope opt-in: set `HACHI_OAUTH_GITHUB_SCOPES` (for example `HACHI_OAUTH_GITHUB_SCOPES=repo`) before starting the GitHub OAuth flow.
 
-Hachi resolves GitHub credentials on every request in this order: OAuth token, vault `github_personal_token`, `GITHUB_TOKEN`, then `GH_TOKEN`.
+Hachi resolves GitHub credentials on every request in this order: `gh auth token`, OAuth token, vault `github_personal_token`, `GITHUB_TOKEN`, then `GH_TOKEN`.
 Disconnecting, reconnecting, or rotating tokens takes effect without restarting Hachi.
 
 ## GitLab

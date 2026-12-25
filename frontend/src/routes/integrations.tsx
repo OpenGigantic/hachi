@@ -3,42 +3,47 @@
 // Shows: connected accounts/tools w/ health/status, MCP servers,
 // tool inventory (operator-only), add-MCP affordance.
 // ============================================================
-import React, { CSSProperties, useEffect, useReducer, useRef, useState } from 'react';
+
 import { createFileRoute } from '@tanstack/react-router';
-import { useStore } from '../lib/store/store';
-import { Icon } from '../components/icons/Icon';
+import type React from 'react';
+import { type CSSProperties, useEffect, useReducer, useRef, useState } from 'react';
 import { ConnectorLogo } from '../components/icons/ConnectorLogo';
-import { Switch } from '../components/ui/Switch';
-import { ConfirmButton } from '../components/ui/ConfirmButton';
+import { Icon } from '../components/icons/Icon';
 import { Button } from '../components/ui/Button';
+import { ConfirmButton } from '../components/ui/ConfirmButton';
 import { Modal } from '../components/ui/Modal';
 import { PendingCard } from '../components/ui/PendingCard';
-import { isMcpFormDirty } from '../features/integrations/mcpForm';
+import { Switch } from '../components/ui/Switch';
+import { GithubCardNotice } from '../features/integrations/GithubCardNotice';
+import { githubCardState } from '../features/integrations/githubCard';
 import styles from '../features/integrations/Integrations.module.css';
-import type { Integration, McpServer, McpTool } from '../lib/data/types';
-import type { IntegrationExtended, McpServerExtended } from '../lib/data/domains/integrations';
-import {
-  loadIntegrations,
-  connectIntegration,
-  disconnectIntegration,
-  submitCredentials,
-  testCredentials,
-  addMcpServer,
-  enableMcpServer,
-  disableMcpServer,
-  deleteMcpServer,
-  validateMcpServerInput,
-  subscribeActionStatus,
-  getConnectStatus,
-  getDisconnectStatus,
-  ALLOWED_MCP_COMMANDS,
-} from '../lib/data/domains/integrations';
+import { isMcpFormDirty } from '../features/integrations/mcpForm';
 import type {
-  McpCommand,
-  McpTransport,
   CredentialFieldSpec,
   CredentialTestResult,
+  IntegrationExtended,
+  McpCommand,
+  McpServerExtended,
+  McpTransport,
 } from '../lib/data/domains/integrations';
+import {
+  ALLOWED_MCP_COMMANDS,
+  addMcpServer,
+  connectIntegration,
+  deleteMcpServer,
+  disableMcpServer,
+  disconnectIntegration,
+  enableMcpServer,
+  getConnectStatus,
+  getDisconnectStatus,
+  loadIntegrations,
+  submitCredentials,
+  subscribeActionStatus,
+  testCredentials,
+  validateMcpServerInput,
+} from '../lib/data/domains/integrations';
+import type { Integration, McpServer, McpTool } from '../lib/data/types';
+import { useStore } from '../lib/store/store';
 import { EMPTY_VALUE } from '../lib/ui/format';
 
 // ---- status meta --------------------------------------------------------
@@ -183,7 +188,7 @@ interface CredentialDialogProps {
   connectorName: string;
   fields: CredentialFieldSpec[];
   /** Where existing credentials live: "vault" | "env" | null (not configured). */
-  connectorSource?: 'vault' | 'env' | null;
+  connectorSource?: 'vault' | 'env' | 'gh' | null;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -611,9 +616,11 @@ function IntCard({
   const isOAuth = authType === 'oauth2';
   const isApikey = authType === 'apikey';
   const hasCredentialFields = isApikey && credentialFields.length > 0;
+  const gh = githubCardState(i);
   // OAuth is "unconfigured" when client creds are missing from env (admin task).
   // Apikey with credential_fields is always "configurable" by the user.
-  const isUnconfigured = isOAuth && !configured;
+  const isUnconfigured = isOAuth && !configured && !gh.ghAuthenticated;
+  const primaryDisabled = (isUnconfigured && !gh.canCheckGh) || connectLoading || disconnectLoading;
 
   const sm = getIntMeta(i.status);
   const connected = i.status === 'connected';
@@ -621,7 +628,9 @@ function IntCard({
   // Determine primary button label.
   let primaryLabel: string;
   if (isUnconfigured) {
-    primaryLabel = 'Needs setup';
+    primaryLabel = gh.canCheckGh ? 'Check again' : 'Needs setup';
+  } else if (gh.isGh) {
+    primaryLabel = 'Refresh';
   } else if (connectLoading) {
     primaryLabel = 'Connecting…';
   } else if (connectError) {
@@ -636,15 +645,16 @@ function IntCard({
     primaryLabel = isOAuth ? 'Connect with OAuth' : 'Connect';
   }
 
-  const primaryFg = isUnconfigured
-    ? 'var(--hachi-muted)'
-    : connectError
-      ? 'var(--hachi-danger)'
-      : i.status === 'none'
-        ? 'var(--hachi-trust)'
-        : hasCredentialFields && !connected
+  const primaryFg =
+    isUnconfigured && !gh.canCheckGh
+      ? 'var(--hachi-muted)'
+      : connectError
+        ? 'var(--hachi-danger)'
+        : i.status === 'none'
           ? 'var(--hachi-trust)'
-          : 'var(--hachi-ink)';
+          : hasCredentialFields && !connected
+            ? 'var(--hachi-trust)'
+            : 'var(--hachi-ink)';
 
   return (
     <div
@@ -708,7 +718,7 @@ function IntCard({
       </div>
 
       {/* unconfigured OAuth warning */}
-      {isUnconfigured && (
+      {isUnconfigured && !gh.isGithub && (
         <div
           style={{
             display: 'flex',
@@ -726,6 +736,7 @@ function IntCard({
           Admin needs to set OAuth client credentials before this can be connected.
         </div>
       )}
+      <GithubCardNotice integration={i} isUnconfigured={isUnconfigured} />
 
       {/* apikey hint when not yet configured */}
       {hasCredentialFields && !connected && !connectError && (
@@ -811,12 +822,10 @@ function IntCard({
       <div className={styles.accountActions}>
         <button
           className="hachi-int-primary-btn"
-          onClick={isUnconfigured ? undefined : onConnect}
-          disabled={isUnconfigured || connectLoading || disconnectLoading}
+          onClick={primaryDisabled ? undefined : onConnect}
+          disabled={primaryDisabled}
           aria-busy={connectLoading}
-          title={
-            isUnconfigured ? 'An admin must configure OAuth client credentials first.' : undefined
-          }
+          title={isUnconfigured ? gh.primaryTitle : undefined}
           style={{
             flex: 1,
             height: 34,
@@ -828,16 +837,15 @@ function IntCard({
                 : '0.5px solid var(--hachi-line)',
             color: primaryFg,
             font: '500 13px var(--font-body)',
-            cursor:
-              connectLoading || disconnectLoading || isUnconfigured ? 'not-allowed' : 'pointer',
-            opacity: connectLoading || disconnectLoading || isUnconfigured ? 0.65 : 1,
+            cursor: primaryDisabled ? 'not-allowed' : 'pointer',
+            opacity: primaryDisabled ? 0.65 : 1,
             transition: 'background var(--dur-fast) var(--ease)',
           }}
         >
           {primaryLabel}
         </button>
         {/* Show "Clear / Disconnect" button when connected or for apikey when configured */}
-        {(connected || (hasCredentialFields && configured)) &&
+        {((connected && !gh.isGh) || (hasCredentialFields && configured)) &&
           (disconnectLoading ? (
             <span style={{ fontSize: 13, color: 'var(--hachi-muted)', padding: '0 4px' }}>
               Clearing…
@@ -1979,6 +1987,7 @@ function IntCardWithStatus({ integration: i }: IntCardWithStatusProps) {
   const credentialFields = ext.credential_fields ?? [];
 
   async function handleConnect() {
+    if (githubCardState(i).reloadOnly) return loadIntegrations();
     const result = await connectIntegration(i.id, authType, credentialFields);
     if (result === 'needs_credentials') {
       // Apikey connector with declared fields: open the credential dialog.
