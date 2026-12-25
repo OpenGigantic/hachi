@@ -10980,6 +10980,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: In a column with 5.45 and 9:30, `SELECT to_number(Start, 'h:mm') FROM data` was refused with the advice to use `to_number(Start)`, if the file also has a column of plain numbers.
 - Root cause: The second answer comes from a copy with a number for each amount, and there `to_number(..., 'h:mm')` read 9.5 hours as ten to ten.
-- Fix: With the form of a time, it reads the cell that the number stands for.
+- Fix: With the form of a time, it reads the cell that the number stands for, if that cell has a colon.
+  Without this condition, a wage of 11,50 was read for the time 11:30.
 - Avoid: In a copy with other values, each function has to know which value it gets.
-- Locked by: `test_the_form_of_a_time_can_be_named`.
+- Locked by: `test_the_form_of_a_time_can_be_named` and `test_a_wage_with_the_number_of_a_time_is_no_time`.

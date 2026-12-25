@@ -40,3 +40,12 @@ def test_the_form_of_a_time_can_be_named(ask: Ask) -> None:
     for hours in ("to_number(Start)", "to_number(Start, 'h:mm')"):
         assert ask(table, f"SELECT Name, {hours} FROM data").startswith("Fay | 5.75 / Gus | 9.5 / ")
         assert ask(table, f"SELECT Name FROM data ORDER BY {hours} DESC LIMIT 1") == "Dora"
+
+
+def test_a_wage_with_the_number_of_a_time_is_no_time(ask: Ask) -> None:
+    """BB-1048: 11,50 is a wage here, and the number of hours of 11:30."""
+    table = "Name;Pay;Start\nFay;11,50;08.15\nGus;12,25;11.30\nDora;8,25;12.15\n"
+
+    rows = ask(table, "SELECT Name, to_number(Start, 'h:mm') FROM data")
+
+    assert rows == "Fay | 8.25 / Gus | 11.5 / Dora | 12.25"

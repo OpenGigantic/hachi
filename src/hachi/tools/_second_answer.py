@@ -264,11 +264,11 @@ class _Copy:
     def convert(self, value: Value, way: Value) -> Value:
         """Return what ``to_number`` gives with a unit, a sign, or the form of a time.
 
-        For a form such as ``'h:mm'``, 9.5 is ten to ten. Here, it stands for ``9:30``.
+        For a form such as ``'h:mm'``, 9.5 is ten to ten. Here, it can stand for ``9:30``.
         """
-        is_a_form = isinstance(way, str) and ":" in way
-        cell = self.cells.get(value, value) if is_a_form and value not in self.sizes else value
-        return self.amounts.to_number(cell, way)
+        is_a_form = isinstance(way, str) and ":" in way and value not in self.sizes
+        cells = (self.cells.get(value, ""), *self.other_cells.get(value, ())) if is_a_form else ()
+        return self.amounts.to_number(next((cell for cell in cells if ":" in cell), value), way)
 
     def find_change(self, column: Column) -> Change | None:
         """Return what to write for the cells of a column, or None if it stays as it is."""
