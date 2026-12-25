@@ -256,6 +256,15 @@ def test_amounts_in_many_currencies_are_read(ask: Ask, written: str, unit: str) 
     assert ask(table, "SELECT DISTINCT unit_of(price) FROM data") == unit
 
 
+@pytest.mark.parametrize("written", ["IDR {}", "{} IDR", "Rp {}", "INR {}", "SEK {}", "{} CZK"])
+def test_an_amount_in_any_currency_is_above_zero(ask: Ask, written: str) -> None:
+    """BB-939: IDR ends like DR, which stands beside what was paid."""
+    table = f"item,price\na,{written.format('480.50')}\nb,{written.format('90.25')}\n"
+
+    assert ask(table, "SELECT SUM(to_number(price)) FROM data") == "570.75"
+    assert ask(table, "SELECT item FROM data ORDER BY price DESC LIMIT 1") == "a"
+
+
 @pytest.mark.parametrize("word", ["Try", "aud", "Pen", "mad", "Box", "ALL"])
 def test_a_word_beside_a_number_is_no_currency(ask: Ask, word: str) -> None:
     table = f"item,note\na,10 {word}\nb,9 {word}\n"

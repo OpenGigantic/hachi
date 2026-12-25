@@ -9906,3 +9906,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: It also looks at columns with both signs before the decimals.
 - Avoid: What makes a column hard to read is a reason to check more, not less.
 - Locked by: `test_two_signs_before_decimals_are_no_reason_to_go_by_letters` and `test_other_questions_about_them_are_answered` in `tests/unit/tools/test_unlike_amounts.py`.
+
+### BB-939: All amounts in rupiah were below zero
+
+- Symptom: The number of `IDR 1.480.000` was -1480000, so the dearest item came last and each sum was wrong.
+- Root cause: An amount with "DR" behind it was paid, so its number is below zero.
+  The check only looked at the last two letters beside the number, and the code of the rupiah ends in them.
+- Fix: A currency never counts as that mark.
+- Avoid: Compare a whole word, and run each rule about a word on the list of all words that are known.
+- Locked by: `test_an_amount_in_any_currency_is_above_zero` in `tests/unit/tools/test_amounts_with_units.py`.

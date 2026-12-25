@@ -130,7 +130,8 @@ def _split(cell: str) -> tuple[str, bool] | None:
         minuses += 1
     if number[-1] in ".," or minuses > 1:
         return None
-    return number, bool(minuses) or read_unit(text).upper().endswith("DR")
+    unit = read_unit(text).upper()  # IDR is the rupiah, and no debit.
+    return number, bool(minuses) or (unit.endswith("DR") and not find_currency(unit))
 
 
 def _read_digits(number: str, decimal: Sign) -> float | None:
