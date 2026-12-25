@@ -135,6 +135,7 @@ class _Names:
         """Return the names in *sql*, for the *columns* of the tables that it reads."""
         texts = [column for column in columns if column.amount or column.has_words]
         texts = [column for column in texts if column.seems_a_number]
+        texts += [column for column in columns if column.mixes_measures]
         given = {column.name.lower() for column in columns}
         wanted = {column.name.lower() for column in texts}
         amounts = {column.name.lower() for column in texts if column.has_mostly_amounts}
@@ -155,7 +156,7 @@ class _Names:
         numbers = {column.name.lower() for column in columns if column.is_number}
         advice = {column.name.lower(): column.advise() for column in texts}
         has_words = any(column.has_words for column in texts)
-        plain = {column.name.lower() for column in texts if not column.amount}
+        plain = {column.name.lower() for column in texts if column.has_words and not column.amount}
         return cls(wanted, amounts, settled, calculated, numbers, advice, has_words, plain)
 
     def needs_a_look(self, place: Place) -> bool:

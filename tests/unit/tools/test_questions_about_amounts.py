@@ -601,3 +601,29 @@ def test_the_advice_for_a_column_named_like_an_sql_word_works(ask: Ask, name: st
 
     assert advice is not None
     assert ask(table, f"SELECT SUM({advice[1]}) FROM data") == "2150.5"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(price) FROM data",
+        "SELECT SUM(to_number(price)) FROM data",
+        "SELECT SUM(REPLACE(REPLACE(REPLACE(price, '$', ''), ' €', ''), ',', '')) FROM data",
+    ],
+)
+def test_a_total_of_two_currencies_is_answered_with_a_question_that_works(
+    ask: Ask, sql: str
+) -> None:
+    """BB-891: a model didn't know what "with unit_of(price) beside it" meant."""
+    table = 'id,price\n1,"1,200.50 €"\n2,$950.00\n3,99.50 €\n'
+
+    refused = ask(table, sql)
+    question = re.search(r"SELECT unit_of.*? GROUP BY unit_of\(price\)", refused)
+    condition = re.search(r"WHERE unit_of\(price\) = '.'", refused)
+
+    assert "$ and €, which can't be added up" in refused
+    assert question is not None
+    totals = question[0].replace(" ... ", " FROM data ")
+    assert ask(table, totals) == "$ | 950 / € | 1300"
+    assert condition is not None
+    assert ask(table, f"SELECT SUM(to_number(price)) FROM data {condition[0]}") == "1300"

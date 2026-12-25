@@ -191,3 +191,56 @@ def test_a_word_beside_a_number_is_no_currency(ask: Ask, word: str) -> None:
     table = f"item,note\na,10 {word}\nb,9 {word}\n"
 
     assert ask(table, "SELECT MAX(note) FROM data") == f"9 {word}"
+
+
+_RECIPE = 'item,amount\nflour,500 g\nmilk,2 l\nsugar,"1,200 g"\nwater,3 l\n'
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(amount) FROM data",
+        "SELECT AVG(amount) FROM data",
+        "SELECT SUM(CAST(amount AS REAL)) FROM data",
+        "SELECT SUM(REPLACE(REPLACE(amount, ' g', ''), ' l', '')) FROM data",
+        "SELECT SUM(to_number(amount)) FROM data",
+    ],
+)
+def test_grams_and_liters_are_not_added_up(ask: Ask, sql: str) -> None:
+    """BB-892: 500 g, 2 l, and 1,200 g were 506 together."""
+    refused = ask(_RECIPE, sql)
+    advice = "SELECT unit_of(amount), SUM(to_number(amount)) FROM data GROUP BY unit_of(amount)"
+
+    assert "amount has amounts in g and l, which can't be added up" in refused
+    assert advice.replace(" FROM data ", " ... ") in refused
+    assert ask(_RECIPE, advice) == "g | 1700 / l | 5"
+
+
+@pytest.mark.parametrize(
+    ("table", "sql", "right"),
+    [
+        (_RECIPE, "SELECT SUM(amount) FROM data WHERE amount LIKE '% l'", "5"),
+        (_RECIPE, "SELECT SUM(to_number(amount)) FROM data WHERE amount LIKE '% g'", "1700"),
+        (_RECIPE, "SELECT item FROM data WHERE amount = '2 l'", "milk"),
+        (_RECIPE, "SELECT COUNT(DISTINCT amount) FROM data", "4"),
+        (_RECIPE, "SELECT MIN(amount) FROM data", "1,200 g"),
+        (_MONEY, "SELECT SUM(price) FROM data WHERE price LIKE '8% €'", "800"),
+    ],
+)
+def test_a_question_about_one_of_the_units_is_answered(
+    ask: Ask, table: str, sql: str, right: str
+) -> None:
+    assert ask(table, sql) == right
+
+
+def test_the_advice_for_one_of_two_currencies_works(ask: Ask) -> None:
+    refused = ask(_MONEY, "SELECT SUM(price) FROM data WHERE price LIKE '%€'")
+
+    assert "Use to_number(price), which is 1200 for '1,200 €'." in refused
+    euros = "SELECT SUM(to_number(price)) FROM data WHERE price LIKE '%€'"
+    assert ask(_MONEY, euros) == "2000"
+    highest = ask(_MONEY, "SELECT MAX(price) FROM data")
+    assert "to_number(price) with WHERE unit_of(price) = '€'" in highest
+    assert ask(_MONEY, "SELECT MAX(to_number(price)) FROM data WHERE unit_of(price) = '€'") == (
+        "1200"
+    )

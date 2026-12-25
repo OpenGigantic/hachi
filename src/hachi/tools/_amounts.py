@@ -447,7 +447,10 @@ def _measure(place: _Place) -> float:
 def describe_mix(name: str, units: Collection[Unit]) -> str:
     """Return why the amounts of a column can't be used as numbers, and what to change."""
     names = " and ".join(sorted(unit.name for unit in units))
-    return f"{name} has amounts in {names}. Use {describe_conversion(name, list(units))}."
+    use = describe_conversion(name, list(units))
+    if len({unit.kind for unit in units}) == 1:
+        return f"{name} has amounts in {names}. Use {use}."
+    return f"{name} has amounts in {names}, which can't be added up or compared. Use {use}."
 
 
 def describe_conversion(name: str, units: Sequence[Unit]) -> str:
@@ -460,8 +463,8 @@ def describe_conversion(name: str, units: Sequence[Unit]) -> str:
     if len({unit.kind for unit in units}) == 1:
         return f"to_number({name}, {units[0].name!r}), which converts all of them"
     return (
-        f"to_number({name}) with unit_of({name}) beside it, and GROUP BY unit_of({name}) for one "
-        "total for each unit"
+        f"SELECT unit_of({name}), SUM(to_number({name})) ... GROUP BY unit_of({name}), "
+        f"or to_number({name}) with WHERE unit_of({name}) = {units[0].name!r}"
     )
 
 

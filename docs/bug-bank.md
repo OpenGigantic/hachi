@@ -9355,3 +9355,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The words that SQLite doesn't take as a name are quoted, for tables and columns.
 - Avoid: Run the advice of a message in a test, also with names such as `order`, `from`, and `to`.
 - Locked by: `test_the_advice_for_a_column_named_like_an_sql_word_works`.
+
+### BB-891: The advice for two currencies didn't say what to write
+
+- Symptom: In 2 of 6 live chats, a model added up euros and dollars in its head.
+  Hachi had refused `SUM(to_number(amount))` with the words "Use to_number(amount) with unit_of(amount) beside it", and the model tried the same question again.
+- Root cause: The advice described the question instead of giving it, and it didn't say why the amounts can't be added up.
+- Fix: The refusal says that they can't, and holds the question: `SELECT unit_of(amount), SUM(to_number(amount)) ... GROUP BY unit_of(amount)`.
+  A question about one of the units is answered now.
+- Avoid: Advice for a model is an example that it can copy.
+- Locked by: `test_a_total_of_two_currencies_is_answered_with_a_question_that_works`, `test_the_advice_for_one_of_two_currencies_works`, and `test_a_question_about_one_of_the_units_is_answered`.
+
+### BB-892: Grams and liters were added up
+
+- Symptom: The sum of `500 g`, `2 l`, and `1,200 g` was 506, without a word.
+- Root cause: A column whose units can't be converted counts as text, because `3 m` and `20 ms` can be names.
+  So no check looked at its values when a question added them up.
+- Fix: It stays a text for the order and for comparisons, and a calculation with it gets the same look as one with two currencies.
+- Avoid: When a value is left out of a rule on purpose, ask for each use of it if that is still right.
+- Locked by: `test_grams_and_liters_are_not_added_up`.

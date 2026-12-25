@@ -84,6 +84,7 @@ class Look:
         mistake: What to change, or empty.
         shapes: How the amounts are written that a function sorts, by the number of its place.
         codes: The places where it sorts codes, such as phone numbers.
+        units: The units that it calculates with, if the column has several, by the place.
     """
 
     places: Sequence[Place]
@@ -94,6 +95,7 @@ class Look:
     mistake: str = ""
     shapes: dict[int, set[str]] = field(default_factory=dict)
     codes: set[int] = field(default_factory=set)
+    units: dict[int, set[Unit | None]] = field(default_factory=dict)
 
     def at_number(self, place: int, value: Value, cell: Value = None) -> Value:
         """Pass on a value, and end the question if SQLite reads another number in it.
@@ -118,17 +120,19 @@ class Look:
             if not _ONLY_ADDS.match(self.sql):
                 self.mistake = _IS_A_WORD.format(text=text, advice=self._advise(self.places[place]))
                 raise ValueError
-        if mix := self._find_mix(text, amount):
-            self.mistake = describe_mix(*mix)
-            raise ValueError
+        mix = self._find_mix(text, amount)
+        if mix:
+            units = self.units.setdefault(place, set())
+            units.add(find_unit_of(amount))
+            if len(units) > 1:  # A question about the ones in € only can add them up.
+                self.mistake = describe_mix(*mix)
+                raise ValueError
         if is_misread(text) or is_other:
-            advice = self._advise(self.places[place])
-            if number is not None:  # The first amount of the column can have another sign.
-                call, _, example = advice.partition(", which is ")
-                advice = f"{call}, which is {number:.15g} for {amount!r}"
-                advice += f" and {example}" if example[:1] == "-" and number >= 0 else ""
+            advice = f"to_number({mix[0]})" if mix else self._advise(self.places[place])
+            advice = _add_example(advice, amount, number)
             self.mistake = _MISREAD.format(amount=text, advice=advice)
-            raise ValueError  # The rest of the question isn't needed.
+            if not mix:  # If a second unit follows, that is the mistake.
+                raise ValueError
         return value
 
     def _is_word(self, text: str) -> bool:
@@ -180,6 +184,16 @@ class Look:
 
     def _advise(self, place: Place) -> str:
         return self.advice.get(place.name, f"to_number({place.name or '...'})")
+
+
+def _add_example(advice: str, amount: str, number: float | None) -> str:
+    """Return the *advice* with the *number* of an *amount*, if that is known."""
+    if number is None:
+        return advice
+    call, _, example = advice.partition(", which is ")
+    # The first amount of the column can have another sign.
+    other = f" and {example}" if example[:1] == "-" and number >= 0 else ""
+    return f"{call}, which is {number:.15g} for {amount!r}{other}"
 
 
 def look_at_values(db: sqlite3.Connection, look: Look) -> str:

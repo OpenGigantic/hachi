@@ -190,6 +190,14 @@ class Column:
         return is_most or self.has_words
 
     @property
+    def mixes_measures(self) -> bool:
+        """Whether all its values have a unit, and these can't be converted: ``5 kg`` and ``2 l``.
+
+        It is a text for the order and for comparisons, but its numbers can't be added up.
+        """
+        return self.writing.mixes_measures and not self.writing.others
+
+    @property
     def has_words(self) -> bool:
         """Whether it holds numbers or amounts, and up to as many words, such as TBD."""
         return (
