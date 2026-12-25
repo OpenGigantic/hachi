@@ -45,12 +45,11 @@ CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
 
 
 def _default_db_path() -> Path:
-    from platformdirs import PlatformDirs
+    from hachi.core.config import get_hachi_paths
 
-    dirs = PlatformDirs("hachi", "opengigantic")
-    state_dir = Path(dirs.user_state_dir)
-    state_dir.mkdir(parents=True, exist_ok=True)
-    return state_dir / "jobs.db"
+    db_path = get_hachi_paths().jobs_db
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return db_path
 
 
 class SQLiteJobQueue(JobQueue):

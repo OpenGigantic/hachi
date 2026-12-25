@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
@@ -13,10 +15,110 @@ from hachi.core.config import get_hachi_paths
 from hachi.core.memory import MEMORY_FOLDER, RECORDS_FILE, back_up_memory
 from hachi.core.sessions import SessionStore
 
+if TYPE_CHECKING:
+    from hachi.core.config import HachiPaths
+
 console = Console()
 
 
 _INCOMPLETE_BACKUP = ".incomplete"
+
+
+def _hot_backup_sqlite(source: Path, dest: Path) -> None:
+    """Create a consistent SQLite snapshot using the online backup API (BB-372)."""
+    src_conn = sqlite3.connect(str(source), timeout=10)
+    try:
+        dest_conn = sqlite3.connect(str(dest), timeout=10)
+        try:
+            src_conn.backup(dest_conn)
+        finally:
+            dest_conn.close()
+    finally:
+        src_conn.close()
+
+
+def _backup_extra_assets(paths: HachiPaths, backup_dir: Path) -> tuple[list[str], list[str]]:
+    """Back up durable databases, blobs, schedules, skills, and brain.og when present."""
+    import shutil
+
+    manifest: list[str] = []
+    errors: list[str] = []
+
+    for db_name, src_path in (
+        ("runs.db", paths.runs_db),
+        ("jobs.db", paths.jobs_db),
+        ("files.db", paths.files_db),
+    ):
+        if not src_path.exists():
+            continue
+        try:
+            _hot_backup_sqlite(src_path, backup_dir / db_name)
+            manifest.append(f"  {db_name}  ({src_path})")
+        except (OSError, sqlite3.Error) as exc:
+            errors.append(f"{db_name}: {exc}")
+
+    for file_name, src_path in (
+        ("schedules.json", paths.schedules_file),
+        ("brain.og", paths.brain_file),
+    ):
+        if not src_path.exists():
+            continue
+        try:
+            shutil.copy2(str(src_path), str(backup_dir / file_name))
+            manifest.append(f"  {file_name}  ({src_path})")
+        except OSError as exc:
+            errors.append(f"{file_name}: {exc}")
+
+    for folder_name, src_dir in (
+        ("blobs", paths.blobs_dir),
+        ("skills", paths.skills_dir),
+    ):
+        if not src_dir.exists() or not src_dir.is_dir():
+            continue
+        try:
+            shutil.copytree(src_dir, backup_dir / folder_name)
+            manifest.append(f"  {folder_name}/  ({src_dir})")
+        except OSError as exc:
+            errors.append(f"{folder_name}: {exc}")
+
+    return manifest, errors
+
+
+def _restore_extra_assets(src: Path, paths: HachiPaths) -> tuple[list[str], list[str]]:
+    """Restore durable databases, blobs, schedules, skills, and brain.og when in *src*."""
+    restored: list[str] = []
+    errors: list[str] = []
+
+    for file_name, dest_path in (
+        ("runs.db", paths.runs_db),
+        ("jobs.db", paths.jobs_db),
+        ("files.db", paths.files_db),
+        ("schedules.json", paths.schedules_file),
+        ("brain.og", paths.brain_file),
+    ):
+        asset_src = src / file_name
+        if not asset_src.exists():
+            continue
+        try:
+            _restore_file(asset_src, dest_path)
+            restored.append(f"  {file_name}  → {dest_path}")
+        except OSError as exc:
+            errors.append(f"{file_name}: {exc}")
+
+    for folder_name, dest_dir in (
+        ("blobs", paths.blobs_dir),
+        ("skills", paths.skills_dir),
+    ):
+        folder_src = src / folder_name
+        if not folder_src.exists() or not folder_src.is_dir():
+            continue
+        try:
+            _restore_folder(folder_src, dest_dir)
+            restored.append(f"  {folder_name}/  → {dest_dir}")
+        except OSError as exc:
+            errors.append(f"{folder_name}: {exc}")
+
+    return restored, errors
 
 
 def backup(
@@ -99,6 +201,11 @@ def backup(
             except Exception as exc:
                 errors.append(f"{config_file.name}: {exc}")
 
+    # 4. Durable runtime stores, blobs, schedules, skills, and brain.og.
+    extra_manifest, extra_errors = _backup_extra_assets(paths, backup_dir)
+    manifest += extra_manifest
+    errors += extra_errors
+
     # Secrets are explicitly excluded; note it in the output.
     manifest.append("  .env files   (excluded: they contain secrets; manage separately)")
 
@@ -176,6 +283,7 @@ def _restore_folder(source: Path, destination: Path) -> None:
 
     from hachi.core.storage import file_lock
 
+    destination.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(destination):
         staging_dir = Path(mkdtemp(prefix=f".{destination.name}-restore-", dir=destination.parent))
         staged = staging_dir / "new"
@@ -299,6 +407,11 @@ def restore(
                 restored.append(f"  {config_name}  → {config_dest}")
             except Exception as exc:
                 errors.append(f"{config_name}: {exc}")
+
+    # 4. Durable runtime stores, blobs, schedules, skills, and brain.og.
+    extra_restored, extra_errors = _restore_extra_assets(src, paths)
+    restored += extra_restored
+    errors += extra_errors
 
     if errors:
         console.print("[yellow]Restore completed with errors:[/yellow]")

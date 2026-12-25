@@ -15,8 +15,11 @@ import hmac
 import http.server
 import json
 import logging
+import threading
 import urllib.parse
+from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -105,6 +108,7 @@ def parse_meta_webhook(body: bytes) -> list[InboundMessage]:
                         sender_id=sender_id,
                         sender_name=sender_name,
                         text=text,
+                        message_id=str(msg.get("id", "")),
                     )
                 )
     return results
@@ -140,6 +144,7 @@ def parse_twilio_webhook(body: bytes) -> list[InboundMessage]:
             sender_id=sender_id,
             sender_name=params.get("ProfileName", [sender_id])[0],
             text=text,
+            message_id=params.get("MessageSid", [""])[0].strip(),
         )
     ]
 
@@ -179,6 +184,40 @@ def verify_twilio_signature(
 
 # Dispatcher: receives each allowed InboundMessage; its return value is ignored.
 WebhookDispatcher = Callable[[InboundMessage], object]
+
+_DEDUP_MAX_IDS = 4096
+_ASYNC_DISPATCH_WORKERS = 4
+
+
+class _MessageDeduplicator:
+    """Thread-safe bounded LRU set for platform webhook message IDs (BB-372)."""
+
+    def __init__(self, max_entries: int = _DEDUP_MAX_IDS) -> None:
+        self._max_entries = max_entries
+        self._lock = threading.Lock()
+        self._seen: OrderedDict[str, None] = OrderedDict()
+
+    def is_duplicate(self, message_id: str) -> bool:
+        """Record *message_id* and return True if it was already seen."""
+        if not message_id:
+            return False
+        with self._lock:
+            if message_id in self._seen:
+                self._seen.move_to_end(message_id)
+                return True
+            self._seen[message_id] = None
+            while len(self._seen) > self._max_entries:
+                self._seen.popitem(last=False)
+            return False
+
+
+def _run_dispatcher(dispatcher: WebhookDispatcher, msg: InboundMessage) -> None:
+    """Invoke *dispatcher* while isolating exceptions per message."""
+    try:
+        dispatcher(msg)
+    except Exception:
+        # One message that fails must not fail the delivery of the rest.
+        logger.exception("WhatsApp dispatcher failed on an inbound message")
 
 
 class _WhatsAppRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -266,12 +305,10 @@ class _WhatsAppRequestHandler(http.server.BaseHTTPRequestHandler):
                     continue
             elif not self.server.allow_all_when_no_allowlist:
                 continue
+            if self.server.is_duplicate_message(msg.message_id):
+                continue
             if dispatcher:
-                try:
-                    dispatcher(msg)
-                except Exception:
-                    # One message that fails must not fail the delivery of the rest.
-                    logger.exception("WhatsApp dispatcher failed on an inbound message")
+                self.server.dispatch_message(dispatcher, msg)
 
         self._respond(200, b"OK")
 
@@ -284,7 +321,7 @@ class _WhatsAppRequestHandler(http.server.BaseHTTPRequestHandler):
 
 @dataclass(frozen=True, slots=True)
 class WhatsAppWebhookSecurity:
-    """Webhook authentication, allowlist, and body-size settings."""
+    """Webhook authentication, allowlist, async-ack, and body-size settings."""
 
     verify_token: str = ""
     app_secret: str = ""
@@ -293,16 +330,20 @@ class WhatsAppWebhookSecurity:
     allow_unsigned: bool = False
     allow_all_when_no_allowlist: bool = False
     max_body_bytes: int = _MAX_WEBHOOK_BODY_BYTES
+    async_dispatch: bool = False
 
 
-class WhatsAppWebhookServer(http.server.HTTPServer):
-    """Stdlib HTTP server that receives WhatsApp webhook deliveries.
+class WhatsAppWebhookServer(http.server.ThreadingHTTPServer):
+    """Stdlib threaded HTTP server that receives WhatsApp webhook deliveries.
 
     Verifies webhook signatures (``X-Hub-Signature-256`` for Meta JSON payloads
-    and ``X-Twilio-Signature`` for Twilio form payloads) and denies unknown
-    senders by default unless ``allow_unsigned=True`` or
-    ``allow_all_when_no_allowlist=True`` is explicitly enabled.
+    and ``X-Twilio-Signature`` for Twilio form payloads), deduplicates replayed
+    platform message IDs, optionally acknowledges requests before dispatching on
+    a bounded worker pool (``async_dispatch=True``), and denies unknown senders
+    by default unless explicitly opted in.
     """
+
+    daemon_threads = True
 
     def __init__(
         self,
@@ -320,9 +361,40 @@ class WhatsAppWebhookServer(http.server.HTTPServer):
         self.allow_unsigned: bool = False
         self.allow_all_when_no_allowlist: bool = False
         self.max_body_bytes: int = _MAX_WEBHOOK_BODY_BYTES
+        self.async_dispatch: bool = False
         self.dispatcher = dispatcher
         self.allowed_senders = set(allowed_senders) if allowed_senders is not None else set()
+        self._dedup = _MessageDeduplicator()
+        self._pool_lock = threading.Lock()
+        self._dispatch_pool: ThreadPoolExecutor | None = None
         super().__init__((host, port), _WhatsAppRequestHandler)
+
+    def is_duplicate_message(self, message_id: str) -> bool:
+        """Return True if *message_id* was already processed by this server."""
+        return self._dedup.is_duplicate(message_id)
+
+    def dispatch_message(self, dispatcher: WebhookDispatcher, msg: InboundMessage) -> None:
+        """Dispatch *msg* inline or on the bounded worker pool when async_dispatch is set."""
+        if not self.async_dispatch:
+            _run_dispatcher(dispatcher, msg)
+            return
+        with self._pool_lock:
+            if self._dispatch_pool is None:
+                self._dispatch_pool = ThreadPoolExecutor(
+                    max_workers=_ASYNC_DISPATCH_WORKERS,
+                    thread_name_prefix="hachi-whatsapp",
+                )
+            pool = self._dispatch_pool
+        pool.submit(_run_dispatcher, dispatcher, msg)
+
+    def server_close(self) -> None:
+        """Close the listening socket and shut down any background dispatch pool."""
+        with self._pool_lock:
+            pool = self._dispatch_pool
+            self._dispatch_pool = None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=False)
+        super().server_close()
 
     @classmethod
     def with_security(
@@ -348,4 +420,5 @@ class WhatsAppWebhookServer(http.server.HTTPServer):
         server.allow_unsigned = security.allow_unsigned
         server.allow_all_when_no_allowlist = security.allow_all_when_no_allowlist
         server.max_body_bytes = security.max_body_bytes
+        server.async_dispatch = security.async_dispatch
         return server

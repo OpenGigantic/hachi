@@ -199,6 +199,7 @@ def channel_whatsapp(
     server.twilio_auth_token = twilio_auth_token
     server.webhook_url = webhook_url
     server.allow_unsigned = allow_unsigned
+    server.async_dispatch = True
     console.print(
         f"[green]WhatsApp webhook server running[/green] on http://{host}:{port}/\n"
         "Configure your Meta App Dashboard webhook URL to point here (path: /)\n"
