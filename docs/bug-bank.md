@@ -10376,8 +10376,9 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: One cell with two points was enough for a column of codes, and `Oz` and `Step` counted as names for places.
 - Fix: Without a name for versions or places, at least half of the cells with a point need two of them, or the cells rise from place to place.
   `Oz` and `Step` are no such names anymore, and cells below 1 only count as places in a list that goes on step by step.
+  BB-1054 took all of this back, because later repairs of it did more damage.
 - Avoid: Don't let one cell decide about a column.
-- Locked by: `test_one_odd_cell_makes_no_versions` and `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
+- Locked by: `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
 
 ### BB-970: The newest version was compared as a text
 
@@ -10439,9 +10440,10 @@ The agent pays far more attention to a comment beside the function than to a doc
   The tests of BB-969 looked for a remark in a text that never holds it, so they passed on the wrong code, too.
 - Fix: One cell with two points is enough again, unless the others look like prices or the name is a measure.
   A 1.10 beside a 1.9 in a column that rises from place to place is a sign of a list, also below 1.
+  BB-1054 took this back, too, so without a third part the highest version is 3.9 again.
 - Avoid: Before you tighten a rule, count on random columns of both kinds how often it is right.
   See each new test fail for the reason that its name gives.
-- Locked by: `test_one_odd_cell_makes_no_versions` and `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
+- Locked by: `test_a_list_with_deeper_places_keeps_its_order` in `tests/unit/tools/test_dotted_numbers.py`.
 
 ### BB-975: Nobody was between 18-24, because the file has a longer dash
 
@@ -10638,6 +10640,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Under a name that can mean both, the cells decide.
   They are versions if few different numbers stand in front of the point, and those behind it are at most 30 and don't begin with a zero.
   They are places if they rise by their parts and fall as numbers.
+  BB-1054 took the range of versions back, so plain numbers below such a name are numbers.
 - Avoid: If a name can stand for two things, let it open the question, and let the cells answer it.
 - Locked by: `tests/unit/tools/test_columns_named_after_products.py`.
 
@@ -10767,7 +10770,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Under a new name, `v = 3.10` found nothing, because it is the number 3.1.
 - Root cause: Numbers that are close to each other, with two digits behind the point, counted as versions if the column had the name of a product.
   Rates are just as close to each other.
-- Fix: Each product has a range of versions that exist, and a list that isn't sorted has to have most of its places.
+- Fix: Each product had a range of versions that exist, until BB-1054 took that back.
   The check for versions without quotes follows new names.
   The check for times no longer reads a function in a name such as `"Lead time (days)"`.
 - Avoid: If a name can stand for two things, try the cells of both, also on short lists.
@@ -10951,7 +10954,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Checks for the questions that this changes looked at words such as `DESC`, and missed most ways to ask.
 - Fix: Both changes were taken back.
   In a column named after versions, n/a and unknown are texts above all versions, as before, so the highest one can be such a word.
-  In a column such as `python`, which looks like numbers, n/a is an empty cell, and other words there leave it a column of texts.
+  In a column such as `python`, n/a is an empty cell only beside plain numbers.
 - Avoid: Don't change what a cell is because some questions about it go wrong.
 - Locked by: `tests/unit/tools/test_versions_or_measures.py`.
 
@@ -11178,3 +11181,91 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `src/hachi/core/storage/_full_text.py` splits queries and stored text alike, by Unicode category, and an index built the old way is replaced.
 - Avoid: Test text search with a script that has combining marks, such as Devanagari.
 - Locked by: `tests/unit/core/test_memory_index_languages.py`.
+### BB-1051: The team that began at 10:30 had begun before 9:00
+
+- Symptom: With `8:15 AM` below `Start` and `45 min` below `Break`, `HAVING MIN(Start) < '09:00'` gave the wrong team, and `WHERE Start < '09:00'` was refused with advice that led nowhere.
+- Root cause: BB-972 gave each time with a colon the unit hour, so that `0:45` can be added to `45 min`.
+  It did so in the whole file, and also for times of day.
+- Fix: A time with a colon has that unit only in a column that also has another unit of time, or if the question asks for no column with times of day.
+- Avoid: What a cell means in one column says nothing about the same cell in another one.
+- Locked by: `tests/unit/tools/test_times_beside_lengths.py`.
+
+### BB-1052: 1.25 h counted as 1 hour and 25 minutes
+
+- Symptom: `to_number(Dauer, 'h:mm')` gave 1.4167 for `1.25 h` beside `0.75 h`, or beside `0.5 h` and `80 min`.
+- Root cause: BB-972 made `to_number` read amounts with a unit in the form of a time.
+  Before, it found no number in them, and said so.
+- Fix: If one cell of the column can't be a time, such as `0.75 h` and `0.5 h`, its hours are decimal.
+  Beside `45 min`, and if no cell tells, it finds no number again.
+- Avoid: If nothing tells what a cell means, say that instead of choosing.
+- Locked by: `test_decimal_hours_are_no_minutes` and `test_hours_that_can_be_both_are_named` in `tests/unit/tools/test_times_beside_lengths.py`.
+
+### BB-1053: Advice about dates and times led to the next refusal
+
+- Symptom: For `to_number(Break, 'h:mm', 'min') > '0:45'`, there was no advice and no row.
+  A question that grouped by `strftime('%w', Datum)` was told to leave out `strftime`, which had nothing to do with the times.
+  For a day and a time in one text, the advice named the column that was right already.
+- Root cause: The advice looked for the first column of a kind in the question, and not for the one that the check had found.
+  The pattern for the form of a time didn't know its third argument.
+- Fix: The advice names the column that the check found, and mentions a function only if that reads a column of times.
+- Avoid: Follow each piece of advice literally in the test.
+- Locked by: `tests/unit/tools/test_advice_about_times.py`.
+
+### BB-1054: Addresses and seconds were taken for versions, and versions for thousands
+
+- Symptom: In a column of addresses such as `192.168.178.9`, the highest one was wrong, because each was read as thousands.
+  Seconds below `python` and `node` were sorted as versions, `Firmware MB` too, and `n/a` below `python` was an empty cell.
+- Root cause: BB-969, BB-974, BB-990, BB-1002, and BB-1021 changed one after the other how a column of versions is recognized.
+  Each one repaired the damage of the one before it, and each did new damage.
+- Fix: All of these changes to the recognition were taken back.
+  Below a name such as `python`, 3.9 and 3.10 are numbers again if no cell has three parts, so the highest one is 3.9.
+  That was so before, too.
+- Avoid: If the third repair of a guess does damage again, take the guess back.
+- Locked by: `test_the_name_of_a_product_changes_no_cell` in `tests/unit/tools/test_versions_or_measures.py`.
+
+### BB-1055: One number in two columns switched the second answer off
+
+- Symptom: `SELECT Team, SUM(to_number(Planned)) AS planned, SUM(to_number(Actual)) FROM data GROUP BY Team` gave 3.5 hours for one team and 75 minutes for the other one, without a word.
+- Root cause: BB-1000 made the second answer give `to_number` the number of the cell, and gave up if a number stood in two columns, such as 50.
+  Beside a column with several units, it also compared the numbers of the cells with sizes.
+- Fix: If a number has two meanings, the check tries both, and finds nothing only if the answer stays the same with one of them.
+  `to_number` gives the number of the cell only if the question uses no column with several units without a function.
+- Avoid: A check that gives up has to be as rare as a check that is wrong, so count how often it does.
+- Locked by: `tests/unit/tools/test_one_number_in_two_columns.py`.
+
+### BB-1056: An inch sign in the name of a column switched checks off
+
+- Symptom: `WHERE VAT > 0.15 AND [Size (")] > 20` answered, although 20% is 20 here and not 0.2.
+- Root cause: BB-1041 left out the quotes in texts and comments, but not the one in a name in square brackets or backticks.
+- Fix: A quote in such a name doesn't count.
+- Avoid: SQLite has four ways to quote, so a pattern for quotes needs each of them.
+- Locked by: `test_an_inch_sign_in_a_name_leaves_the_checks_on` in `tests/unit/tools/test_inch_signs.py`.
+
+### BB-1057: The euros of one shop were missing in a sum
+
+- Symptom: `(unit_of(price) = '€' AND shop = 'A') OR (unit_of(price) = 'EUR' AND shop = 'B')` left out shop B without a word.
+- Root cause: BB-965 and BB-979 accept a second name of a unit beside the first one if both are in conditions side by side.
+  Here, each of them has a condition of its own.
+- Fix: The question runs once more with the right name in both places, and the second name is only accepted if the answer is the same.
+- Avoid: Don't read from the wording what a second run can tell.
+- Locked by: `test_a_second_name_with_its_own_condition_loses_rows` in `tests/unit/tools/test_units_in_questions.py`.
+
+### BB-1058: Nobody had paid, and the advice was to count those who had not
+
+- Symptom: In a column `paid` with only `No`, `COUNT(*) FILTER (WHERE paid)` was 0, which is right.
+  Then it was refused with the advice `paid = 'No'`.
+- Root cause: BB-996 checks each condition for texts, and the advice names the first text if there is no word for yes.
+- Fix: If a column has only words for no, a condition takes them for false, as the question means it.
+  A comparison such as `paid = 0` is still refused.
+- Avoid: Before a check refuses a question, look at whether its answer is wrong.
+- Locked by: `test_a_column_with_only_no_is_false` in `tests/unit/tools/test_other_meanings.py`.
+
+### BB-1059: The advice for the highest version put a dash above 3.10
+
+- Symptom: With a dash and 3.9 for one team, `HAVING MAX(version) < '3.10'` found that team.
+  Then it was refused, and with the advice `COLLATE parts` it found none.
+- Root cause: The check writes the right order behind `version` and compares the answers.
+  In SQLite, an order inside of `MAX(...)` also counts outside of it, so the comparison with 3.10 changed as well.
+- Fix: The check keeps the order of a comparison around the place that it tests.
+- Avoid: After you change one place of a question, look at whether another one changes with it.
+- Locked by: `test_a_dash_is_compared_as_before_beside_the_highest_version` in `tests/unit/tools/test_order_of_codes.py`.

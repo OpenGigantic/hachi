@@ -17,6 +17,7 @@ from hachi.tools._line_questions import find_split_table
 from hachi.tools._parts_of_amounts import find_cut_clock
 from hachi.tools._places import Look, find_places
 from hachi.tools._quoted_texts import read_quoted_texts
+from hachi.tools._second_answer import are_same, show_rows
 from hachi.tools._select_items import WORD, read_new_names
 from hachi.tools._sorted_places import find_sorted_places
 from hachi.tools._truth_values import find_truth_value
@@ -111,7 +112,7 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     columns = [column for table in finding.used_tables for column in table.columns]
     reads_lines = LINES in finding.used_line_tables and finding.tables
     mistake = find_split_table(db, finding.sql, finding.tables[0]) if reads_lines else ""
-    mistake = mistake or _find_other_unit(finding) or find_truth_value(db, finding)
+    mistake = mistake or _find_other_unit(db, finding) or find_truth_value(db, finding)
     mistake = mistake or _find_code_without_quotes(db, finding) or _find_point_in_a_time(finding)
     mistake = mistake or _find_lost_zero(finding)
     mistake = mistake or find_misleading_condition(finding.sql, columns, finding.amounts)
@@ -140,15 +141,29 @@ def find_mistake(db: sqlite3.Connection, finding: Finding) -> str:
     return ""
 
 
-def _find_other_unit(finding: Finding) -> str:
-    """Return what to change if a unit is compared with a name that ``unit_of`` doesn't give."""
+def _find_other_unit(db: sqlite3.Connection, finding: Finding) -> str:
+    """Return what to change if a unit is compared with a name that ``unit_of`` doesn't give.
+
+    Beside the right name, the other one does no harm if the answer is the same with both.
+    """
     texts = [each for each in read_quoted_texts(finding.sql) if each.function == "unit_of"]
     for each in texts:
         name = finding.amounts.find_name(each.text)
         beside = (one for one in texts if (one.name, one.text) == (each.name, name))
-        if name and not any(_are_together(finding.sql, each, one) for one in beside):
+        if name and not (
+            any(_are_together(finding.sql, each, one) for one in beside)
+            and _has_same_answer(db, finding.sql, each, name)
+        ):
             return _OTHER_NAME.format(name=name, text=each.text)
     return ""
+
+
+def _has_same_answer(db: sqlite3.Connection, sql: str, each: QuotedText, name: str) -> bool:
+    """Return whether a question has the same rows with the other name in place of a text."""
+    text = "'" + name.replace("'", "''") + "'"
+    better = sql[: each.found.start()] + text + sql[each.found.end() :]
+    rows, others = (show_rows(db.execute(asked)) for asked in (sql, better))
+    return are_same(rows, others, is_ordered=False)
 
 
 def _are_together(sql: str, one: QuotedText, other: QuotedText) -> bool:

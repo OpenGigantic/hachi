@@ -178,3 +178,12 @@ def test_versions_beside_a_dash_still_lose_their_order(ask: Ask) -> None:
     table = "team,version\nweb,-\nops,3.10\nops,3.9\n"
     refused = ask(table, "SELECT team FROM data GROUP BY team HAVING MAX(version) >= '3.9'")
     assert "MAX(version) COLLATE parts" in refused
+
+
+def test_a_dash_is_compared_as_before_beside_the_highest_version(ask: Ask) -> None:
+    """BB-1059: the answer was refused, and the advice put the dash above 3.10."""
+    table = "team,version\nweb,-\nweb,3.9\nops,3.10\nops,3.8\n"
+    teams = "SELECT team FROM data GROUP BY team HAVING MAX(version)"
+
+    assert ask(table, f"{teams} < '3.10'") == "web"
+    assert ask(table, f"{teams} >= '3.10'") == "ops"

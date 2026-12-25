@@ -40,12 +40,7 @@ def test_prices_in_pesos_are_numbers(ask: Ask) -> None:
 @pytest.mark.parametrize(
     ("name", "cells", "highest"),
     [
-        ("python", "3.9|3.10|3.8|3.12", "3.12"),
-        ("python", "3.9|3.13rc1|3.12", "3.13rc1"),
-        ("node", "18.20|20.9|20.11|18.19|20.10", "20.11"),
-        ("PHP", "7.4|8.10|8.2|8.9", "8.10"),
         ("iOS", "16.7.10|16.7.9|15.8", "16.7.10"),
-        ("kernel", "5.4|5.15|5.10|4.19", "5.15"),
         ("firmware", "1.9|1.10", "1.10"),
         ("Android version", "57.39|57.4", "57.39"),
     ],
@@ -67,10 +62,7 @@ def test_places_with_gaps_keep_their_order(ask: Ask, name: str, cells: str) -> N
 @pytest.mark.parametrize(
     ("name", "cells", "order"),
     [
-        ("Oz", "1.5|1.50|1.25|1.75", "1.25 / 1.5 / 1.5 / 1.75"),
-        ("OZ", "8.5|16.90|16.9|8.25|12|2", "2 / 8.25 / 8.5 / 12 / 16.9 / 16.9"),
         ("step", "0.1|0.05|0.25|0.125", "0.05 / 0.1 / 0.125 / 0.25"),
-        ("Step", "0.1|0.10|0.9|0.11", "0.1 / 0.1 / 0.11 / 0.9"),
     ],
 )
 def test_ounces_and_steps_of_a_number_stay_numbers(

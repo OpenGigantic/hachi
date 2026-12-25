@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, NamedTuple
 
+from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._dotted_numbers import split_code
 from hachi.tools._file_table import quote, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
@@ -230,6 +231,8 @@ def find_lost_orders(
             pass
         if joined and not joined.can_be_meant(look.keys):
             continue
+        if look.unread and not dates and (named := find_unread_dates(db, other, finding, limit)):
+            return named  # It knows the column with the dates.
         # As 03/04/2025 can be two days, a question that puts them together can be wrong in both.
         if not (mistake := _explain(db, finding, look, places)):
             return ""
@@ -292,8 +295,16 @@ def _explain(
         better, _ = _find_better(finding, dates, calls)
         return _HAS_NO_VALUE.format(function=function, text=text, better=better)
 
-    def _changes(places: dict[Place, str]) -> bool:
-        rows, others = (show_rows(db.execute(each)) for each in (sql, write_orders(sql, places)))
+    def _changes(chosen: dict[Place, str]) -> bool:
+        # The order behind the argument of MAX would also count outside of its brackets.
+        around = {
+            place: "BINARY"
+            for place in places
+            if any(place.start <= each.start and each.end <= place.end for each in chosen)
+            and not _SELECTS.search(sql[slice(*place)])
+        }
+        better = write_orders(sql, around | chosen)
+        rows, others = (show_rows(db.execute(each)) for each in (sql, better))
         return not are_same(rows, others, is_ordered="order by" in sql.lower())
 
     mistakes = {

@@ -47,3 +47,18 @@ def test_a_column_is_still_no_part_of_a_longer_name(ask: Ask) -> None:
     rows = ask(table, 'SELECT "Unit Price" FROM data WHERE "Unit Price" <> \'5"\'')
 
     assert rows == "$2.00 / $3.00"
+
+
+@pytest.mark.parametrize(
+    ("sql", "advice"),
+    [
+        ('SELECT Item FROM data WHERE VAT > 0.15 AND [Size (")] > 20', "write 15 for 15%"),
+        ('SELECT Item FROM data WHERE VAT > 0.15 AND `Size (")` > 20', "write 15 for 15%"),
+        ("SELECT Item FROM data WHERE Qty = 'n/a' ORDER BY [Size (\")]", "Use Qty IS NULL"),
+    ],
+)
+def test_an_inch_sign_in_a_name_leaves_the_checks_on(ask: Ask, sql: str, advice: str) -> None:
+    """BB-1056: a quote alone in the name of a column switched the checks off."""
+    table = 'Item,"Size ("")",VAT,Qty\nA,27,20%,2\nB,32,10%,n/a\nC,10,20%,3\nD,6,5%,1\n'
+
+    assert advice in ask(table, sql)

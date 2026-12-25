@@ -264,3 +264,20 @@ def test_the_advice_asks_for_yes_if_there_are_only_other_texts(ask: Ask) -> None
     assert "use SUM(paid = 'Yes')" in ask(_PAID_OR_NOT, only_no)
     new_ones = "SELECT SUM(p) FROM (SELECT IIF(paid = 'Yes', 'paid', 'open') AS p FROM data)"
     assert "use SUM(p = 'paid')" in ask(_PAID_OR_NOT, new_ones)
+
+
+@pytest.mark.parametrize(
+    ("sql", "rows"),
+    [
+        ("SELECT COUNT(*) FILTER (WHERE paid) FROM data", "0"),
+        ("SELECT SUM(paid) FROM data", "0"),
+        ("SELECT id FROM data WHERE NOT paid ORDER BY id", "3 / 4"),
+        ("SELECT SUM(p * qty) FROM (SELECT paid AS p, qty FROM data)", "0"),
+    ],
+)
+def test_a_column_with_only_no_is_false(ask: Ask, sql: str, rows: str) -> None:
+    """BB-1058: the advice was to count the rows with 'No' in a question for the paid ones."""
+    table = "id,paid,qty\n3,No,3\n4,No,4\n"
+
+    assert ask(table, sql) == rows
+    assert "SQLite takes no text for true" in ask(table, "SELECT id FROM data WHERE paid = 0")

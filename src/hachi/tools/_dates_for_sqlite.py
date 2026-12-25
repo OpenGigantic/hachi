@@ -82,7 +82,11 @@ def find_unread_dates(
                     message = _NO_VALUE.format(function=call.function, cell=cell, advice=advice)
                     if not advice.startswith("to_number("):
                         return message
-                    return message + IS_NO_DAY.format(function=call.function) + _add_day(columns)
+                    return (
+                        message
+                        + IS_NO_DAY.format(function=call.function)
+                        + _add_day(columns, column)
+                    )
     return _find_other_zones(db, finding, calls)
 
 
@@ -142,11 +146,10 @@ def _advise(dates: DateReader, column: Column, cell: str) -> str:
     return f"to_date({name}), which is {day!r} for {cell!r}" if is_known else ""
 
 
-def _add_day(columns: list[Column]) -> str:
-    """Return how to get a day with its time if a call reads both of them, or an empty text."""
+def _add_day(columns: list[Column], time: Column) -> str:
+    """Return how to get a day with its *time* if a call reads both, or an empty text."""
     day = next((show_name(each.name) for each in columns if each.is_date), "")
-    time = next((each for each in columns if not each.is_date), None)
-    if not (day and time):
+    if not day or time.is_date:
         return ""
     form = ", 'h:mm'" if time.has_pointed_clocks else ""
     return _A_DAY_WITH_ITS_TIME.format(day=day, time=show_name(time.name), form=form)

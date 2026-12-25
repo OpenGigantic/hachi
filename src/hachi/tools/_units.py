@@ -190,6 +190,7 @@ _MONEY = {
 
 
 _CODE_LENGTH = 3  # USD
+_ALMOST = 1e-9
 
 
 @lru_cache(maxsize=1_000)
@@ -229,6 +230,17 @@ def are_of_one_kind(units: Collection[Unit]) -> bool:
 
 
 @lru_cache(maxsize=1_000)
+def convert(number: float, unit: Unit, wanted: Unit) -> float:
+    """Return an amount in another unit. 1.1 * 1000 is 1100.0000000000002."""
+    if unit == wanted:
+        return number
+    converted = number * unit.size / wanted.size
+    whole = float(round(converted))
+    if unit.kind != HOUR.kind:
+        return float(f"{converted:.14g}")
+    return whole if abs(converted - whole) < _ALMOST else converted  # 0:35 is 35 / 60.
+
+
 def find_unit(text: str) -> Unit | None:
     """Return the unit or the currency that a text names, or None if it isn't a known one."""
     text = text.removesuffix(".")

@@ -61,8 +61,11 @@ def test_a_lost_order_is_still_found(ask: Ask) -> None:
     assert ask(_JOBS, lost + "ORDER BY n DESC LIMIT 1") == "Wall"
 
 
-def test_two_columns_with_one_size_in_two_units(ask: Ask) -> None:
+def test_a_column_with_two_units_is_compared_in_one(ask: Ask) -> None:
+    """BB-1055: beside grams and kilograms without a function, the check stays strict."""
     boxes = "box,full,empty\nA,2 kg,1 kg\nB,1 kg,500 g\nC,10 kg,1000 g\nD,0.5 kg,60 g\n"
-    sql = "SELECT box, to_number(full) AS n FROM data WHERE empty < full ORDER BY n"
+    sql = "SELECT box, to_number(full) AS n FROM data WHERE {} ORDER BY n"
 
-    assert ask(boxes, sql) == "D | 0.5 / B | 1 / A | 2 / C | 10"
+    assert "to_number(empty, 'g')" in ask(boxes, sql.format("empty < full"))
+    better = sql.format("to_number(empty, 'g') < to_number(full, 'g')")
+    assert ask(boxes, better) == "D | 0.5 / B | 1 / A | 2 / C | 10"

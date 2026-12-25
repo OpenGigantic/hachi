@@ -176,6 +176,22 @@ def test_two_counts_for_one_currency_are_a_mistake(
     assert "so 'USD' is none of its values" in refused
 
 
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "(unit_of(price) = '€' AND shop = 'A') OR (unit_of(price) = 'EUR' AND shop = 'B')",
+        "unit_of(price) = 'EUR' OR (shop = 'A' AND unit_of(price) = '€')",
+    ],
+)
+def test_a_second_name_with_its_own_condition_loses_rows(ask: Ask, condition: str) -> None:
+    """BB-1057: the 80 euros of shop B were missing without a word."""
+    table = "shop,price\nA,EUR 100.00\nA,EUR 250.50\nB,EUR 80.00\nB,USD 70.00\n"
+    sql = f"SELECT SUM(to_number(price)) FROM data WHERE {condition}"
+
+    assert "so 'EUR' is none of its values" in ask(table, sql)
+    assert ask(table, sql.replace("'EUR'", "'€'")) == "430.5"
+
+
 def test_a_unit_in_two_ways_does_no_harm(ask: Ask) -> None:
     count = "SELECT COUNT(*) FROM data WHERE unit_of(weight) IN ('kg', 'KG')"
 

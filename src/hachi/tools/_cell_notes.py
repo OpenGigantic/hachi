@@ -45,12 +45,20 @@ def note_cells(
     dated = [(n, column) for n, column in enumerate(table.columns) if column.is_date]
     places = [(n, column) for n, column in enumerate(table.columns) if column.amount]
     asked = [(n, column) for n, column in places if _is_asked(column.name, sql)]
-    timed = {n for n, column in asked if column.writing.has_times and not column.has_pointed_clocks}
+    timed = {
+        n
+        for n, column in asked
+        if (column.writing.has_times or column.writing.has_other_times)
+        and not column.has_pointed_clocks
+    }
+    clocks = {n for n, column in asked if column.writing.has_times}
     units = {n: column.writing.only_unit for n, column in asked if column.writing.has_plain}
     for row in read_cells(table):
         for place, column in places:
             if (cell := row[place]) and place in timed:
                 amounts.learn_time(cell, column.writing)
+            if cell and place in clocks and ":" in cell:
+                amounts.learn_clock(cell, column.writing)
             if cell:
                 amounts.learn(cell, column.decimal)
                 if place in units:

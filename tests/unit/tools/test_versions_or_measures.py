@@ -11,6 +11,15 @@ if TYPE_CHECKING:
 
     Ask = Callable[..., str]
 
+_ADDRESSES = (
+    "device,ip\nrouter,192.168.178.1\nprinter,192.168.178.20\nphone,192.168.178.9\n"
+    "nas,192.168.178.2\npc,192.168.178.100\n"
+)
+_STEPS = "Step,Result\n1.1,ok\n1.10,failed\n2.3,ok\n4.12,ok\n5.1,ok\n"
+_HOSTS = "host,python\na,3.9.18\nb,3.10.2\nc,n/a\nd,3.11.1\ne,-\nf,3.9.18\n"
+_SECONDS = (
+    "test,python,node\nsort,2.5,1.12\njson,3.12,1.3\nregex,2.8,2.2\nfib,4.1,1.25\nhttp,3.4,2.1\n"
+)
 _WORDS = "env,{}\na,3.9\nb,3.10\nc,n/a\nd,unknown\ne,3.11\nf,-\n"
 
 
@@ -45,9 +54,6 @@ def test_a_measure_named_like_a_product_stays_a_number(
     ("name", "cells", "highest"),
     [
         ("python", "3.9|3.10|3.11", "3.11"),
-        ("node", "20.9|18|18.20|20.10", "20.10"),
-        ("kernel", "6.6|5.4|4.19|6.12", "6.12"),
-        ("macos", "10.9|10.13|10.15|10.14", "10.15"),
         ("iOS", "16.7|16.7.10|16.7.9", "16.7.10"),
         ("OZ", "1.2|1.12|1.1|2.3|1.3|1.9|1.11|2.1|2.2|1.4|1.10", "2.3"),
         ("OZ", "0.10|0.1|0.2", "0.10"),
@@ -77,28 +83,41 @@ def test_words_among_versions_stay_texts(ask: Ask, sql: str, rows: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("sql", "rows"),
+    ("table", "sql", "rows"),
     [
-        ("SELECT COUNT(python) FROM data", "4"),
-        ("SELECT env FROM data WHERE CAST(python AS INTEGER) < 3", "g"),
-        ("SELECT env FROM data WHERE python < '3.10' ORDER BY env", "a / g"),
-        ("SELECT MAX(python), MIN(python) FROM data", "3.11 | 2.7"),
+        (_ADDRESSES, "SELECT MAX(ip) FROM data", "192.168.178.100"),
+        (
+            _ADDRESSES,
+            "SELECT device FROM data WHERE ip BETWEEN '192.168.178.1' AND '192.168.178.10' "
+            "ORDER BY device",
+            "nas / phone / router",
+        ),
+        ("ext,Version\nA,1.100.9\nB,1.100.10\n", "SELECT MIN(Version) FROM data", "1.100.9"),
+        (_STEPS, "SELECT Step FROM data WHERE Result = 'failed'", "1.10"),
+        (
+            "Section,Owner\n1.10,Eva\n0.1,Ann\n1.1,Ben\n1.2,Eva\n",
+            "SELECT Section FROM data WHERE Owner = 'Eva' ORDER BY Section",
+            "1.2 / 1.10",
+        ),
+        (_HOSTS, "SELECT host FROM data WHERE python <> '3.9.18' ORDER BY host", "b / c / d / e"),
+        (_HOSTS, "SELECT host FROM data WHERE python = 'n/a'", "c"),
+        ("board,Firmware MB\nA,4.25\nB,4.5\n", 'SELECT MAX("Firmware MB") FROM data', "4.5"),
+        (_SECONDS, "SELECT MIN(node) FROM data", "1.12"),
+        (_SECONDS, "SELECT test FROM data WHERE python > 3.2 ORDER BY test", "fib / http"),
     ],
 )
-def test_gaps_among_versions_of_a_product_are_empty(ask: Ask, sql: str, rows: str) -> None:
-    table = "env,python\na,3.9\nb,3.10\nc,n/a\ne,3.11\nf,-\ng,2.7\n"
-
+def test_the_name_of_a_product_changes_no_cell(ask: Ask, table: str, sql: str, rows: str) -> None:
+    """BB-1054: addresses were taken for thousands, and seconds below python for versions."""
     assert ask(table, sql) == rows
 
 
-@pytest.mark.parametrize("name", ["python", "Version"])
-def test_a_version_under_a_new_name_needs_quotes(ask: Ask, name: str) -> None:
-    table = _write(name, "3.9|3.10|3.12|2.7")
-    sql = f"WITH t AS (SELECT id, {name} AS v FROM data) SELECT id FROM t WHERE v = {{}}"
+def test_a_version_under_a_new_name_needs_quotes(ask: Ask) -> None:
+    table = _write("Version", "3.9|3.10|3.12|2.7")
+    sql = "WITH t AS (SELECT id, Version AS v FROM data) SELECT id FROM t WHERE v = {}"
 
     assert "Write it as a text: '3.10'" in ask(table, sql.format("3.10"))
     assert ask(table, sql.format("'3.10'")) == "1"
-    inner = f"SELECT id FROM (SELECT id, {name} AS v FROM data) WHERE v IN (3.9, 3.10)"
+    inner = "SELECT id FROM (SELECT id, Version AS v FROM data) WHERE v IN (3.9, 3.10)"
     assert "Write it as a text" in ask(table, inner)
 
 

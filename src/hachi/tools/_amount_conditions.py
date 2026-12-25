@@ -60,11 +60,13 @@ _READS_A_COLUMN = re.compile(
 _CALCULATES = re.compile(r"[-+*/%]")
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|`[^`]*`|\[[^\]]*\]")
 _LONGEST_NUMBER = 15
-# Behind it, each name in quotes is whole, so it isn't in one itself. The " in '5"' is no quote.
+# Behind it, each name in quotes is whole, so it isn't in one itself. The " in '5"' is no quote,
+# and neither is the one in [Size (")].
 _IS_OUTSIDE = (
-    r"(?=(?:--[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[^\"])*+\Z)"
+    r"(?=(?:--[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]"
+    r"|[^\"])*+\Z)"
 )
-_CLOCK = re.compile(r"'(h:mm|m:ss)'\s*\)")
+_CLOCK = re.compile(r"'(h:mm|m:ss)'\s*(?:,\s*'\w+'\s*)?\)")
 
 _CASE = re.compile(r"\bcase\b(?:(?!\bcase\b|\bend\b).)*\bend\b", re.IGNORECASE | re.DOTALL)
 _IIF = re.compile(

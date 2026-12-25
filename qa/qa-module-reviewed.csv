@@ -752,3 +752,6 @@ tests/integration/test_session_turn_ids.py,API & Gateway
 tests/unit/core/test_memory_rewind.py,Memory & Context
 tests/unit/core/test_transcript_rewind.py,Persistence & Data Integrity
 tests/unit/gateway/test_turn_rewind.py,API & Gateway
+tests/unit/tools/test_times_beside_lengths.py,Files & Workspace
+tests/unit/tools/test_advice_about_times.py,Files & Workspace
+tests/unit/tools/test_one_number_in_two_columns.py,Files & Workspace
