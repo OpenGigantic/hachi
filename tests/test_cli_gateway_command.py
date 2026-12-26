@@ -568,7 +568,7 @@ def test_run_repl_skips_gateway_bootstrap(monkeypatch) -> None:
         "gateway_started": False,
     }
 
-    def _fake_run_repl() -> None:
+    def _fake_run_repl(resume_session_id: str | None = None) -> None:
         state["run_repl_called"] = True
 
     def _fake_start_gateway_server(
