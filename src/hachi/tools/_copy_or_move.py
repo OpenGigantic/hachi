@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hachi.core.security import run_contained
+from hachi.core.storage import FileBusyError, hold_files
 from hachi.tools._native_commands import (
     NativeCommandError,
     find_entry,
@@ -107,11 +108,12 @@ def carry_out(transfers: Sequence[Transfer], *, is_move: bool) -> str:
     for transfer in transfers:
         try:
             transfer.destination.parent.mkdir(parents=True, exist_ok=True)
-            if is_move:
-                _move(transfer)
-            else:
-                _copy(transfer, follow=True)
-        except (OSError, NativeCommandError) as exc:
+            with hold_files(transfer.source, transfer.destination):
+                if is_move:
+                    _move(transfer)
+                else:
+                    _copy(transfer, follow=True)
+        except (OSError, NativeCommandError, FileBusyError) as exc:
             before = f" Done before that:\n{chr(10).join(done)}" if done else ""
             raise NativeCommandError(f"{_explain(exc)}{before}") from exc
         verb = "Moved" if is_move else "Copied"

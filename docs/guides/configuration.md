@@ -244,7 +244,7 @@ It also covers every tool that Hachi doesn't know, such as one from an MCP serve
 It doesn't cover opening a page, a web search, a `GET` request, or what Hachi sends to the model, search, speech, and memory services you set up.
 A web address can carry data out, so this setting doesn't make Hachi offline.
 
-`delete_files` covers commands such as `rm`, `find -delete`, and `git clean`, undoing the creation of a file, moving a Google Drive file to the trash, and MCP tools with a name such as `delete_file`.
+`delete_files` covers commands such as `rm`, `find -delete`, and `git clean`, undoing a change of a file, moving a Google Drive file to the trash, and MCP tools with a name such as `delete_file`.
 It doesn't cover overwriting a file.
 
 Moving or renaming a file doesn't count as deleting if both places are in folders that Hachi may write to, and nothing gets replaced.
