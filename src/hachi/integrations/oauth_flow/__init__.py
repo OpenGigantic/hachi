@@ -57,10 +57,12 @@ from hachi.integrations.oauth_flow._apikey import (
     store_apikey_credential,
 )
 from hachi.integrations.oauth_flow._flow import (
+    delete_saved_tokens,
     oauth_callback,
     oauth_disconnect,
     oauth_start,
     refresh_oauth_token,
+    revoke_saved_tokens,
 )
 from hachi.integrations.oauth_flow._pages import (
     _callback_html_error,
@@ -84,6 +86,7 @@ __all__ = [
     "all_connector_statuses",
     "clear_apikey_credentials",
     "connector_status",
+    "delete_saved_tokens",
     "get_apikey_credential",
     "is_apikey_connector_configured",
     "oauth_callback",
@@ -91,5 +94,6 @@ __all__ = [
     "oauth_start",
     "redirect_uri",
     "refresh_oauth_token",
+    "revoke_saved_tokens",
     "store_apikey_credential",
 ]

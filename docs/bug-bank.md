@@ -11995,3 +11995,29 @@ The agent pays far more attention to a comment beside the function than to a doc
   A server that crashed, or whose first start failed, can still start again.
 - Avoid: When something restarts by itself, note who ended it.
 - Locked by: `test_a_call_approved_after_the_removal_does_not_start_the_server` and `test_a_server_removed_while_it_starts_does_not_stay` in `tests/integration/test_removed_tool_servers.py`.
+### BB-1085: `hachi google-auth --revoke` said "revoked" and never asked Google
+
+- Symptom: The command printed "Google credentials cleared.", or `"revoked": true` with `--json`, and Hachi still had access to the account at Google.
+  Without `GOOGLE_CLIENT_ID`, it refused to run.
+- Root cause: It only saved an empty token over the old one.
+  The disconnect path of the web UI did send a request, but with the access token, which has expired most of the time, so Google refuses it.
+  It ignored the answer, and it put the token into the address, which `httpx` logs at level `INFO`.
+- Fix: `revoke_saved_tokens` sends the refresh token if there is one, in the request body, and returns the status of each answer.
+  The command says "revoked" only for status 200.
+  Otherwise it names the page where you can end the access yourself, and exits with status 1.
+- Avoid: Say that something happened on another server only when that server confirmed it.
+  Never put a token into an address.
+- Locked by: `tests/integration/test_google_access_revocation.py`, mainly `test_revoke_ends_the_access_at_google`, `test_an_unconfirmed_end_is_called_that`, and `test_no_token_is_logged_or_shown`.
+
+### BB-1086: Disconnecting Google in one place left the sign-in of the other
+
+- Symptom: After Disconnect in the web UI, the Google tools still had the sign-in from `hachi google-auth`.
+  `hachi google-auth --revoke` left the sign-in of the web UI, and a later one from the web UI wasn't found.
+- Root cause: The web UI saves its token as `oauth2.google`, and the command and the tools save theirs as `oauth.google` (BB-10).
+  Each side deleted only its own.
+  The command left an empty entry, which counted as a token and hid the other one.
+- Fix: Both use `revoke_saved_tokens` and `delete_saved_tokens`, which handle both entries.
+  A token that is in both is sent once.
+  `OAuthManager.get_token` skips an empty entry, so one from an older version does no harm.
+- Avoid: When a value can be in two places, delete it from both, and delete an entry instead of emptying it.
+- Locked by: `test_disconnecting_in_the_web_ui_ends_the_access_of_the_tools`, `test_revoke_ends_a_sign_in_of_the_web_ui_too`, `test_one_sign_in_in_both_places_is_revoked_once`, and `test_a_sign_in_after_an_older_revoke_is_found`.

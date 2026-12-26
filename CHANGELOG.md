@@ -330,6 +330,13 @@ Until 1.0, a minor version can include breaking changes.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
+- `hachi google-auth --revoke` asks Google to end the access, and says "revoked" only when Google confirmed it.
+  Before, it only deleted the sign-in from your computer.
+  If you used it with an earlier version, open https://myaccount.google.com/permissions and remove the access there.
+- `hachi google-auth --revoke` works without `GOOGLE_CLIENT_ID`, and exits with status 1 when Google doesn't confirm.
+- `hachi google-auth --revoke` and Disconnect in the web UI both end every Google sign-in that Hachi saved.
+  Before, each left the one that the other had saved, and the Google tools could go on using it.
+- Disconnecting Google no longer puts a token into the address of a request, which the log can contain.
 
 ## 0.4.1 - 2026-12-25
 

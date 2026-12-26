@@ -5,16 +5,21 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import httpx
+
+from hachi.core.security import delete_each
 from hachi.integrations.connector_registry import (
     get_connector,
 )
+from hachi.integrations.oauth import OAuthManager
 from hachi.integrations.oauth_flow._provider import (
     _build_authorize_url,
     _exchange_code,
+    _pick_token_to_revoke,
     _refresh_token,
     _revoke_token,
 )
-from hachi.integrations.oauth_flow._stores import _state_store, _token_store
+from hachi.integrations.oauth_flow._stores import OAuthTokenStore, _state_store, _token_store
 
 _log = logging.getLogger(__name__)
 
@@ -87,8 +92,52 @@ def oauth_callback(code: str, state: str) -> tuple[str, bool, str]:
     return (connector_id, True, "")
 
 
+def revoke_saved_tokens(
+    connector_id: str, web_tokens: OAuthTokenStore, agent_tokens: OAuthManager
+) -> tuple[int | None, ...]:
+    """Ask the provider to revoke every token that is saved for a connector.
+
+    The web UI and ``hachi google-auth`` each save a token of their own. A token that is in
+    both places is sent once, because the provider would refuse it the second time.
+
+    Args:
+        connector_id: Connector slug.
+        web_tokens: The tokens that the web UI saved.
+        agent_tokens: The tokens that ``hachi google-auth`` and the tools saved.
+
+    Returns:
+        The HTTP status of each answer, or None for a request without one.
+        Empty if no token is saved or the provider can't revoke one.
+
+    Raises:
+        ValueError: If the connector is unknown.
+    """
+    connector = get_connector(connector_id)
+    if connector is None:
+        raise ValueError(f"Unknown connector: {connector_id!r}")
+    if not connector.revoke_url:
+        return ()
+    saved = (agent_tokens.get_own_token(connector_id), web_tokens.load(connector_id))
+    tokens = dict.fromkeys(_pick_token_to_revoke(connector, data) for data in saved if data)
+    return tuple(_revoke_token(connector, token) for token in tokens if token)
+
+
+def delete_saved_tokens(
+    connector_id: str, web_tokens: OAuthTokenStore, agent_tokens: OAuthManager
+) -> None:
+    """Delete the tokens of a connector that the web UI saved, and those of the agent.
+
+    Raises:
+        KeyStoreError: A token wasn't deleted, or a copy is left. The others are gone.
+    """
+    deletions = {"web": web_tokens.delete, "agent": agent_tokens.delete_token}
+    delete_each(deletions, lambda owner: deletions[owner](connector_id))
+
+
 def oauth_disconnect(connector_id: str) -> dict[str, Any]:
-    """Revoke and delete stored tokens for a connector.
+    """Delete the stored tokens for a connector, and ask the provider to revoke them.
+
+    The tokens are deleted also when the provider doesn't confirm, which is logged.
 
     Args:
         connector_id: Connector slug.
@@ -99,16 +148,12 @@ def oauth_disconnect(connector_id: str) -> dict[str, Any]:
     Raises:
         ValueError: If the connector is unknown.
     """
-    connector = get_connector(connector_id)
-    if connector is None:
-        raise ValueError(f"Unknown connector: {connector_id!r}")
+    agent_tokens = OAuthManager()
+    answers = revoke_saved_tokens(connector_id, _token_store, agent_tokens)
+    if any(status != httpx.codes.OK for status in answers):
+        _log.warning("The access may not have ended at the provider: connector=%s", connector_id)
 
-    # Best-effort revocation.
-    token_data = _token_store.load(connector_id)
-    if token_data is not None and connector.revoke_url:
-        _revoke_token(connector, token_data)
-
-    _token_store.delete(connector_id)
+    delete_saved_tokens(connector_id, _token_store, agent_tokens)
     _log.info("OAuth2 tokens deleted for connector=%s", connector_id)
     return {"connected": False, "connector_id": connector_id}
 

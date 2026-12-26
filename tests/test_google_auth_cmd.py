@@ -9,7 +9,8 @@ import json
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from typer.testing import CliRunner
+import httpx
+from typer.testing import CliRunner, Result
 
 from hachi.cli.main import app
 
@@ -110,31 +111,33 @@ class TestGoogleAuthSuccess:
 
 
 class TestGoogleAuthRevoke:
+    """The command with a Google that confirms. The other cases are in the integration tests."""
+
+    @staticmethod
+    def _revoke(monkeypatch, *options: str) -> tuple[Result, _MemorySecretStore]:
+        from hachi.integrations.oauth import OAuthManager
+
+        store = _MemorySecretStore()
+        OAuthManager(secret_store=store).save_token("google", {"access_token": "made-up"})
+        monkeypatch.setattr(httpx, "post", lambda *_a, **_k: httpx.Response(200))
+        with patch("hachi.cli.commands.providers.create_default_secret_store", return_value=store):
+            return runner.invoke(app, ["google-auth", "--revoke", *options]), store
+
     def test_revoke_clears_token(self, monkeypatch) -> None:
-        monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client")
-        oauth = _fake_oauth()
-        p1, p2, p3 = _patches(oauth=oauth)
-        with p1, p2, p3:
-            result = runner.invoke(app, ["google-auth", "--revoke"])
+        result, store = self._revoke(monkeypatch)
         assert result.exit_code == 0
-        oauth.save_token.assert_called_once_with("google", {})
+        assert store.items == {}
 
     def test_revoke_json_output(self, monkeypatch) -> None:
-        monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client")
-        p1, p2, p3 = _patches()
-        with p1, p2, p3:
-            result = runner.invoke(app, ["google-auth", "--revoke", "--json"])
+        result, _ = self._revoke(monkeypatch, "--json")
         assert result.exit_code == 0
         data = json.loads(result.output)
         assert data["ok"] is True
         assert data["revoked"] is True
 
     def test_revoke_shows_confirmation(self, monkeypatch) -> None:
-        monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client")
-        p1, p2, p3 = _patches()
-        with p1, p2, p3:
-            result = runner.invoke(app, ["google-auth", "--revoke"])
-        assert "cleared" in result.output.lower() or "revoke" in result.output.lower()
+        result, _ = self._revoke(monkeypatch)
+        assert "Google ended Hachi's access" in result.output
 
 
 class TestGoogleAuthFailure:

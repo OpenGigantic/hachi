@@ -779,3 +779,4 @@ tests/unit/core/llm/test_shared_tls.py,LLM & Providers
 tests/integration/test_connections_at_the_end.py,LLM & Providers
 tests/integration/test_memory_without_a_conversation.py,Memory & Context
 tests/unit/gateway/test_idle_connections.py,API & Gateway
+tests/integration/test_google_access_revocation.py,Security & Trust

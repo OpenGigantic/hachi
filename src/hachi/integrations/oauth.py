@@ -219,18 +219,25 @@ class OAuthManager:
         authenticated through the web UI is immediately visible to the agent
         without requiring a separate ``hachi google-auth`` run.
         """
-        raw = self._store.get(self._key(provider))
-        if not raw:
-            # BB-10: web UI stores tokens under "oauth2.<provider>"; fall back
-            # so web-authenticated sessions are visible to the agent.
-            raw = self._store.get(f"oauth2.{provider}")
+        # BB-10: web UI stores tokens under "oauth2.<provider>"; fall back
+        # so web-authenticated sessions are visible to the agent.
+        return self.get_own_token(provider) or self._load(provider, f"oauth2.{provider}")
+
+    def get_own_token(self, provider: str) -> dict[str, Any] | None:
+        """Load the agent's own token, without a look at the one from the web UI."""
+        return self._load(provider, self._key(provider))
+
+    def _load(self, provider: str, key: str) -> dict[str, Any] | None:
+        """Read the token under *key*. An empty entry, as older versions left it, is none."""
+        raw = self._store.get(key)
         if raw:
             try:
-                loaded: dict[str, Any] = json.loads(raw)
-                return loaded
+                loaded = json.loads(raw)
             except (ValueError, RecursionError):
                 logger.warning("Stored %s token is not valid JSON", provider)
                 return None
+            if isinstance(loaded, dict) and loaded:
+                return loaded
         return None
 
     def save_token(self, provider: str, token_data: dict[str, Any]) -> None:
@@ -246,6 +253,10 @@ class OAuthManager:
                 },
             },
         )
+
+    def delete_token(self, provider: str) -> None:
+        """Delete the agent's own token from secure storage."""
+        self._store.delete(self._key(provider))
 
     def get_google_credentials(self, scopes: list[str]) -> str:
         """Gets a valid Google access token.
