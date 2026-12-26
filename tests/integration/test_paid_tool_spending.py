@@ -6,9 +6,11 @@ their own. Each test runs the real entry point against a server on this machine.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,11 +20,12 @@ from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
 from hachi.cli.main import app
 from hachi.core.agent import SpendCapReachedError
 from hachi.core.config import get_hachi_paths
+from hachi.core.security import PermissionDecision, get_approval_registry, person_attached
 from hachi.core.sessions import SessionStore
 from hachi.gateway import voice_endpoints
 from hachi.gateway.control_plane import GatewayControlPlane, GatewayUnavailableError
 from hachi.gateway.fastapi_app import create_gateway_app
-from hachi.gateway.orchestrator import AgentSession
+from hachi.gateway.orchestrator import AgentSession, boot_agent
 from tests.integration.model_server import ModelServer, configure
 from tests.integration.test_background_spending import (
     PRICE_OF_A_CALL,
@@ -138,6 +141,52 @@ def test_speech_counts_toward_the_caps_of_the_session(
     assert "Saved spoken audio" in first
     assert f"limits.max_{period}_cost_usd" in second
     assert "agent.max_tokens" not in second  # it doesn't limit speech
+
+
+def _ask_for_tool(server: ModelServer, name: str, **arguments: str) -> None:
+    """Make the model call a tool in its next turn, and then answer."""
+    function = {"name": name, "arguments": json.dumps(arguments)}
+    call = {"index": 0, "id": "call_1", "type": "function", "function": function}
+    choice = {"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+    chunk = json.dumps({"choices": [choice]})
+    stream = {"Content-Type": "text/event-stream"}
+    replies = [(200, stream, f"data: {chunk}\n\ndata: [DONE]\n\n")]
+    server.scripted = lambda request: replies.pop() if replies and request["stream"] else None
+
+
+def _allow(event: str, payload: dict[str, Any]) -> None:
+    if event == "permission.requested":
+        decision = PermissionDecision(action="allow_once")
+        get_approval_registry().resolve(payload["request_id"], decision)
+
+
+@pytest.mark.parametrize("asks", [False, True], ids=["the switch is off", "a person allowed it"])
+@pytest.mark.parametrize("other_cap", ["", "session", "daily"])
+def test_speech_follows_a_turn_that_may_go_over_its_cost_cap(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    network: Network,  # noqa: F811
+    image: Path,  # noqa: F811
+    asks: bool,
+    other_cap: str,
+) -> None:
+    """BB-1135: the turn's cap refused speech, although the turn itself could go on over it."""
+    switches = f"[permissions.ask_before]\nspend_over_threshold = {str(asks).lower()}\n"
+    caps = "[limits]\nmax_turn_cost_usd = 0.01\n"
+    caps += f"max_{other_cap}_cost_usd = 0.14\n" if other_cap else ""
+    configure(chosen, *PRICED, more=VOICE + MAY_READ + switches + "network_egress = false\n" + caps)
+    _ask_for_tool(chosen, "speak_text", text=TEXT, path=str(image.parent / "out.mp3"))
+    session = boot_agent(_allow, session_id="speech")
+
+    try:
+        with person_attached():
+            session.chat("Read it to me.")
+    finally:
+        session.shutdown()
+
+    assert len(network.sent) == (0 if other_cap else 1)
+    refusal = f"limits.max_{other_cap}_cost_usd"
+    assert (refusal in chosen.last_chat["body"]) == bool(other_cap)
 
 
 def test_speech_without_a_known_price_is_counted_as_free_with_a_warning(
@@ -260,6 +309,23 @@ def test_an_image_is_not_sent_past_a_cap(
 
     assert chosen.requests == []
     assert f"limits.max_{period}_cost_usd" in result
+
+
+def test_an_image_follows_a_turn_that_may_go_over_its_cost_cap(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,  # noqa: F811
+) -> None:
+    """BB-1135: the chat's model is free here, so only the image could reach the cap."""
+    more = "[permissions.ask_before]\nspend_over_threshold = false\nnetwork_egress = false\n"
+    more += "[limits]\nmax_turn_cost_usd = 0.001\n" + VISION + _second_provider(chosen)
+    configure(chosen, "openai-compatible", "no-vision-model", more=MAY_READ + more)
+    _ask_for_tool(chosen, "view_image", path=str(image))
+
+    boot().chat("What is in it?")
+
+    assert "gpt-4o" in chosen.models
 
 
 # --- Skill authoring --------------------------------------------------------------------

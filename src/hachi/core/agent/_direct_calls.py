@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 from hachi.core.agent._background_calls import (
     CappedClient,
@@ -27,9 +28,31 @@ from hachi.core.agent._spend_guard import (
 from hachi.core.llm import CostTracker, known_voice_cost, record_voice_usage
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hachi.core.llm import BaseLLMClient, LLMResponse, Message
 
 logger = logging.getLogger(__name__)
+
+_Result = TypeVar("_Result")
+_may_pass_cost_cap: ContextVar[bool] = ContextVar("may_pass_cost_cap", default=False)
+
+
+def run_with_turn_cap(
+    run: Callable[..., _Result], *args: object, may_pass_cost_cap: bool
+) -> _Result:
+    """Run a tool, whose own paid calls follow the same rule as the turn that called it.
+
+    Args:
+        run: Runs the tool on this thread.
+        *args: The arguments for *run*.
+        may_pass_cost_cap: Whether the turn may go on over its own cost cap.
+    """
+    token = _may_pass_cost_cap.set(may_pass_cost_cap)
+    try:
+        return run(*args)
+    finally:
+        _may_pass_cost_cap.reset(token)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +89,8 @@ class DirectSpending:
     Attributes:
         tracker: The tracker of the session that pays. Without one, only the saved daily
             cap applies, and the cost goes to the daily ledger.
-        limits: The session's caps.
+        limits: The session's caps. The turn's cost cap doesn't count while the turn that
+            called the tool may go over it.
     """
 
     tracker: CostTracker | None = None
@@ -128,6 +152,8 @@ class DirectSpending:
         if self.tracker is None:
             return read_saved_caps(None)
         limits, scope = self.limits, scope_of(self.tracker)
+        if _may_pass_cost_cap.get():
+            limits = replace(limits, turn_cost_usd=0.0)
         start = scope.join_turn(self.tracker.snapshot())
         return (
             *session_caps(self.tracker, limits.session_tokens, limits.session_cost_usd),

@@ -11337,3 +11337,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1135: Speech stopped at the cost cap of a turn that could go over it
+
+- Symptom: `speak_text` and `transcribe_audio` failed with "turn cost cap", although a person had allowed the turn to go over it, or `spend_over_threshold` was off.
+- Root cause: `DirectSpending` had the caps as fixed numbers from the start of the session, and the approval was known only to the loop.
+- Fix: The loop tells each tool call whether the turn may go over its cost cap, and `DirectSpending` leaves that cap out then.
+  The caps for a conversation and for a day still count.
+- Avoid: If two places check the same limit, let both read the one that is in force.
+- Locked by: `test_speech_follows_a_turn_that_may_go_over_its_cost_cap` in `tests/integration/test_paid_tool_spending.py`.

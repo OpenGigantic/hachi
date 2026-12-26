@@ -9,6 +9,7 @@ import json
 import time
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent._direct_calls import run_with_turn_cap
 from hachi.core.agent._spend_guard import Refusal, judge_caps, reached_cap_reason
 from hachi.core.agent._tool_results import TOOL_THREAD_PREFIX
 from hachi.core.agent._tool_time import ToolTime, tool_time
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
         _cancel_event: threading.Event
         _wall_deadline: float | None
         _current_turn_context: TurnContext | None
+        _ask_before_guard: AskBeforeGuard
         cost_tracker: CostTracker | None
 
         def _all_caps(self) -> tuple[Cap, ...]: ...
@@ -88,10 +90,15 @@ class AskBeforeGuard:
         """Return a denial message if *tool_call* is blocked by ``ask_before``, else ``None``."""
         return check_tool_ask_before(self._policy, self._approver, tool_call.name, tool_call.input)
 
+    @property
+    def may_pass_cost_cap(self) -> bool:
+        """Whether the turn may go on over its own cost cap."""
+        is_off = self._policy is not None and not self._policy.spend_over_threshold
+        return is_off or self._turn_spend_approved
+
     def cost_cap(self, limit: float) -> float:
         """Return the turn's cost cap, or 0 for none once the turn may go on over it."""
-        is_off = self._policy is not None and not self._policy.spend_over_threshold
-        return 0.0 if is_off or self._turn_spend_approved else limit
+        return 0.0 if self.may_pass_cost_cap else limit
 
     def ask_to_go_on(self, loop: _LoopGuardConfig, refusal: Refusal | None) -> Refusal | None:
         """Return why the turn must stop, or None if a person lets it go on over its cost cap.
@@ -208,6 +215,7 @@ class TurnToolGuard:
         self._last_signature: tuple[str, str] | None = None
         self._repeat_count = 0
         self._approvals: TurnApprovals | None = None
+        self._ask_before: AskBeforeGuard | None = None
         self._cost_tracker: CostTracker | None = None
         self._limits: dict[concurrent.futures.Future[ToolOutcome], ToolTime] = {}
         self._waiting: dict[
@@ -226,6 +234,7 @@ class TurnToolGuard:
         )
         if loop._current_turn_context is not None:
             guard._approvals = loop._current_turn_context.approvals
+        guard._ask_before = loop._ask_before_guard
         guard._cost_tracker = loop.cost_tracker
         return guard
 
@@ -300,6 +309,8 @@ class TurnToolGuard:
 
         stops = (*current_stops(), self._cancel_event)
         in_turn = functools.partial(_run_in_turn, self._approvals, current_changes(), stops)
+        may_pass = self._ask_before is not None and self._ask_before.may_pass_cost_cap
+        capped = functools.partial(run_with_turn_cap, executor, may_pass_cost_cap=may_pass)
         futures: dict[str, concurrent.futures.Future[ToolOutcome]] = {}
         uses_the_files = False
         for tool_call in tool_calls:
@@ -308,7 +319,7 @@ class TurnToolGuard:
                 futures[tool_call.id] = _resolved_error_future(reason)
             else:
                 limit = self._new_limit()
-                run = functools.partial(in_turn, limit, executor)
+                run = functools.partial(in_turn, limit, capped)
                 start = functools.partial(pool.submit, run, tool_call, otel_ctx, trace_ctx)
                 if uses_the_files and tool_call.name in _USE_THE_FILES:
                     futures[tool_call.id] = concurrent.futures.Future()
