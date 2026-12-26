@@ -134,6 +134,7 @@ def test_the_plain_repl_runs_the_schedules_until_it_ends(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """It has no gateway, so it looks for due schedules itself."""
+    earlier = set(threading.enumerate())  # A runner of the test before can still be ending.
     often = partialmethod(ScheduleRunner.__init__, tick_interval_seconds=0.05)
     monkeypatch.setattr(ScheduleRunner, "__init__", often)
     schedule = _add("weather", "Look at the sky.")
@@ -150,4 +151,5 @@ def test_the_plain_repl_runs_the_schedules_until_it_ends(
     assert ended.exit_code == 0, ended.output
     [run] = _scheduler().runs(schedule.schedule_id)
     assert run.outcome == "completed"
-    assert not any(thread.name == "schedule-runner" for thread in threading.enumerate())
+    started = set(threading.enumerate()) - earlier
+    assert not any(thread.name == "schedule-runner" for thread in started)
