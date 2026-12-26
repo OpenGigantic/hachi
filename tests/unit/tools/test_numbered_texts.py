@@ -107,6 +107,14 @@ def test_a_number_behind_a_function_is_not_lost(ask: Ask) -> None:
     assert ask(_WEEKS, sql.format("w COLLATE parts")) == "b | Week 2"
 
 
+def test_the_last_week_of_each_team_is_sorted_by_its_number(ask: Ask) -> None:
+    table = "team,week\na,Week 9\na,Week 8\nb,Week 10\nb,Week 2\n"
+    sql = "SELECT team, MAX(week) AS w FROM data GROUP BY team ORDER BY {} DESC"
+
+    assert "Write COLLATE parts behind it: w COLLATE parts" in ask(table, sql.format("w"))
+    assert ask(table, sql.format("w COLLATE parts")) == "b | Week 10 / a | Week 9"
+
+
 def test_another_spelling_is_still_found(ask: Ask) -> None:
     refused = ask(_WEEKS, "SELECT team FROM data WHERE week = 'week 10'")
 
