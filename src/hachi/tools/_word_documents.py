@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from docx.document import Document
+    from docx.text.paragraph import Paragraph as WordParagraph
 
 _BULLETS, _NUMBERS = "List Bullet", "List Number"
 _TABLE_STYLE = "Light Grid Accent 1"
@@ -80,29 +81,36 @@ def build_word_document(content: object) -> tuple[bytes, str]:
     """
     import docx
 
-    blocks = [_clean(block, name_place("content", at)) for at, block in enumerate(_read(content))]
+    blocks = _read(content)
     document = docx.Document()
     _forget_the_template(document)
+    numbered = []
     for at, block in enumerate(blocks):
         if isinstance(block, Heading):
             document.add_heading(block.text, block.level)
         elif isinstance(block, Paragraph):
-            for text in _EMPTY_LINES.split(block.text):
-                document.add_paragraph(text)
+            document.add_paragraph(block.text)
         elif isinstance(block, ItemList):
-            _add_list(document, block)
+            style = document.styles[_NUMBERS if block.numbered else _BULLETS]
+            items = [document.add_paragraph(item, style) for item in block.items]
+            if block.numbered:
+                numbered.append(items)
         else:
             _add_table(document, block)
             # Word joins two tables without a paragraph between them, and needs one at the end.
             if at + 1 == len(blocks) or isinstance(blocks[at + 1], Table):
                 document.add_paragraph()
+    _count_each_list_from_one(document, numbered)
     file = io.BytesIO()
     document.save(file)
     return file.getvalue(), _describe(blocks)
 
 
 def _read(content: object) -> list[Block]:
-    blocks = read_content(_CONTENT, content, "content", _KINDS)
+    given = read_content(_CONTENT, content, "content", _KINDS)
+    blocks = [
+        block for at, part in enumerate(given) for block in _clean(part, name_place("content", at))
+    ]
     texts = [text for block in blocks for text in _list_texts(block)]
     if len(texts) > _MOST_PARTS:
         raise UnusableContentError(
@@ -131,11 +139,11 @@ def _write_cell(cell: str | float | None) -> str:
     return "" if cell is None else str(cell)
 
 
-def _clean(block: Block, place: str) -> Block:
-    """Return *block* with texts that Word can hold, or refuse it."""
+def _clean(block: Block, place: str) -> list[Block]:
+    """Return *block* with texts that Word can hold, one for each paragraph, or refuse it."""
     if isinstance(block, ItemList):
         items = [write_text(item, f"{place}, item {n}") for n, item in enumerate(block.items, 1)]
-        return block.model_copy(update={"items": items})
+        return [block.model_copy(update={"items": items})]
     if isinstance(block, Table):
         check_rows(block.rows, place, _MOST_COLUMNS)
         rows = [
@@ -145,8 +153,10 @@ def _clean(block: Block, place: str) -> Block:
             ]
             for row, cells in enumerate(block.rows, 1)
         ]
-        return block.model_copy(update={"rows": rows})
-    return block.model_copy(update={"text": write_text(block.text, place).strip("\n")})
+        return [block.model_copy(update={"rows": rows})]
+    text = write_text(block.text, place).strip("\n")
+    texts = _EMPTY_LINES.split(text) if isinstance(block, Paragraph) else [text]
+    return [block.model_copy(update={"text": each}) for each in texts]
 
 
 def _forget_the_template(document: Document) -> None:
@@ -162,39 +172,36 @@ def _forget_the_template(document: Document) -> None:
         language.getparent().remove(language)
 
 
-def _add_list(document: Document, block: ItemList) -> None:
-    style = document.styles[_NUMBERS if block.numbered else _BULLETS]
-    paragraphs = [document.add_paragraph(item, style) for item in block.items]
-    if not block.numbered:
-        return
-    count = _start_new_count(document, style.element.pPr.numPr.numId.val)
-    for paragraph in paragraphs:
-        number = paragraph._p.get_or_add_pPr().get_or_add_numPr()
-        number.get_or_add_ilvl().val = 0
-        number.get_or_add_numId().val = count
-
-
-def _start_new_count(document: Document, style_count: int) -> int:
-    """Return the id of a new count that starts at 1.
+def _count_each_list_from_one(document: Document, lists: Sequence[Sequence[WordParagraph]]) -> None:
+    """Give each numbered list a count of its own.
 
     All lists with a style share the count of that style, so a second list would go on where
-    the first one ended. A copy of the whole definition also works in the preview of macOS,
-    which overlooks a new start for the shared one.
+    the first one ended. Each one gets a copy of the whole definition, because the preview of
+    macOS overlooks a new start for the shared one.
     """
     from docx.oxml.ns import qn
 
     numbering = document.part.numbering_part.element
-    shared = numbering.num_having_numId(style_count).abstractNumId.val
+    counts = {each.numId: each for each in numbering.num_lst}
+    shared = counts[document.styles[_NUMBERS].element.pPr.numPr.numId.val]
     key = qn("w:abstractNumId")
     definitions = {int(each.get(key)): each for each in numbering.iterchildren(qn("w:abstractNum"))}
-    own, own_id = deepcopy(definitions[shared]), max(definitions) + 1
-    own.set(key, str(own_id))
+    pattern = deepcopy(definitions[shared.abstractNumId.val])
     # These tie the definition to the style, and to its other copies.
-    for tie in list(own.iter(qn("w:nsid"), qn("w:tmpl"), qn("w:pStyle"))):
+    for tie in list(pattern.iter(qn("w:nsid"), qn("w:tmpl"), qn("w:pStyle"))):
         tie.getparent().remove(tie)
-    definitions[max(definitions)].addnext(own)
-    count: int = numbering.add_num(own_id).numId
-    return count
+    last_definition, last_count = definitions[max(definitions)], counts[max(counts)]
+    for offset, paragraphs in enumerate(lists, 1):
+        definition, count = deepcopy(pattern), deepcopy(shared)
+        definition.set(key, str(max(definitions) + offset))
+        count.abstractNumId.val, count.numId = max(definitions) + offset, max(counts) + offset
+        last_definition.addnext(definition)
+        last_count.addnext(count)
+        last_definition, last_count = definition, count
+        for paragraph in paragraphs:
+            number = paragraph._p.get_or_add_pPr().get_or_add_numPr()
+            number.get_or_add_ilvl().val = 0
+            number.get_or_add_numId().val = count.numId
 
 
 def _add_table(document: Document, block: Table) -> None:

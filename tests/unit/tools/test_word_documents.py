@@ -122,8 +122,9 @@ def test_two_tables_in_a_row_stay_two(call: Callable[..., str], tmp_path: Path) 
 def test_an_empty_line_starts_a_new_paragraph(call: Callable[..., str], tmp_path: Path) -> None:
     file = tmp_path / "a.docx"
 
-    _write(call, file, _paragraph("Dear Ann,\n\nThank you.\r\n \r\nBest,\nKim"))
+    answer = _write(call, file, _paragraph("Dear Ann,\n\nThank you.\r\n \r\nBest,\nKim"))
 
+    assert "3 paragraphs" in answer
     texts = [part.text for part in docx.Document(file).paragraphs]
     assert texts == ["Dear Ann,", "Thank you.", "Best,\nKim"]
 
@@ -175,6 +176,7 @@ def test_the_file_names_no_program_as_its_author(call: Callable[..., str], tmp_p
         (["Dear Ann"], "content, part 1"),
         ([_paragraph("x" * 1_000_001)], "1,000,000"),
         ([_table(*[["a"]] * 10_001)], "10,000"),
+        ([_paragraph("a\n\n" * 10_002)], "10,000"),
     ],
     ids=lambda value: str(value)[:40],
 )

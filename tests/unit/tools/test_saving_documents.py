@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from hachi.client import Approval
 from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import (
@@ -112,6 +113,8 @@ def test_a_person_is_asked_before_a_file_is_replaced_and_can_undo_it(
 
     [request] = desk.asked
     assert str(file) in request.target
+    shown = {"operation": request.operation, "tool": request.tool, "target": request.target}
+    assert Approval.from_api(shown).risk == "high"
     assert "New words" in desk.call("read_file", path=str(file))
     assert "rollback_changes" in answer
     assert "Restored" in desk.call("rollback_changes")

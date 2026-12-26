@@ -12,7 +12,6 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, Annotated
 
 from pydantic import Field, TypeAdapter, ValidationError, WrapValidator
-from pydantic_core import PydanticCustomError
 
 from hachi.tools._document_content import (
     DocumentPart,
@@ -67,10 +66,9 @@ def _refuse_other_cells(value: object, check: ValidatorFunctionWrapHandler) -> o
     try:
         return check(value)
     except ValidationError as exc:
-        raise PydanticCustomError(
-            "cell",
-            'A cell is a text, a number, true, false, "" if it is empty, or {{"formula": '
-            '"=SUM(B2:B9)"}}',
+        raise ValueError(
+            'a cell is a text, a number, true, false, "" if it is empty, or {"formula": '
+            '"=SUM(B2:B9)"}'
         ) from exc
 
 

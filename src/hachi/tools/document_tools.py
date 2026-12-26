@@ -300,7 +300,7 @@ def _find_reason_to_keep(desk: _Desk, kind: _Format, target: Path, *, replace: b
             "replaced, call again with replace set to true."
         )
     verdict = desk.gate.require_action(
-        "replace_file",
+        "overwrite_file",  # The approval pages rate a request by such words in its name.
         f"Replace {target}",
         f"The new {kind.name} takes the place of everything in this file.",
     )

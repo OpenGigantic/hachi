@@ -63,8 +63,9 @@ def read_content(
         return kind.validate_python(sent)
     except ValidationError as exc:
         mistake = exc.errors(include_url=False)[0]
+        reason = mistake["msg"].removeprefix("Value error, ")
         place = name_place(name, *(step for step in mistake["loc"] if step not in tags))
-        raise UnusableContentError(place, f"can't be used: {mistake['msg']}.") from exc
+        raise UnusableContentError(place, f"can't be used: {reason}.") from exc
 
 
 def name_place(name: str, *steps: int | str) -> str:
