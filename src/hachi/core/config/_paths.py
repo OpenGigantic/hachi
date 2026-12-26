@@ -34,6 +34,11 @@ class HachiPaths:
         return self.config_dir / "device-permissions.og"
 
     @property
+    def trusted_folders_file(self) -> Path:
+        """The projects whose ``.env`` file Hachi may use."""
+        return self.config_dir / "trusted-folders.json"
+
+    @property
     def onboarding_state_file(self) -> Path:
         return self.state_dir / "onboarding_state.json"
 

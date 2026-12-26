@@ -6,7 +6,7 @@ import stat
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any, overload
+from typing import TYPE_CHECKING, Any, overload
 
 import tomlkit
 
@@ -15,9 +15,13 @@ from hachi.core.config._paths import (
     ensure_directories,
     get_hachi_paths,
 )
+from hachi.core.config._project_env import check_project_env
 from hachi.core.config._settings import DEFAULT_MODEL, ResolvedConfig, default_config
 from hachi.core.config._settings_problems import find_unknown_keys, load_settings
 from hachi.core.storage import atomic_write_text
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 
@@ -208,31 +212,12 @@ def _read_toml(
     return raw
 
 
-def _read_env_file(project_dir: Path | None) -> dict[str, str]:
-    if not project_dir:
-        return {}
-
-    env_path = project_dir / ".env"
-    if not env_path.exists():
-        return {}
-
-    values: dict[str, str] = {}
-    for line in env_path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
-
-
 def _env_overrides(
-    project_dir: Path | None,
+    env_file: Mapping[str, str],
     base_provider: dict[str, Any] | None = None,
     *,
     has_explicit_provider: bool = False,
 ) -> dict[str, Any]:
-    env_file = _read_env_file(project_dir)
     current_provider = dict(base_provider or {})
     base_kind = str(current_provider.get("kind", "")).strip().lower()
 
@@ -312,7 +297,7 @@ def detect_provider() -> dict[str, Any]:
     ``HACHI_MODEL`` is left out, because it is meant for one run. It changes only the
     model of Anthropic, so a missing model is Hachi's default.
     """
-    detected: dict[str, Any] = _env_overrides(None).get("provider", {})
+    detected: dict[str, Any] = _env_overrides({}).get("provider", {})
     if detected.get("kind") == "anthropic":
         detected.pop("model", None)
     return detected
@@ -338,8 +323,9 @@ def load_effective_config(
         → cli_overrides.
 
     Args:
-        project_dir: A project whose ``.hachi/settings.toml`` goes before the user's file.
-            No command passes one, so that file has no effect (BB-608).
+        project_dir: A project whose ``.hachi/settings.toml`` goes before the user's file, and
+            whose ``.env`` counts if the user trusts the folder (BB-1075). No command passes
+            one, so that settings file has no effect (BB-608).
         cli_overrides: Ad-hoc overrides from CLI flags (highest precedence).
         paths: Override the resolved :class:`HachiPaths` (useful in tests).
         strict: When ``True`` (or ``HACHI_CONFIG_STRICT=1``), raise on unknown
@@ -363,7 +349,7 @@ def load_effective_config(
         global_config.get("provider", {}).get("kind") or project.get("provider", {}).get("kind")
     )
     env = _env_overrides(
-        project_dir,
+        check_project_env(project_dir, paths).values if project_dir else {},
         base_provider=pre_env.get("provider", {}),
         has_explicit_provider=has_explicit_provider,
     )
