@@ -3068,8 +3068,19 @@ A move doesn't count as deleting if both places are in folders that the user all
 This holds for `allow_delete` and for the `delete_files` switch, and in every tier that may write.
 Only a single `mv` or `move` that Hachi carries out itself can qualify, because its effect is known before it runs.
 Scripts, chains of commands, and other programs count as before.
-A move that replaces something, starts or ends outside the allowed folders, ends in the trash, or takes an allowed folder away still counts as deleting.
-So does one that touches the data of a Git repository, or a link that points out of the folders.
+For `allow_delete`, a move that replaces something, starts or ends outside the allowed folders, ends in the trash, or takes an allowed folder away still counts as deleting.
+So does one that touches the data of a Git repository.
+The `delete_files` switch doesn't know the effect of these moves, and reads the text of the command.
+So it asks about a move that names the trash, but not about a link with another name that leads there.
+It doesn't ask about a move that replaces a file with `-f` either, because the switch doesn't cover overwriting a file.
+In the `unrestricted` tier, where deleting is allowed, both run without a question.
+
+A link that moves counts as deleting if it points out of the folders, from where it is or from its new place, because a relative link leads somewhere else from another folder.
+Links inside a folder that moves aren't looked at, so one of them can point out of the folders afterwards.
+Hachi checks each path when it is used, and follows the links in it, so the file tools refuse what is behind such a link.
+A folder also stays in its place if a rule leads through a link in it.
+The next session reads the rules again, and the name of a blocked folder would then lead nowhere, so that the folder would be open.
+
 A folder that a person opened for one session doesn't count as allowed here.
 A blocked folder stays closed.
 

@@ -11376,6 +11376,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: The size limit is for text that Hachi reads or writes, not for files that only change their place.
 - Locked by: `test_a_large_file_can_get_another_name` in `tests/unit/tools/test_plain_moves.py`, on a disk that ignores upper and lower case.
 
+### BB-1147: A move looked only at where links led before it
+
+- Symptom: `mv sub/l l` ran without a question for a link to `../.keys`, which led to the blocked `~/.keys` from its new place.
+  `mv cfg cfg2` ran without a question while `blocked_paths` named `cfg/private`, a link to `vault`.
+  The next session found no `cfg/private`, and could read `vault`.
+- Root cause: `stays_in_folders` followed each link from its old place only.
+  The gate keeps only the place where the name of a rule ends, so nothing showed that the name led through `cfg`.
+- Fix: `stays_in_folders` also follows a link from its new place.
+  `FilesystemRules` keeps the names of the rules too, and a folder counts as deleted if one of them leads through a link in it.
+- Avoid: What a link or a name means depends on the places around it, so judge a move by the state after it, also for the next start.
+- Locked by: `test_a_link_is_judged_by_where_it_points_from_its_new_place` and `test_a_folder_stays_if_a_rule_leads_through_a_link_in_it` in `tests/unit/tools/test_plain_moves.py`.
+
 ### BB-1148: A move that failed left new folders behind
 
 - Symptom: `mv a.txt 2026/may/<a name that is too long>` failed, and the empty folders `2026/may` stayed.

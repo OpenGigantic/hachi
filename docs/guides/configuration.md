@@ -255,7 +255,8 @@ In the `"guided"` tier, these moves still count as deleting, so they need `allow
 - a move that replaces a file, with `mv -f`
 - a move out of the allowed folders, or into them
 - a move into the trash
-- a move of an allowed folder itself, or of a link that points out of the allowed folders
+- a move of an allowed folder itself, or of a folder with a link that a rule in `device-permissions.og` leads through
+- a move of a link that points out of the allowed folders, from its old or its new place
 - a move in a script, in a chain of commands, or by another program, such as `ren` or `git mv`
 
 Hachi recognizes a command from its text and from the script files that it runs.

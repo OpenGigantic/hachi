@@ -295,6 +295,52 @@ def test_a_link_is_no_way_out_of_the_folders(computer: _Computer, command: str) 
     computer.refuses(command)
 
 
+@NEEDS_LINKS
+@pytest.mark.parametrize("target", ["../b.txt", "../.keys", "../data"])
+def test_a_link_is_judged_by_where_it_points_from_its_new_place(
+    computer: _Computer, target: str
+) -> None:
+    """BB-1147: only the place counted that the link led to before the move."""
+    computer.allowed = ("Desktop", "repo")
+    (computer.home / "data").symlink_to("repo/.git")
+    (computer.desk / "old" / "l").symlink_to(target)
+
+    computer.refuses("mv old/l l")
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize(
+    ("target", "command"),
+    [("../b.txt", "mv old/l 2026/l"), ("../Documents", "mv old/l l"), ("c.txt", "mv old/l l2")],
+)
+def test_a_link_that_stays_in_the_folders_moves_without_a_question(
+    computer: _Computer, target: str, command: str
+) -> None:
+    (computer.desk / "old" / "l").symlink_to(target)
+
+    assert "Exit Code: 0" in computer.run(command)
+    assert not (computer.desk / "old" / "l").is_symlink()
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("command", ["mv rules old", "mv hop old"])
+@pytest.mark.parametrize("kind", ["allowed", "blocked"])
+def test_a_folder_stays_if_a_rule_leads_through_a_link_in_it(
+    computer: _Computer, kind: str, command: str
+) -> None:
+    """BB-1147: the next session read the rule again, and it led nowhere."""
+    for name, target in {"rules/work": "../hop/next", "hop/next": "../../private"}.items():
+        (computer.desk / name).parent.mkdir()
+        (computer.desk / name).symlink_to(target)
+    if kind == "allowed":
+        computer.allowed = ("Desktop", "Desktop/rules/work")
+    else:
+        computer.rules["blocked_paths"] = str(computer.desk / "rules" / "work")
+
+    computer.refuses(command)
+    assert "Exit Code: 0" in computer.run("mv a.txt hop")
+
+
 @pytest.mark.parametrize(
     "command", ["mv a.txt repo/.git/hooks/pre-commit", "mv repo/.git dotgit", "mv repo/.GIT/x ."]
 )

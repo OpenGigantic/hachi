@@ -101,6 +101,8 @@ class FilesystemRules:
     allow_write: bool
     allow_delete: bool
     max_file_size_mb: int
+    # Both lists as the file has them. A name can lead through a link to the path above.
+    names: tuple[Path, ...]
 
 
 @dataclass(frozen=True)
@@ -404,6 +406,7 @@ class PermissionGate:
             allow_write=changes and cfg.get("allow_write", "true").lower() == "true",
             allow_delete=changes and cfg.get("allow_delete", "false").lower() == "true",
             max_file_size_mb=int(cfg.get("max_file_size_mb", "50")),
+            names=tuple(Path(p).expanduser() for p in parse_csv(f"{raw_allowed},{raw_blocked}")),
         )
 
     def _build_terminal_rules(self, node_map: dict) -> TerminalRules:
