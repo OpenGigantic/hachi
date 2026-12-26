@@ -3055,3 +3055,21 @@ The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (
 Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
+
+## Undo file changes per conversation (2026-12-26)
+
+Found.
+All chats share one list of file changes that can be undone, and an entry didn't say which chat made it.
+So an undo in one chat took back what another chat had just done (BB-1070).
+
+Decided.
+Each entry has the saved id of the conversation that made the change, and a chat takes back only its own changes.
+The changes of a sub-agent belong to the chat that asked it, because it runs with the tools of that chat and has no conversation of its own.
+The changes of a scheduled run belong to the conversation of its schedule, which all its runs share, and "Run now" in a chat counts as that chat.
+An entry without an id, from version 0.4.1 or before, is taken back only if the call names its file, and the question then says that the chat isn't known.
+If somebody else changed the same file later, Hachi refuses the undo, because restoring the older text would take back that change too.
+Hachi still asks before every undo while `delete_files` is on, also when it restores a file.
+
+Why.
+A person expects "undo your last change" to mean the chat that they are in.
+Guessing the chat of an old entry could delete the work of another one, and a named file with a question can't.

@@ -71,11 +71,11 @@ def test_the_question_names_the_file_and_what_happens_to_it(folder: Path) -> Non
         [removal], removed = _undo(gateway, chat)
         [restore], restored = _undo(gateway, chat)
 
-    assert removal["target"].startswith(f"Remove '{new.resolve()}'")
+    assert removal["target"].startswith(f"Remove {str(new.resolve())!r}")
     assert "It deletes files" in removal["reason"]
     assert "Removed" in removed
     assert not new.exists()
-    assert restore["target"].startswith(f"Restore '{old.resolve()}'")
+    assert restore["target"].startswith(f"Restore {str(old.resolve())!r}")
     assert "It replaces the file" in restore["reason"]
     assert "Restored" in restored
     assert old.read_text(encoding="utf-8") == "port = 8080\n"
