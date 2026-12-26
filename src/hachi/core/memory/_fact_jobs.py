@@ -56,6 +56,7 @@ def queue_fact_job(
             "has_reminder": has_reminder,
         },
         status=JobStatus.PENDING,
+        session_id=source.session_id,
         job_type="sync",
         max_retries=_TRIES,
         backoff_base_seconds=_BACKOFF_SECONDS,

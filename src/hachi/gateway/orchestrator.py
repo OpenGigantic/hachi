@@ -465,6 +465,7 @@ class AgentSession(TurnRewindMixin):
     _shared_services: ProcessSharedServices | None = None
     _run: int | None = None  # How many agents have run its conversation, including this one.
     _release_conversation: Callable[[], None] | None = None  # Tells others that it is free.
+    _stop_job_events: Callable[[], None] | None = None
 
     def __init__(
         self,
@@ -3032,6 +3033,9 @@ def boot_agent(
     open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
     if session._session_id is not None:
         save_each_call(cost_tracker, session_store, session._session_id)
+        session._stop_job_events = _shared.job_events.listen(
+            session._session_id, emit_runtime_event
+        )
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
@@ -3173,7 +3177,10 @@ def boot_agent(
     # prune idempotency keys, interaction_log, daily_spend, and checkpoint files.
     _retention_cfg = RetentionSettings.model_validate(config.get("retention") or {})
     _job_worker_for_session = JobWorker(
-        job_queue, on_job_event=emit_runtime_event, registry=_job_registry
+        job_queue,
+        on_job_event=emit_runtime_event,
+        registry=_job_registry,
+        find_chat=_shared.job_events.find,
     )
     _resident_worker = ResidentWorkerThread(
         _job_worker_for_session,

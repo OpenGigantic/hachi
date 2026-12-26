@@ -44,6 +44,7 @@ from hachi.core.memory._open_questions import (
     take_open_question,
 )
 from hachi.core.memory._rewind import HistoryRewindMixin
+from hachi.core.obs.trace import current as current_trace
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1075,6 +1076,7 @@ class MemoryManager(HistoryRewindMixin):
             logger.debug("A summary is still being written, so this checkpoint gets none")
             return
         self._compaction_in_flight = True
+        trace = current_trace()
         summary_job = Job(
             job_id="",
             name="generate_structured_summary",
@@ -1082,6 +1084,7 @@ class MemoryManager(HistoryRewindMixin):
             func=self._run_and_clear_summary_job,
             args=(dropped,),
             job_type="background",
+            session_id=trace.session_id if trace else None,
         )
         try:
             self.job_queue.enqueue(summary_job)
@@ -1197,7 +1200,7 @@ class MemoryManager(HistoryRewindMixin):
     # _compaction_in_flight), so this substring is sufficient to locate it.
     _COMPACTION_PLACEHOLDER_SENTINEL: str = "[Context compacted asynchronously."
 
-    def _run_and_clear_summary_job(self, messages: list) -> str:
+    def _run_and_clear_summary_job(self, messages: list) -> None:
         """Background job wrapper: generate a structured summary then apply it back.
 
         Generates the real structured summary via ``_generate_structured_summary``,
@@ -1221,11 +1224,12 @@ class MemoryManager(HistoryRewindMixin):
           - If the placeholder checkpoint was already removed by a subsequent
             compaction before this job ran, the apply-back is a no-op (logged at
             DEBUG).  We never append a stray summary in that case.
+          - The job returns nothing, because the job queue saves what a job returns, and the
+            summary repeats what the user said.
         """
         try:
             summary = self._generate_structured_summary(messages)
             self._apply_summary_to_history(summary)
-            return summary
         finally:
             self._compaction_in_flight = False
 

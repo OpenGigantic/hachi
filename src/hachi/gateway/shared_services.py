@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from hachi.gateway.job_events import JobEvents
 from hachi.gateway.mcp_boot import ServerPool
 from hachi.gateway.routing_store import RoutingConfigStore
 from hachi.gateway.session_resources import close_optional
@@ -73,6 +74,7 @@ _ONE_PER_PROCESS = (
     "_store_file",
     "_replaced_stores",
     "job_queue",
+    "job_events",
     "scheduler",
     "scheduler_runner_started",
     "_schedule_runner_lock",
@@ -221,6 +223,7 @@ class ProcessSharedServices:
 
     # Process-level durable JobQueue shared with GatewayControlPlane for /runs/{id}/wake (ADR-0004).
     job_queue: JobQueue | None = field(default=None)
+    job_events: JobEvents = field(default_factory=JobEvents)  # Which chats hear of their jobs.
     # Process-level SessionStore shared across sessions and gateway routes (BB-363).
     session_store: SessionStore | None = field(default=None)
     _store_file: tuple[int, int] | None = field(default=None, repr=False)

@@ -51,10 +51,22 @@ class JobWorker:
         queue: JobQueue,
         on_job_event: Callable[[str, dict[str, Any]], None] | None = None,
         registry: "JobRegistry | None" = None,
+        find_chat: Callable[[str], Callable[[str, dict[str, Any]], None] | None] | None = None,
     ) -> None:
+        """Create a worker, which runs nothing until ``execute_one`` is called.
+
+        Args:
+            queue: Where the jobs are.
+            on_job_event: Takes the name and the payload of each event about a job.
+            registry: The handlers of the jobs that name one.
+            find_chat: Returns what takes the events of the chat with an id, or None if that
+                chat isn't open. With it, ``on_job_event`` only gets the events of jobs that
+                belong to no chat.
+        """
         self.queue = queue
         self.on_job_event = on_job_event or (lambda *_a, **_kw: None)
         self.registry = registry
+        self._find_chat = find_chat
         self._running = False
         self._postponed: set[str] = set()  # The jobs that were said to wait, by their ids.
 
@@ -101,7 +113,8 @@ class JobWorker:
                     "Job %r is unexecutable (no func, no handler); failing without retry",
                     job.name,
                 )
-                self.on_job_event(
+                self._report(
+                    job,
                     "job.failed",
                     {
                         "job_id": job.job_id,
@@ -123,7 +136,8 @@ class JobWorker:
                 duration_seconds=duration,
             )
             logger.debug(f"Job {job.name} completed in {duration:.2f}s")
-            self.on_job_event(
+            self._report(
+                job,
                 "job.completed",
                 {
                     "job_id": job.job_id,
@@ -165,7 +179,8 @@ class JobWorker:
                     job.attempt,
                     e,
                 )
-                self.on_job_event(
+                self._report(
+                    job,
                     "job.dead_letter",
                     {
                         "job_id": job.job_id,
@@ -199,11 +214,20 @@ class JobWorker:
         finally:
             _on_start.reset(token)
 
+    def _report(self, job: Job, event_name: str, payload: dict[str, Any]) -> None:
+        """Tell the chat that a job works for, or nobody if that chat isn't open."""
+        report: Callable[[str, dict[str, Any]], None] | None = self.on_job_event
+        if self._find_chat is not None and job.session_id:
+            report = self._find_chat(job.session_id)
+        if report is not None:
+            report(event_name, payload)
+
     def _report_start(self, job: Job) -> None:
         """Say that a job starts, unless it was said to wait and this can be one more look."""
         if job.job_id in self._postponed:
             return
-        self.on_job_event(
+        self._report(
+            job,
             "job.started",
             {
                 "job_id": job.job_id,
@@ -224,7 +248,8 @@ class JobWorker:
 
     def _report_wait(self, job: Job, reason: Exception, seconds: float) -> None:
         """Say that a job waits for its next try, so it isn't listed as running."""
-        self.on_job_event(
+        self._report(
+            job,
             JOB_RETRY,
             {
                 "job_id": job.job_id,
