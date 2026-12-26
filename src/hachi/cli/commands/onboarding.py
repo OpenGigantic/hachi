@@ -293,22 +293,34 @@ def _modify_permissions_path(
     show_current_permissions(console)
 
 
-def reauth() -> None:
-    """Clear stored API credentials (like Slack/Notion tokens) so you can update them."""
+def reauth(
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
+) -> None:
+    """Delete every saved key, your model provider's too, so you can enter new ones."""
     vault = CredentialVault()
-    deleted = vault.clear_all()
-    if deleted > 0:
-        console.print(
-            Panel(
-                "[bold green]Credentials cleared successfully![/bold green]\n\n"
-                "The next time you boot Hachi and trigger an integration,\n"
-                "you will be prompted to enter your new tokens.",
-                title="Reauthentication Complete",
-                border_style="green",
-            )
+    saved = vault.list_token_metadata()
+    if not saved:
+        console.print("[yellow]No saved keys, so there is nothing to delete.[/yellow]")
+        return
+
+    if not yes:
+        console.print("This deletes every key that Hachi has saved:")
+        for key in saved:
+            console.print(f"  {key['name']} ({key['backend']})", markup=False, soft_wrap=True)
+        if not typer.confirm("Delete them all?", default=False):
+            console.print("[yellow]Cancelled.[/yellow] Your keys are still saved.")
+            return
+
+    vault.clear_all()
+    console.print(
+        Panel(
+            "[bold green]Every saved key is deleted.[/bold green]\n\n"
+            "To chat again, run [cyan]hachi quickstart[/cyan] and enter your provider's key.\n"
+            "To save any other key, run [cyan]hachi secrets --set NAME[/cyan].",
+            title="Reauthentication Complete",
+            border_style="green",
         )
-    else:
-        console.print("[yellow]No credentials vault found. You're already starting fresh.[/yellow]")
+    )
 
 
 def setup(

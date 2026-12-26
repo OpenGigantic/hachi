@@ -3815,6 +3815,16 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: `hachi reauth` deleted your model provider's key without asking
+
+- Symptom: `hachi reauth` spoke of integration tokens only, but it deleted every saved key, so no chat worked afterward.
+  It didn't ask first, and it didn't say what it had deleted.
+- Root cause: the command called `CredentialVault.clear_all`, which deletes every recorded name, while its help and its closing message described only some of them.
+- Fix: the command lists each name with the store that holds it, asks before it deletes, and takes `--yes` for scripts.
+  Its help and its closing message now say that every key goes.
+- Avoid: a command that deletes saved data names what it is about to delete, and asks first.
+- Locked by: `tests/unit/cli/test_reauth.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
