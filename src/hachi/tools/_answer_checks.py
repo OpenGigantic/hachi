@@ -25,6 +25,8 @@ from hachi.tools._strftime_forms import find_wrong_forms
 from hachi.tools._tiny_errors import find_tiny_errors
 from hachi.tools._total_rows import find_total_rows
 from hachi.tools._truth_values import find_hidden_truth_value
+from hachi.tools._unlike_measures import find_sizes_by_letter
+from hachi.tools._unlike_units import find_mixed_units
 from hachi.tools._words_among_dates import find_words_among_dates
 from hachi.tools._words_for_no_value import find_words_for_no_value
 
@@ -35,6 +37,8 @@ CHECKS = (
     find_misread_clocks,
     find_misread_lengths,
     find_lost_orders,
+    find_mixed_units,
+    find_sizes_by_letter,
     find_lost_values,
     find_misread_dates,
     find_cut_dates,

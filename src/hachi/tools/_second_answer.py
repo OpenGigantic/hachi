@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from hachi.tools._amount_conditions import asks_for_words, write_pattern
 from hachi.tools._column_uses import find_meanings, find_uses
+from hachi.tools._compared_units import find_unlike_units
 from hachi.tools._file_table import choose_kind, quote, show_name
 from hachi.tools._parts_of_amounts import read_whole
 from hachi.tools._quoted_texts import read_quoted_texts
@@ -173,11 +174,14 @@ def _find_number_columns(finding: Finding) -> list[Column]:
         ]
     meanings = find_meanings(finding, amounts)
     uses = find_uses(finding.sql, meanings)
+    # The numbers of 900 g and 1 kg can't be compared, but the amounts can.
+    unlike = {value.column for each in find_unlike_units(finding) for value in each.values()}
     return [
         column
         for column in amounts
         if (is_open or column.name.lower() in uses.read)
         and column.name.lower() not in uses.as_texts
+        and column.name not in unlike
     ]
 
 

@@ -763,3 +763,5 @@ tests/unit/tools/test_tiny_errors.py,Files & Workspace
 tests/unit/tools/test_percent_factors.py,Memory & Context
 tests/unit/tools/test_days_without_signs.py,Files & Workspace
 tests/unit/tools/test_strftime_forms.py,Files & Workspace
+tests/unit/tools/test_unlike_measures.py,Files & Workspace
+tests/unit/tools/test_unlike_units.py,Files & Workspace

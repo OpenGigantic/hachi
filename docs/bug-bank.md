@@ -11426,3 +11426,42 @@ The agent pays far more attention to a comment beside the function than to a doc
   In `IN ('1', '01')`, the first text does no harm, so that is answered.
 - Avoid: When a check refuses one way to write a condition, look for the ways beside it.
 - Locked by: `test_a_month_without_its_zero_is_refused` in `tests/unit/tools/test_strftime_forms.py`.
+
+### BB-1113: 1 kg without 900 g was -899
+
+- Symptom: With net weights in grams and gross weights in kilograms, `to_number(gross) - to_number(net)` gave -899, and `SUM(to_number(eur)) + SUM(to_number(usd))` added euros to dollars.
+- Root cause: The units were compared inside one column and one sum, and here each column had only one.
+- Fix: A question that adds, subtracts, or compares values of two columns runs again with all of them in one unit.
+  If that changes the answer, it is refused with `to_number(gross, 'kg')` for both columns, or with the advice to use a rate for two currencies.
+  A value beside `*` or `/` is left alone, because `to_number(gross) * 1000` is a conversion.
+  So are units that have nothing to do with each other, and a column without a unit.
+- Avoid: When a check looks at one column, ask what two columns do together.
+- Locked by: `test_grams_are_not_subtracted_from_kilograms` and `test_other_calculations_with_two_columns_are_answered` in `tests/unit/tools/test_unlike_units.py`.
+
+### BB-1114: Different euros and dollars were added up
+
+- Symptom: `SUM(DISTINCT to_number(price))` over `10 €` and `$5` gave 15, although `SUM(to_number(price))` was refused.
+- Root cause: The question that notes the units put the whole inside of the sum behind a comma, and `DISTINCT` isn't allowed there.
+  The error of that question counted as a check that can't be done.
+- Fix: The word before the value is left out there, and with `DISTINCT`, each number counts once.
+- Avoid: When a check can't run its own question, find out for which questions that is so.
+- Locked by: `test_different_amounts_in_two_currencies_are_not_added_up` in `tests/unit/tools/test_sums_side_by_side.py`.
+
+### BB-1115: The right comparison of grams with kilograms was refused
+
+- Symptom: `WHERE net < gross` with `900 g` and `1 kg` was refused with the advice to use `to_number(net)` and `to_number(gross)`, which found nothing.
+  `WHERE net > '0.5 kg'` was refused in the same way.
+- Root cause: SQLite compares these amounts by their size, but the second answer used 900 and 1.
+- Fix: Values that are compared in two units of one kind are checked only by the second answer with one unit for all.
+- Avoid: Follow the advice of a refusal in its test, and check that the answer is right then.
+- Locked by: `test_amounts_in_two_units_can_be_compared` in `tests/unit/tools/test_unlike_units.py`.
+
+### BB-1116: The largest one of 2 kg, 3 l, and 10 kg was 3 l
+
+- Symptom: `MAX(amount)` over kilograms and liters gave `3 l` without a word, and with `WHERE unit_of(amount) = 'kg'`, it gave `2 kg` and not `10 kg`.
+- Root cause: A column with units that can't be converted is a text (BB-892), so SQLite compares it letter by letter.
+- Fix: Such a question runs again in the order of the amounts.
+  If that compares only amounts of one kind and gives another answer, the question is refused with `to_number(amount)`.
+  If it compares kilograms with liters, the answer stays and gets a remark that names `unit_of(amount)`.
+- Avoid: A column that stays a text on purpose still needs a word when a question asks for its largest value.
+- Locked by: `tests/unit/tools/test_unlike_measures.py`.

@@ -137,6 +137,7 @@ class Finding:
         compounds: The places where it puts the rows of several SELECTs together.
         amounts: What read the amounts in the files.
         dates: What read the dates in them.
+        remarks: What the checks say about an answer that isn't wrong enough to refuse it.
     """
 
     cursor: sqlite3.Cursor
@@ -148,6 +149,7 @@ class Finding:
     compounds: Sequence[Compound]
     amounts: AmountReader
     dates: DateReader
+    remarks: list[str] = field(default_factory=list)
 
     @property
     def columns(self) -> list[str]:
@@ -188,7 +190,7 @@ class Finding:
 
         Only after its rows were read, it is known which texts have no number.
         """
-        if remark := self._warn_about_words():
+        if remark := self._warn_about_words() + " ".join(["", *self.remarks]):
             return remark
         code = _NOT_CODE.sub("''", self.sql)
         if self.mixes_columns:
