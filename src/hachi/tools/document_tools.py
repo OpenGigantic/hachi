@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import ONLY_THE_USER_INSTALLS, install_command
-from hachi.core.storage import atomic_write_document
+from hachi.core.storage import FileBusyError, atomic_write_document, hold_files
 from hachi.tools._document_content import UnusableContentError
+from hachi.tools._undo import note_result, take_snapshot
 from hachi.tools._word_documents import build_word_document
 from hachi.tools._workbooks import build_workbook
 from hachi.tools.os_tools import (
@@ -20,7 +21,6 @@ from hachi.tools.os_tools import (
     UnusableNameError,
     _normalize_user_path,
     find_write_refusal,
-    take_snapshot,
 )
 
 if TYPE_CHECKING:
@@ -282,23 +282,40 @@ def _save(
     is_there = target.exists()
     if is_there and (refusal := _find_reason_to_keep(desk, kind, target, replace=replace)):
         return refusal, ""
-    if (failure := take_snapshot(desk.checkpoints, target, kind.tool)) is not None:
+    if failure := _write(desk, kind, target, data, may_exist=is_there):
         return failure, ""
-    try:
-        atomic_write_document(target, data)
-    except OSError as exc:
-        return f"Error writing file: {exc}. Nothing was changed.", ""
     return "", " rollback_changes brings the old file back." if is_there else ""
+
+
+def _write(desk: _Desk, kind: _Format, target: Path, data: bytes, *, may_exist: bool) -> str:
+    """Write *data* while no other call changes *target*, and return why it didn't work, if so."""
+    try:
+        with hold_files(target):
+            if target.exists() and not may_exist:  # Another call was faster.
+                return _explain_existing(kind, target)
+            if (failure := take_snapshot(desk.checkpoints, target, kind.tool)) is not None:
+                return failure
+            atomic_write_document(target, data)
+            note_result(desk.checkpoints, target)
+    except FileBusyError as exc:
+        return f"Error: {exc}"
+    except OSError as exc:
+        return f"Error writing file: {exc}. Nothing was changed."
+    return ""
+
+
+def _explain_existing(kind: _Format, target: Path) -> str:
+    return (
+        f"Error: '{target}' exists already. {kind.tool} makes new files and can't change one, "
+        "so everything in it would be lost. Choose another name. If the user wants all of it "
+        "replaced, call again with replace set to true."
+    )
 
 
 def _find_reason_to_keep(desk: _Desk, kind: _Format, target: Path, *, replace: bool) -> str:
     """Return why the file at *target* stays, or an empty text if a person lets it go."""
     if not replace:
-        return (
-            f"Error: '{target}' exists already. {kind.tool} makes new files and can't change one, "
-            "so everything in it would be lost. Choose another name. If the user wants all of it "
-            "replaced, call again with replace set to true."
-        )
+        return _explain_existing(kind, target)
     verdict = desk.gate.require_action(
         "overwrite_file",  # The approval pages rate a request by such words in its name.
         f"Replace {target}",

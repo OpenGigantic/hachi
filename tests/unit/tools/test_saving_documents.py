@@ -89,6 +89,17 @@ def test_a_new_file_gets_the_folders_that_it_needs_and_can_be_undone(
     assert not file.exists()
 
 
+def test_an_undo_keeps_what_a_person_changed_in_the_document(tmp_path: Path, kind: str) -> None:
+    desk = _Desk(tmp_path)
+    file = desk.open / f"new.{kind}"
+    desk.write(file, kind)
+    file.write_bytes(_OLD)
+
+    assert "has changed since then" in desk.call("rollback_changes")
+
+    assert file.read_bytes() == _OLD
+
+
 def test_a_file_that_exists_is_not_replaced(tmp_path: Path, kind: str) -> None:
     desk = _Desk(tmp_path, answers="approve")
     file = desk.old(kind)
