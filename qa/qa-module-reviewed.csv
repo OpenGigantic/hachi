@@ -418,3 +418,4 @@ tests/integration/test_session_turn_ids.py,API & Gateway
 tests/unit/core/test_memory_rewind.py,Memory & Context
 tests/unit/core/test_transcript_rewind.py,Persistence & Data Integrity
 tests/unit/gateway/test_turn_rewind.py,API & Gateway
+tests/unit/cli/test_reauth.py,CLI & Terminal UI
