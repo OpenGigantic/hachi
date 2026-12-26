@@ -1,8 +1,7 @@
 """Find columns of versions and of places in a list, such as ``1.10`` in a bill of quantities.
 
 As numbers, ``1.1`` and ``1.10`` are the same, and as texts, ``3.10`` comes before ``3.9``. Such
-columns have an order of their own, which goes by the parts between the points. Texts such as
-``Week 10`` have the same order.
+columns have an order of their own, which goes by the parts between the points.
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from hachi.tools._numbered_texts import NumberedFinder, read_period
+from hachi.tools._numbered_texts import read_period
 
 _DOTTED = re.compile(
     r"v?[0-9]+(?:\.[0-9]+)*(?P<letters>[-_. ]?[a-z]+[-_. ]?[0-9]*)?", re.IGNORECASE
@@ -44,12 +43,10 @@ class DottedFinder:
 
     Attributes:
         example: The first cell with a point.
-        numbered: Finds out whether they are texts with a number, such as ``Week 10``.
     """
 
     def __init__(self) -> None:
         self.example = ""
-        self.numbered = NumberedFinder()
         self._cells = 0
         self._last = ""
         self._texts: dict[float, str] = {}  # The first text for each number.
@@ -64,7 +61,6 @@ class DottedFinder:
 
     def add(self, cell: str) -> None:
         """Look at a cell, unless it is clear already."""
-        self.numbered.add(cell)
         if self._has_others or self._cells >= _CELLS_TO_LOOK_AT:
             return
         self._cells += 1

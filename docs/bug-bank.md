@@ -11470,12 +11470,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 ### BB-1117: The tenth week came before the second one
 
 - Symptom: `ORDER BY week` gave Week 1, Week 10, and Week 2, the latest one of `Q4 2023` and `Q2 2024` was `Q4 2023`, and the best score of `9/20` and `17/20` was `9/20`.
-- Root cause: Only versions, places in a list, and amounts had an order of their own, and every other text went letter by letter.
-- Fix: A column has the order of versions, `COLLATE parts`, if its texts are the same except for one number that counts something, such as a week, a step, or the points of a score.
-  Quarters, halves, and weeks with a year have it too, and go by the year first.
-  Names such as `Room 10` and `DIN 7`, and columns that also have words such as `Holiday`, keep the order of the letters.
-  An answer that the numbers would change gets a remark that names `COLLATE parts`.
-- Avoid: Ask of each kind of text what a person means by the largest one.
+  Nothing said so.
+- Root cause: Only versions, places in a list, and amounts have an order of their own, and every other text goes letter by letter.
+- Fix: The rows stay as they are.
+  If the texts in a column are the same except for one number, the question runs again in the order of the numbers.
+  If that changes the answer, a remark names the place, two texts, and `COLLATE parts`.
+  `COLLATE parts` sorts quarters, halves, and weeks with a year by the year first.
+- Avoid: Don't give a column another order because most questions want it.
+  SQLite forgets that order behind `MAX`, a comparison with it can already be right, and a join by it took 13 times as long.
 - Locked by: `tests/unit/tools/test_numbered_texts.py`.
 
 ### BB-1118: Three of two paid bills were above 0
@@ -11486,6 +11488,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   If that changes the answer, it is refused with the text to compare, as `paid = 1` is.
 - Avoid: When a check looks for the wording of a condition, go through all operators of SQL.
 - Locked by: `tests/unit/tools/test_truth_above_zero.py`.
+
+### BB-1119: A remark about the order hid the one about mixed columns
+
+- Symptom: Two files with the columns in another order were put together with `UNION ALL`, and the warning about that was gone when `ORDER BY order_id` also got a remark.
+- Root cause: The remarks of the checks were returned in place of the warning.
+- Fix: An answer gets the warning and each remark once.
+- Avoid: When a function returns the first thing it finds, ask what the others would have said.
+- Locked by: `test_the_remark_keeps_the_warning_about_mixed_columns` in `tests/unit/tools/test_numbered_texts.py`.
 
 ### BB-1126: The number of shipped parts was taken for a yes
 

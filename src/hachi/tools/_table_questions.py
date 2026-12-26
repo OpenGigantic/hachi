@@ -186,11 +186,14 @@ class Finding:
         return lines, different
 
     def warn(self) -> str:
-        """Return a sentence about a question that easily misleads, or an empty text.
+        """Return what to say about the answer of a question that easily misleads.
 
         Only after its rows were read, it is known which texts have no number.
         """
-        if remark := self._warn_about_words() + " ".join(["", *self.remarks]):
+        return self._find_warning() + " ".join(["", *dict.fromkeys(self.remarks)])
+
+    def _find_warning(self) -> str:
+        if remark := self._warn_about_words():
             return remark
         code = _NOT_CODE.sub("''", self.sql)
         if self.mixes_columns:

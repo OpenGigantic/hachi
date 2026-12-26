@@ -314,7 +314,7 @@ class Column:
             return f"{name} (text, because only {self.numbers} of {self.values} are numbers{use})"
         if self.amount:
             return f"{name} (text; to calculate use {self.advise()})"
-        return name if self.is_date else name + self.dotted.numbered.describe()
+        return name
 
     def advise(self) -> str:
         """Return how a question gets the numbers in the amounts of this column."""
@@ -337,7 +337,7 @@ def choose_kind(column: Column) -> str:
     """Return what SQLite is told about a column when its table is made."""
     if column.is_number:
         return "NUMERIC"
-    if column.is_code or (column.dotted.numbered.is_numbered and not column.is_date):
+    if column.is_code:
         return "TEXT COLLATE parts"
     return "TEXT COLLATE amount" if column.is_amount else "TEXT"
 
