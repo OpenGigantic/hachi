@@ -218,17 +218,18 @@ def serve(
 
     log_path = _start_log_file()
     activity = ActivityLog(console)
+    server: GatewayHTTPServer | None = None
+    runtime: _InProcessGatewayRuntime | None = None
     stop_as_with_ctrl_c()
-    try:
-        with activity, finish_first() as stop:
-            server, base_url, runtime, auth_token = _start_serve_gateway(
-                host, port, _frontend_dist, activity
-            )
-    except OSError as exc:
-        console.print(f"[bold red]Failed to start gateway:[/] {exc}")
-        raise typer.Exit(1) from exc
-
-    try:
+    try:  # A signal can come as soon as the start is over (BB-1092).
+        try:
+            with activity, finish_first() as stop:
+                server, base_url, runtime, auth_token = _start_serve_gateway(
+                    host, port, _frontend_dist, activity
+                )
+        except OSError as exc:
+            console.print(f"[bold red]Failed to start gateway:[/] {exc}")
+            raise typer.Exit(1) from exc
         with activity:
             if stop.is_requested:
                 raise KeyboardInterrupt
@@ -242,8 +243,10 @@ def serve(
     finally:
         ignore_repeats()
         # The activity log is closed by now, so closing connections adds no lines to it.
-        runtime.shutdown()
-        server.stop()
+        if runtime is not None:
+            runtime.shutdown()
+        if server is not None:
+            server.stop()
 
 
 def _print_serve_summary(base_url: str, log_path: Path, *, web_ui: bool) -> None:

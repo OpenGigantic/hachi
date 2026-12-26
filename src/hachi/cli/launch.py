@@ -25,7 +25,7 @@ from hachi.cli.first_run import (
     _pre_flight_check,
     _run_first_launch_setup,
 )
-from hachi.cli.gateway_runtime import forget_late_writes
+from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, forget_late_writes
 from hachi.cli.gateway_server import (
     _resolve_gateway_auth_token,
     _start_gateway_server,
@@ -52,6 +52,7 @@ from hachi.core.events import BUDGET_UNENFORCED
 from hachi.core.llm import find_model_mistakes
 from hachi.core.sessions import SessionStore
 from hachi.core.storage import is_damage
+from hachi.gateway.control_plane import GatewayHTTPServer
 from hachi.gateway.errors import explain_failed_call
 from hachi.gateway.orchestrator import AgentSession, boot_agent
 from hachi.gateway.schedule_service import ScheduleService
@@ -338,21 +339,22 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         setup_rotating_log(_default_log_path())
 
     host = "127.0.0.1"
+    server: GatewayHTTPServer | None = None
+    runtime: _InProcessGatewayRuntime | None = None
     stop_as_with_ctrl_c()
-    try:
-        token = _resolve_gateway_auth_token(host)
-        with finish_first() as stop:
-            server, base_url, runtime = _start_gateway_server(
-                host=host,
-                port=0,
-                attach_runtime=True,
-                resume_session_id=resume_session_id,
-            )
-    except OSError as exc:
-        console.print(f"[bold red]Failed to start the gateway:[/] {escape(str(exc))}")
-        raise typer.Exit(1) from exc
-
-    try:
+    try:  # A signal can come as soon as the start is over (BB-1092).
+        try:
+            token = _resolve_gateway_auth_token(host)
+            with finish_first() as stop:
+                server, base_url, runtime = _start_gateway_server(
+                    host=host,
+                    port=0,
+                    attach_runtime=True,
+                    resume_session_id=resume_session_id,
+                )
+        except OSError as exc:
+            console.print(f"[bold red]Failed to start the gateway:[/] {escape(str(exc))}")
+            raise typer.Exit(1) from exc
         if runtime is None:
             cockpit = CockpitApp(base_url, token, resume_session_id)
         else:
@@ -362,11 +364,14 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         with finish_first(cockpit.leave_when_ready):
             if not stop.is_requested:
                 cockpit.run()
+    except KeyboardInterrupt:
+        pass  # It came before the chat was drawn, or as it closed. The end follows.
     finally:
         ignore_repeats()  # Textual's loop took its handler for SIGTERM away.
         if runtime is not None:
             runtime.shutdown()
-        server.stop()
+        if server is not None:
+            server.stop()
         _say_what_still_runs(threading.enumerate(), console.print)
 
 

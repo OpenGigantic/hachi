@@ -11373,3 +11373,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_wait_until_interrupted` sleeps for one second at a time.
 - Avoid: Don't rely on a signal to interrupt a long sleep or wait, because another thread can get it.
 - Locked by: `test_signals_that_another_thread_gets_end_the_wait_soon` in `tests/integration/test_stop_signals.py`.
+
+### BB-1092: A stop signal right after the start skipped the shutdown
+
+- Symptom: `test_a_service_that_is_stopped_while_it_starts_stops` failed once in CI, because `hachi serve` ended with status 130 instead of 0.
+  A service manager counts that as a failure.
+- Root cause: `finish_first` puts the usual handlers back when the start is over, and the `try` block with the shutdown began after that.
+  A signal between the two raised `KeyboardInterrupt` where nothing caught it, so nothing was closed.
+  `hachi gateway`, `hachi serve`, and the full-screen chat had the same gap.
+- Fix: In all three, the block with the shutdown begins before the start.
+- Avoid: Begin the `try` block whose end closes something before that thing exists, not on the line after.
+- Locked by: `test_a_signal_right_after_the_start_ends_hachi_in_order` in `tests/integration/test_a_signal_right_after_the_start.py`.

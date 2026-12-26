@@ -317,18 +317,17 @@ def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None
     server: GatewayHTTPServer | None = None
     runtime: _InProcessGatewayRuntime | None = None
     stop_as_with_ctrl_c()
-    try:
-        with finish_first() as stop:
-            server, base_url, runtime = _start_gateway_server(
-                host=host,
-                port=port,
-                attach_runtime=attach_runtime,
-            )
-    except OSError as exc:
-        console.print(f"[bold red]Failed to start gateway server:[/] {exc}")
-        raise typer.Exit(1) from exc
-
-    try:
+    try:  # A signal can come as soon as the start is over (BB-1092).
+        try:
+            with finish_first() as stop:
+                server, base_url, runtime = _start_gateway_server(
+                    host=host,
+                    port=port,
+                    attach_runtime=attach_runtime,
+                )
+        except OSError as exc:
+            console.print(f"[bold red]Failed to start gateway server:[/] {exc}")
+            raise typer.Exit(1) from exc
         if not stop.is_requested:
             _print_gateway_summary(base_url, attach_runtime=attach_runtime)
             _wait_until_interrupted()
