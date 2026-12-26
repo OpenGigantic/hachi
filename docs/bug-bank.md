@@ -11338,6 +11338,14 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1125: On a phone, no conversation could be deleted
+
+- Symptom: The menu on a phone lists the recent conversations, but had no way to delete one.
+- Root cause: Only the list in the header of a wide screen has the delete buttons, and a phone doesn't show that list.
+- Fix: Each conversation in the phone's menu has a delete button.
+  Both lists use `useConversationDeletion`, which asks first and opens Home when the conversation on screen is deleted.
+- Avoid: When a phone shows another component for the same thing, compare what a person can do in both.
+- Locked by: `on a phone, where the menu has the list (BB-1125)` in `frontend/src/features/conversation/deletion.test.tsx`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.

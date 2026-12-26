@@ -28,11 +28,17 @@
   list-style: none;
 }
 
-.item {
+.row {
   display: flex;
   align-items: center;
+}
+
+.item {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: var(--space-3);
-  width: 100%;
+  min-width: 0;
   min-height: calc(var(--space-7) - var(--space-1));
   padding: 0 var(--space-3);
   border: none;
@@ -68,4 +74,25 @@
 
 .item[aria-current="true"] .label {
   font-weight: var(--weight-medium);
+}
+
+/* As high as its row and just as wide, so a finger doesn't open the conversation instead. */
+.deleteButton {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: calc(var(--space-7) - var(--space-1));
+  height: calc(var(--space-7) - var(--space-1));
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--hachi-muted);
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.deleteButton:hover {
+  background: var(--hachi-danger-tint);
+  color: var(--hachi-danger-fg);
 }

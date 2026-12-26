@@ -18,7 +18,7 @@ import { TopBarActions } from '../../components/shell/TopBarActions';
 import { RoundIconButton } from '../../components/ui/RoundIconButton';
 import { HachiMascot } from '../../components/brand/HachiMascot';
 import { LeashPrompt } from '../../components/brand/LeashPrompt';
-import type { Integration, Session } from '../../lib/data/types';
+import type { Integration } from '../../lib/data/types';
 // Side-effect import: registers the "chat" loader with bootstrapLiveData()
 // and makes loadSessions available for the per-route refresh below.
 import {
@@ -30,7 +30,6 @@ import {
 } from '../../lib/data/domains/chat';
 import ContinuousVoice from './components/ContinuousVoice';
 import { getVoiceConfig } from '../../lib/data/domains/voice';
-import { DeleteConversationDialog } from './components/DeleteConversationDialog';
 import { SessionPicker } from './components/SessionPicker';
 import { MessageItem } from './components/MessageItem';
 import { StarterButton } from './components/StarterButton';
@@ -41,6 +40,7 @@ import { canResend, isUnfinished, isWorking } from '../../lib/data/domains/chatT
 import { editMessage, openPastConversation } from './data';
 import { canEditMessage } from './editing';
 import { CHAT_STARTERS, FIRST_VISIT_STARTERS } from './starters';
+import { useConversationDeletion } from './useConversationDeletion';
 import { useFollowOutput } from './useFollowOutput';
 import styles from './Conversation.module.css';
 
@@ -101,7 +101,7 @@ export function Conversation({
   // M8: session picker open state
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerButton = useRef<HTMLButtonElement>(null);
-  const [deleting, setDeleting] = useState<Session | null>(null);
+  const { askToDelete, dialog: deleteDialog } = useConversationDeletion(sessionParam);
 
   // Continuous-voice overlay state
   const [continuousOpen, setContinuousOpen] = useState(false);
@@ -226,14 +226,6 @@ export function Conversation({
   if (isPastSession) welcomeTitle = 'No messages in this conversation';
   else if (firstVisit) welcomeTitle = 'Welcome. Hachi is ready';
 
-  const handleDeleteSession = (session: Session) => {
-    if (dataMode !== 'live') {
-      showToast('Session deletion is available in live mode only', 'blocked');
-      return;
-    }
-    setDeleting(session);
-  };
-
   // FIX 3: clean up 0-message sessions via backend route
   const handleCleanupEmpty = () => {
     if (dataMode !== 'live') {
@@ -293,7 +285,7 @@ export function Conversation({
                 sessions={sessions}
                 activeId={pastId ?? activeSessionId ?? null}
                 onSwitch={selectConversation}
-                onDelete={handleDeleteSession}
+                onDelete={askToDelete}
                 onCleanupEmpty={handleCleanupEmpty}
                 onClose={() => setPickerOpen(false)}
               />
@@ -455,15 +447,7 @@ export function Conversation({
         </div>
       )}
 
-      {deleting && (
-        <DeleteConversationDialog
-          session={deleting}
-          onDeleted={() => {
-            if (deleting.id === sessionParam) void navigate({ to: '/', replace: true });
-          }}
-          onClose={() => setDeleting(null)}
-        />
-      )}
+      {deleteDialog}
 
       {/* ---- continuous voice overlay ---- */}
       <ContinuousVoice

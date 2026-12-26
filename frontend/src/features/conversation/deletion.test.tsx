@@ -216,6 +216,53 @@ describe('the conversation on screen', () => {
   });
 });
 
+describe('on a phone, where the menu has the list (BB-1125)', () => {
+  /** Open a page at a phone's width, then its menu. */
+  async function openMenu(url: string) {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    saved = [PUNE, DOG];
+    const history = createMemoryHistory({ initialEntries: [url] });
+    render(<RouterProvider router={createRouter({ routeTree, history })} />);
+    const menu = await screen.findByRole('button', { name: 'Open navigation' });
+    await waitFor(() => expect(useStore.getState().sessions).toHaveLength(2));
+    fireEvent.click(menu);
+    return menu;
+  }
+
+  it('asks, deletes, and leaves the focus on the menu button', async () => {
+    const menu = await openMenu('/');
+    const dialog = await askToDelete(DOG.title);
+    expect(menu).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Conversation deleted')).toBeVisible();
+    expect(deletions()).toEqual([['DELETE', '/sessions/saved-dog']]);
+    expect(menu).toHaveFocus();
+    fireEvent.click(menu);
+    expect(screen.queryByRole('button', { name: DOG.title })).toBeNull();
+    expect(screen.getByRole('button', { name: PUNE.title })).toBeVisible();
+  });
+
+  it('keeps the conversation when the person cancels', async () => {
+    const menu = await openMenu('/');
+    const dialog = await askToDelete(DOG.title);
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(menu).toHaveFocus();
+    expect(deletions()).toEqual([]);
+  });
+
+  it('leaves the past conversation that is on screen when it is deleted', async () => {
+    await openMenu('/?session=saved-dog');
+    expect(await screen.findByText(/Viewing a past conversation/)).toBeVisible();
+    const dialog = await askToDelete(DOG.title);
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText(/Viewing a past conversation/)).toBeNull());
+  });
+});
+
 describe('a deletion that fails', () => {
   it.each([
     [
