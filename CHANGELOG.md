@@ -8,6 +8,8 @@ Until 1.0, a minor version can include breaking changes.
 
 ### Fixed
 
+- When two chats or sub-agents write one file at the same moment, the undo copy of each holds what its write replaced.
+  Before, the copy could miss the other write, so an undo couldn't bring it back.
 - Chats, `hachi run` processes, and sub-agents that work at the same time share one daily cap: each call counts for all of them as soon as it ends.
   A call counts on the UTC day on which it ends, no longer on the day its turn ends.
 - A price that you gave a model also counts for titles, facts, and summaries, so a cost cap stops them too.

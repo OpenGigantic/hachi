@@ -75,7 +75,11 @@ if TYPE_CHECKING:
         check_tool_ask_before,
         confirm_spend_over_threshold,
     )
-    from hachi.core.security._process_containment import commands_end_when, run_contained
+    from hachi.core.security._process_containment import (
+        commands_end_when,
+        is_unneeded,
+        run_contained,
+    )
     from hachi.core.security._rate_limit import OutboundRateLimiter, RateLimiter
     from hachi.core.security._read_only_tier import ToolAccess, is_read_only
     from hachi.core.security._repository_exposure import (
@@ -173,6 +177,7 @@ _EXPORTS = {
     "set_permissions_tier": "_permissions_file",
     "write_permissions": "_permissions_file",
     "commands_end_when": "_process_containment",
+    "is_unneeded": "_process_containment",
     "check_tool_ask_before": "_policy_wiring",
     "confirm_spend_over_threshold": "_policy_wiring",
     "run_contained": "_process_containment",
@@ -273,6 +278,7 @@ __all__ = [
     "ip_is_public",
     "is_harmless_git_command",
     "is_read_only",
+    "is_unneeded",
     "load_allowlist",
     "lock_permissions",
     "outbound_redaction_disabled",

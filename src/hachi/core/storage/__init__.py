@@ -2,7 +2,8 @@
 
 Code outside this package imports only the names below. The modules inside are
 private: ``_atomic_io`` writes files so a crash never leaves half of one,
-``_file_lock`` serializes writers across processes, ``_live_marks`` shows them what a
+``_file_lock`` serializes writers across processes, ``_user_file_lock`` lets one tool call at a
+time change a file of the user, ``_live_marks`` shows them what a
 running process holds, ``_checkpoints`` keeps the copies that undo restores,
 ``_migrations`` upgrades SQLite schemas, ``_damaged_databases`` finds a damaged one and
 moves it aside, ``_full_text`` sets how SQLite searches text, ``_files`` stores and scans
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.storage._live_marks import LiveMarks
     from hachi.core.storage._migrations import apply_migrations
+    from hachi.core.storage._user_file_lock import FileBusyError, hold_files
     from hachi.core.storage._word_forms import (
         find_words,
         has_same_words,
@@ -94,6 +96,8 @@ _EXPORTS = {
     "is_damage": "_damaged_databases",
     "is_damaged_database": "_damaged_databases",
     "set_aside_database": "_damaged_databases",
+    "FileBusyError": "_user_file_lock",
+    "hold_files": "_user_file_lock",
     "NotWritableError": "_file_lock",
     "file_lock": "_file_lock",
     "lock_to_replace": "_file_lock",
@@ -147,6 +151,7 @@ __all__ = [
     "ClamAVCommandScanner",
     "ContentExtractor",
     "DamagedFileError",
+    "FileBusyError",
     "FileChange",
     "FileMeta",
     "FileMetaStore",
@@ -180,6 +185,7 @@ __all__ = [
     "find_extractor",
     "find_words",
     "has_same_words",
+    "hold_files",
     "holds_most",
     "is_damage",
     "is_damaged_database",

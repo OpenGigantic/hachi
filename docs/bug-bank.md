@@ -11393,3 +11393,31 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't skip a step that can't be done and then report success.
   Say what was done to the file, also after an error.
 - Locked by: `test_an_undo_without_its_saved_copy_leaves_the_file_as_it_is`, `test_a_change_without_its_copy_does_not_block_the_older_ones`, and `test_a_change_without_its_copy_is_still_safe_from_other_chats` in `tests/unit/core/storage/test_checkpoints.py`, and `test_an_undo_that_stops_halfway_says_so_and_can_be_repeated` in `tests/unit/tools/test_undo.py`.
+
+### BB-1090: Two calls that changed one file at the same moment lost one of the changes
+
+- Symptom: Two sub-agents, or two chats, edited different lines of one file at the same moment.
+  Both got "Replaced 1 passage", and only one change was in the file.
+  The same moment could also give `write_file` an undo copy that missed the other write, let an undo of one chat vanish under the edit of another, and let an edit bring back a file that `mv` or `rm` had just taken away.
+- Root cause: `edit_file` read the file, saved the undo copy, and wrote, and nothing kept another call out in between.
+  The other tools that change files had the same gap.
+  Each chat has its own `ToolRegistry` and `CheckpointManager`, so nothing in one of them could keep the others out.
+- Fix: Every tool that changes a file holds it with `hold_files` in `src/hachi/core/storage/_user_file_lock.py`, from the read to the write.
+  That is `edit_file`, `write_file`, the undo, `query_file` with `save_as`, `cp`, `mv`, and `rm`.
+  The locks are files in Hachi's state folder, so all chats and processes share them.
+  One lock stands for the real file, without regard to links or upper and lower case.
+  A call with two files takes both in one order, and a call that nobody waits for any more stops waiting and changes nothing.
+- Avoid: A tool that reads or copies a file and then changes it holds it with `hold_files` for all of that time.
+  Ask the person before that, never inside, and name all files in one call of `hold_files`.
+- Locked by: `tests/unit/tools/test_edits_at_once.py` and `tests/integration/test_edits_in_two_chats.py`.
+
+### BB-1091: A saved answer replaced a change made while it was worked out
+
+- Symptom: `query_file` with `save_as` pointing at the file it asked about reported "Saved", and an edit made meanwhile was gone.
+- Root cause: The file was read at the start and replaced at the end.
+  In between, the question ran and the person could be asked about the write, which can take minutes.
+- Fix: A lock can't be held through a question to the person.
+  So `query_file` remembers what the target had at the start, and looks again while it holds the file.
+  If the file changed, it says so and writes nothing.
+- Avoid: If a question or slow work lies between a read and a write, look again under the lock, and refuse if what you read is out of date.
+- Locked by: `test_an_edit_does_not_slip_into_saving_an_answer` and `test_an_answer_is_not_saved_over_a_change_made_meanwhile` in `tests/unit/tools/test_edits_at_once.py`.

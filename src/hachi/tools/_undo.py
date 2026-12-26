@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from hachi.core.storage import NoChangeError
+from hachi.core.storage import FileBusyError, NoChangeError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -33,7 +33,7 @@ def undo_change(checkpoints: CheckpointManager, access: ToolAccess, file: Path |
                 f"Error: {exc}. The undo didn't finish, and '{change.path}' may be incomplete "
                 "now. It can be repeated once the cause is fixed."
             )
-    except NoChangeError as exc:
+    except (NoChangeError, FileBusyError) as exc:
         return str(exc)
     if change.file_existed:
         return f"Restored previous version of {change.path}."

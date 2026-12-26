@@ -27,7 +27,7 @@ from hachi.core.security import (
     command_words,
     run_contained,
 )
-from hachi.core.storage import CheckpointManager
+from hachi.core.storage import CheckpointManager, FileBusyError, hold_files
 from hachi.tools._file_editing import (
     EDIT_FILE_SCHEMA,
     EditError,
@@ -308,8 +308,9 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
         content_bytes = len(content.encode("utf-8"))
         if content_bytes > gate.max_file_size_bytes:
             return _TOO_LARGE_TO_WRITE
-        failure = take_snapshot(checkpoints, normalized, "write_file")
-        return failure or _raw_write_file(str(normalized), content)
+        with hold_files(normalized):
+            failure = take_snapshot(checkpoints, normalized, "write_file")
+            return failure or _raw_write_file(str(normalized), content)
 
     return guarded_write_file
 
@@ -362,20 +363,21 @@ def _make_edit_file(
             verdict = gate.check_path(str(target), "write") if gate else None
             if verdict is not None and not verdict.allowed:
                 return f"Permission Denied: {verdict.reason}"
-            if not target.is_file():
-                what = "is not a regular file" if target.exists() else "does not exist"
-                return f"Error: '{target}' {what}."
-            everywhere = str(replace_all).lower() == "true"  # A model may send it as text.
-            text, places = repeated.replace(
-                target, repair_text(old_text), repair_text(new_text), everywhere=everywhere
-            )
-            data = text.encode("utf-8")
-            if gate and len(data) > gate.max_file_size_bytes:
-                return _TOO_LARGE_TO_WRITE
-            failure = take_snapshot(checkpoints, target, "edit_file")
-            if failure is None:
-                target.write_bytes(data)
-        except (UnusableNameError, EditError) as exc:
+            with hold_files(target):
+                if not target.is_file():
+                    what = "is not a regular file" if target.exists() else "does not exist"
+                    return f"Error: '{target}' {what}."
+                everywhere = str(replace_all).lower() == "true"  # A model may send it as text.
+                text, places = repeated.replace(
+                    target, repair_text(old_text), repair_text(new_text), everywhere=everywhere
+                )
+                data = text.encode("utf-8")
+                if gate and len(data) > gate.max_file_size_bytes:
+                    return _TOO_LARGE_TO_WRITE
+                failure = take_snapshot(checkpoints, target, "edit_file")
+                if failure is None:
+                    target.write_bytes(data)
+        except (UnusableNameError, EditError, FileBusyError) as exc:
             return f"Error: {exc}"
         except OSError as exc:
             return f"Error editing file: {exc}"
