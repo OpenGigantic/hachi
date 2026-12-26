@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -116,4 +117,6 @@ def test_a_cron_schedule_follows_the_change_to_summer_time(
 def test_the_help_says_whose_clock_counts() -> None:
     help_text = runner.invoke(app, ["schedule", "add", "--help"]).output
 
-    assert "on this computer's clock" in " ".join(help_text.replace("│", "").split())
+    # CI prints the help in color and with a border.
+    words = re.sub(r"\x1b\[[0-9;]*m|│", "", help_text).split()
+    assert "on this computer's clock" in " ".join(words)
