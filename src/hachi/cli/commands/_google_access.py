@@ -81,9 +81,10 @@ def _end_access(store: SecretStore) -> _Outcome:
     is_revoked = all(status == httpx.codes.OK for status in answers)
     sentences = ["Google ended Hachi's access to your account."]
     if not is_revoked:
+        what_google_said, what_is_gone = _describe_missing_confirmation(answers)
         sentences = [
-            _describe_missing_confirmation(answers),
-            "The sign-in was deleted only from this computer." if is_gone else "",
+            what_google_said,
+            what_is_gone if is_gone else "",
             f"Open {_PERMISSIONS_PAGE} to see whether the app that you use for Hachi "
             "still has access, and remove it there.",
         ]
@@ -102,11 +103,20 @@ def _describe_no_sign_in(problem: str) -> _Outcome:
     return _Outcome(is_done=True, is_revoked=False, is_deleted=False, message=message)
 
 
-def _describe_missing_confirmation(answers: Sequence[int | None]) -> str:
-    refusals = [status for status in answers if status not in (None, httpx.codes.OK)]
-    if refusals:
-        return f"Google didn't confirm that the access ended (status {refusals[0]})."
-    return "Hachi couldn't reach Google to end the access."
+def _describe_missing_confirmation(answers: Sequence[int | None]) -> tuple[str, str]:
+    """Return what Google said, and what to say if the sign-ins are gone from this computer."""
+    if httpx.codes.OK in answers:
+        # Two sign-ins to one account may be one access, which the first request ended.
+        return (
+            "Google ended the access of one of the two saved sign-ins, "
+            "and didn't confirm it for the other.",
+            "Both were deleted from this computer.",
+        )
+    what_is_gone = "The sign-in was deleted only from this computer."
+    refusal = next((status for status in answers if status is not None), None)
+    if refusal is None:
+        return "Hachi couldn't reach Google to end the access.", what_is_gone
+    return f"Google didn't confirm that the access ended (status {refusal}).", what_is_gone
 
 
 def _delete_here(web_tokens: OAuthTokenStore, agent_tokens: OAuthManager) -> tuple[bool, str]:

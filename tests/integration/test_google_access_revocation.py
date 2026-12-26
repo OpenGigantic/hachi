@@ -37,12 +37,14 @@ class GoogleStandIn:
     Attributes:
         valid: The tokens that it accepts, which are the refresh tokens at first: the access
             tokens have expired.
+        is_one_access: Whether all tokens belong to one access, which ends as a whole.
         ended: The tokens whose access was ended, in order.
         paths: The path of each request, with its query.
     """
 
     def __init__(self) -> None:
         self.valid = {AGENT_TOKEN["refresh_token"], WEB_TOKEN["refresh_token"]}
+        self.is_one_access = False
         self.ended: list[str] = []
         self.paths: list[str] = []
         stand_in = self
@@ -73,7 +75,7 @@ class GoogleStandIn:
         [token] = (parse_qs(sent) or parse_qs(query))["token"]
         if token not in self.valid:
             return 400, {"error": "invalid_token", "error_description": "Token expired or revoked"}
-        self.valid.remove(token)
+        self.valid -= self.valid if self.is_one_access else {token}
         self.ended.append(token)
         return 200, {}
 
@@ -246,15 +248,24 @@ def test_one_sign_in_in_both_places_is_revoked_once(google: GoogleStandIn) -> No
     assert google.ended == [WEB_TOKEN["refresh_token"]]
 
 
-def test_one_confirmed_sign_in_of_two_isnt_enough(google: GoogleStandIn) -> None:
+@pytest.mark.parametrize("is_one_access", [False, True], ids=["two accounts", "one account"])
+def test_one_confirmed_sign_in_of_two_isnt_enough(
+    google: GoogleStandIn, is_one_access: bool
+) -> None:
+    """Google's answer is the same for both, so the message claims neither."""
     save(agent=AGENT_TOKEN, web=WEB_TOKEN)
-    google.valid.remove(AGENT_TOKEN["refresh_token"])
+    google.is_one_access = is_one_access
+    if not is_one_access:
+        google.valid.remove(AGENT_TOKEN["refresh_token"])
 
     result = revoke("--json")
 
     assert result.exit_code == 1
     assert read_flags(result) == {"ok": False, "revoked": False, "deleted": True}
-    assert google.ended == [WEB_TOKEN["refresh_token"]]
+    assert len(google.ended) == 1
+    assert "one of the two saved sign-ins" in shown(result)
+    assert "only from this computer" not in shown(result)
+    assert PERMISSIONS_PAGE in shown(result)
 
 
 def test_a_sign_in_after_an_older_revoke_is_found(google: GoogleStandIn) -> None:

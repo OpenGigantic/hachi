@@ -266,7 +266,10 @@ Open https://myaccount.google.com/permissions to see whether the app still has a
 
 With `--json`, `revoked` is `true` only when Google confirmed it, and `deleted` says whether a sign-in was deleted from this computer.
 
-Disconnect on the Integrations screen does the same, but doesn't show whether Google confirmed.
+If you signed in with the command and on the Integrations screen, Google can confirm the first sign-in and refuse the second, because both can be the same access.
+The status is 1 then too.
+
+After a sign-in on the Integrations screen, Disconnect there does the same, but doesn't show whether Google confirmed.
 If it didn't, the log of the gateway has a warning.
 
 ## Generate a PowerPoint presentation
