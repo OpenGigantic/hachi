@@ -1120,6 +1120,7 @@ class MCPServerConnection:
         self._health_recorder: HealthRecorder = HealthRecorder(name, self._retry_policy)
         # Serialize reconnect attempts so parallel tool calls don't all reconnect.
         self._reconnect_lock: threading.Lock = threading.Lock()
+        self._is_stopped = False
 
         self._transport: MCPTransport = self._make_transport()
 
@@ -1236,7 +1237,7 @@ class MCPServerConnection:
         Returns:
             True if the server started and the tool list was fetched successfully.
         """
-        if not self._transport.start():
+        if self._is_stopped or not self._transport.start():
             return False
 
         # Send the MCP initialize request
@@ -1250,14 +1251,16 @@ class MCPServerConnection:
         )
 
         if not init_response or "error" in init_response:
-            self.stop()
+            self._transport.close()
             return False
 
         # Send initialized notification (fire-and-forget)
         self._send_notification("notifications/initialized", {})
 
         self._load_tools()
-        return True
+        if self._is_stopped:  # Before its process had started, so stop() couldn't end it.
+            self._transport.close()
+        return not self._is_stopped
 
     def _load_tools(self) -> None:
         """Ask the server for its tools, and keep the known ones if it doesn't answer."""
@@ -1274,7 +1277,8 @@ class MCPServerConnection:
             in_session(self._load_tools, self._try_reconnect)
 
     def stop(self) -> None:
-        """Shut down the transport."""
+        """Shut down the transport for good. A call that comes later doesn't start it again."""
+        self._is_stopped = True
         self._transport.close()
 
     @property
@@ -1376,8 +1380,8 @@ class MCPServerConnection:
         ``is_alive`` after acquiring the lock.
         """
         with self._reconnect_lock:
-            if self._transport.is_alive:
-                return  # Another thread already reconnected.
+            if self._is_stopped or self._transport.is_alive:
+                return  # The server was removed, or another thread already reconnected.
             logger.info("[mcp] %s: transport dead; attempting reconnect", self.name)
             try:
                 self._transport.close()

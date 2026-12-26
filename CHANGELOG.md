@@ -156,6 +156,7 @@ Until 1.0, a minor version can include breaking changes.
   Version 0.4.1 could change the permissions file to a looser tier without asking.
 - Hachi starts again when it can't write to the settings folder, and says so when it can't save something there.
 - A tool server that you removed or turned off no longer starts in new chats of a running gateway.
+  A call that waited for your approval while you removed the server doesn't start it again either.
   When a removal is refused, for example because of a typo in `settings.toml`, nothing is removed.
 - `hachi setup` without `--tier` names the setup tier instead of `None`.
 - `hachi mcp add` says when the server is turned off, and `hachi mcp remove` no longer leaves it turned off for later.

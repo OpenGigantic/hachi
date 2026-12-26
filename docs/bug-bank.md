@@ -11984,3 +11984,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
+### BB-1080: A tool server that was removed started again
+
+- Symptom: A call to a tool server waited for approval, the server was removed meanwhile, and the approval then started its process again and ran the tool.
+  The same happened when a server was removed in the moment in which it started.
+  Nothing listed that process, so only the end of Hachi ended it.
+- Root cause: `MCPServerConnection` starts a connection again when it is dead, and couldn't tell a crash from `stop()`.
+- Fix: `stop()` is final for a connection.
+  A call that comes later fails, and a process that starts later is ended at once.
+  A server that crashed, or whose first start failed, can still start again.
+- Avoid: When something restarts by itself, note who ended it.
+- Locked by: `test_a_call_approved_after_the_removal_does_not_start_the_server` and `test_a_server_removed_while_it_starts_does_not_stay` in `tests/integration/test_removed_tool_servers.py`.

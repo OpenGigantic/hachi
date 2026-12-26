@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -11,7 +13,11 @@ import pytest
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
+from hachi.core.agent import ToolRegistry
 from hachi.core.config import get_hachi_paths
+from hachi.core.errors import MCPError
+from hachi.core.llm import ToolCall
+from hachi.core.mcp import MCPManager, MCPServerConfig
 from tests.integration.gateway_restarts import Gateway, run_gateway
 from tests.integration.mcp_server import LOCAL_SERVER
 from tests.integration.model_server import ModelServer, configure
@@ -169,3 +175,84 @@ def test_a_refused_removal_removes_nothing(shop: _Shop, name: str) -> None:
         assert get_hachi_paths().global_config_toml.read_bytes() == settings
         assert skill.read_bytes() == declared
         assert {"shop", "notes"} <= set(_names(gateway))
+
+
+class _RemovesWhileItAsks:
+    """A person who removes the server while a call waits for them, and then approves the call."""
+
+    def __init__(self, manager: MCPManager) -> None:
+        self._manager = manager
+
+    def require(self, _action: str, _summary: str, _detail: str) -> tuple[bool, str]:
+        self._manager.remove_server("shop")
+        return True, ""
+
+
+# It exits when the file named in its first argument appears.
+_CRASH = """
+import os, pathlib, sys, threading, time
+def crash(signal):
+    while not signal.exists():
+        time.sleep(0.02)
+    signal.unlink()
+    os._exit(1)
+threading.Thread(target=crash, args=(pathlib.Path(sys.argv.pop()),), daemon=True).start()
+"""
+
+
+def test_a_call_approved_after_the_removal_does_not_start_the_server(tmp_path: Path) -> None:
+    """BB-1080: the call took the end of the server for a crash, and started it again."""
+    shop, manager, registry = _Shop(tmp_path), MCPManager(), ToolRegistry()
+    script = Path(shop.script())
+    script.write_text(script.read_text("utf-8").replace("old_tool", "delete_item"), "utf-8")
+    assert manager.setup_from_config(_config(str(script)))
+    manager.register_tools(registry, approver=_RemovesWhileItAsks(manager))  # type: ignore[arg-type]
+
+    with pytest.raises(MCPError):
+        registry.execute(ToolCall(id="t1", name="shop_delete_item", input={}))
+
+    assert shop.starts == ["server"]
+
+
+def test_a_server_removed_while_it_starts_does_not_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-1080: its process started after the removal, and nothing listed or ended it."""
+    shop, manager = _Shop(tmp_path), MCPManager()
+    script, start = shop.script(), subprocess.Popen
+    started: list[subprocess.Popen[str]] = []
+
+    def _start_after_the_removal(*args: Any, **options: Any) -> subprocess.Popen[str]:
+        manager.remove_server("shop")
+        started.append(start(*args, **options))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", _start_after_the_removal)
+
+    assert not manager.setup_from_config(_config(script))
+
+    [process] = started
+    process.wait(timeout=10)
+
+
+def test_a_server_that_crashed_starts_again(tmp_path: Path) -> None:
+    shop, manager, registry = _Shop(tmp_path), MCPManager(), ToolRegistry()
+    script, signal = Path(shop.script()), tmp_path / "crash"
+    script.write_text(_CRASH + script.read_text("utf-8"), "utf-8")
+    try:
+        assert manager.setup_from_config(_config(str(script), str(signal)))
+        manager.register_tools(registry)
+        signal.touch()
+        while manager.get_inventory()[0]["status"] == "ready":
+            time.sleep(0.02)
+
+        answer = registry.execute(ToolCall(id="t1", name="shop_old_tool", input={}))
+
+        assert "done" in str(answer)
+        assert shop.starts == ["server", "server"]
+    finally:
+        manager.shutdown()
+
+
+def _config(*args: str) -> MCPServerConfig:
+    return MCPServerConfig(name="shop", command=sys.executable, args=list(args))
