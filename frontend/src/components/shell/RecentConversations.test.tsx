@@ -33,14 +33,14 @@ function list() {
 }
 
 describe('RecentConversations', () => {
-  it('lists the conversations, marking the active one', () => {
+  it('lists the conversations, each with its delete button, marking the active one', () => {
     render(<RecentConversations onOpen={() => undefined} />);
 
     expect(
       list()
         .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(sessions.map((s) => s.title));
+        .map((b) => b.getAttribute('aria-label') ?? b.textContent),
+    ).toEqual(sessions.flatMap((s) => [s.title, `Delete ${s.title}`]));
     expect(
       list().getByRole('button', { name: sessions[0].title }).getAttribute('aria-current'),
     ).toBe('true');
