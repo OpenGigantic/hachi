@@ -50,6 +50,11 @@ git clean -fdx
 git -C repo rm a
 rsync -a --delete a/ b/
 mv a ~/.Trash/
+mv a .Trash
+mv a "$HOME/.trash/a"
+move a ~/.Trash/
+cd ~ && move a .Trash
+mv a ~/.local/share/Trash/files/
 python -c "import shutil; shutil.rmtree('a')"
 node -e "require('fs').unlinkSync('a')"
 perl -e "unlink('a')"
@@ -133,6 +138,8 @@ grep -r ssh .
 rg "rm" src
 echo 'done; rm a'
 echo 'fix mail' > notes.txt
+echo 'move the list to .Trash later'
+mv a.Trash b
 git log --grep 'rm' | head
 grep -r ssh . | wc -l
 grep -rE 'push|rm' src 2>/dev/null

@@ -38,6 +38,7 @@ from hachi.core.security._command_policy import (
     refuse_command,
     refuse_repository_write,
 )
+from hachi.core.security._moved_files import stays_in_folders
 from hachi.core.security._read_only_tier import is_read_only, refuse_changes, refuse_operation
 from hachi.core.security._shown_path import shown_path
 from hachi.core.security._tier_rules import is_unc, limit_rules, parse_csv, read_rules, tier_of
@@ -567,6 +568,13 @@ class PermissionGate:
         reason = f"Path '{resolved}' is accessible for '{operation}'."
         return self._allow_unless(refusal, reason)
 
+    def keeps_in_folders(self, source: Path, destination: Path) -> bool:
+        """Return whether a move stays in the allowed folders, and so deletes nothing.
+
+        Neither ``allow_delete`` nor an approval for this session counts here.
+        """
+        return stays_in_folders(source, destination, self._fs)
+
     def size_denial(self, resolved: Path) -> PermissionResult | None:
         """Return a denial if the file at *resolved* is over the size limit, else None."""
         # exists()/is_file()/stat() are all stat() calls, so all of them sit inside
@@ -953,6 +961,9 @@ class InteractivePermissionGate:
 
     def command_folder(self) -> Path:
         return self._base.command_folder()
+
+    def keeps_in_folders(self, source: Path, destination: Path) -> bool:
+        return self._base.keeps_in_folders(source, destination)
 
     def get_system_prompt_injection(self) -> str:
         return self._base.get_system_prompt_injection()

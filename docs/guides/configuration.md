@@ -194,6 +194,7 @@ In the `"guided"` tier, the web UI and the terminal UI ask you before Hachi runs
 They also ask about a command on the allowed list when this form of it isn't known to be safe.
 For example, `git status` and `git commit` run right away, but Hachi asks about `npm run`, `npx`, `pip download`, `git clone`, `git push`, and `find -delete`, because they can run arbitrary code, delete files, or send data out.
 It asks about `git commit` too when the repository has commit hooks.
+Hachi moves and renames files in the allowed folders without asking, as long as [nothing gets replaced](#permissionsask_before).
 
 You can allow the request once, allow it for the rest of the session, or deny it.
 A request that nobody answers within 3 minutes is denied.
@@ -245,6 +246,17 @@ A web address can carry data out, so this setting doesn't make Hachi offline.
 
 `delete_files` covers commands such as `rm`, `find -delete`, and `git clean`, undoing the creation of a file, moving a Google Drive file to the trash, and MCP tools with a name such as `delete_file`.
 It doesn't cover overwriting a file.
+
+Moving or renaming a file doesn't count as deleting if both places are in folders that Hachi may write to, and nothing gets replaced.
+So `hachi run` and schedules can sort and rename files too, even with `allow_delete=false` in `device-permissions.og`, which is the default in the `"guided"` tier.
+This holds for a single `mv` or `move` command, which Hachi carries out itself.
+In the `"guided"` tier, these moves still count as deleting, so they need `allow_delete=true` or your approval:
+
+- a move that replaces a file, with `mv -f`
+- a move out of the allowed folders, or into them
+- a move into the trash
+- a move of an allowed folder itself, or of a link that points out of the allowed folders
+- a move in a script, in a chain of commands, or by another program, such as `ren` or `git mv`
 
 Hachi recognizes a command from its text and from the script files that it runs.
 It can't tell what any other program does after it starts, such as `make clean` or a program that you built.

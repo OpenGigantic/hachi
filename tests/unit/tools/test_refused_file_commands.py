@@ -75,11 +75,11 @@ def test_a_refused_loop_over_files_names_the_command_for_one(desk: Path, command
 def test_the_command_for_one_file_can_need_approval_where_nobody_can_be_asked(
     desk: Path, *, can_delete: bool
 ) -> None:
-    """In ``hachi run``, ``mv`` is refused like the script, unless the user allows deleting."""
+    """In ``hachi run``, replacing a file is refused, unless the user allows deleting."""
     script = "python3 -c \"import os; os.rename('a.txt', 'z.txt')\""
 
     refused = _run(desk, script, can_ask=False, can_delete=can_delete)
-    moved = _run(desk, "mv a.txt z.txt", can_ask=False, can_delete=can_delete)
+    moved = _run(desk, "mv -f a.txt b.txt", can_ask=False, can_delete=can_delete)
 
     assert "once for each file, such as mv a.jpg b.jpg" in refused
     assert "If that is refused too, it needs the user's approval" in refused

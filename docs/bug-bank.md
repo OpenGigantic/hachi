@@ -11337,3 +11337,39 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1140: A move into the trash passed the switch for deleting
+
+- Symptom: With "Before deleting files" on in the unrestricted tier, `mv a ~/.Trash/` asked first, and `mv a .Trash`, `move a ~/.Trash/`, and `mv a ~/.trash/` ran without a question.
+  The trash of a Linux desktop wasn't known at all.
+- Root cause: The pattern matched only `mv`, only this capitalization, and only a path with a slash before `.Trash`.
+- Fix: `_DELETES` in `src/hachi/core/security/_command_effects.py` matches both commands, any capitalization, a relative path, and `.local/share/Trash`.
+- Avoid: When a rule names a command, include its other name, and test a path as people write it from inside its folder.
+- Locked by: `test_a_command_that_deletes_is_recognized` in `tests/unit/core/security/test_ask_before.py`.
+
+### BB-1141: Moving a script counted as running it
+
+- Symptom: `mv ./clean.sh tools/` was refused with "It deletes files (`rm`)", because the script holds an `rm`.
+- Root cause: The switches look into every file that a command names with `./`, as if the command ran it.
+- Fix: A move that deletes nothing is known from its plan, so no switch reads the files that it moves.
+  Other commands that only name a script, such as `cat ./clean.sh` and `cp ./clean.sh b.sh`, still ask.
+- Avoid: Don't guess from its text what a command does if Hachi carries it out itself.
+- Locked by: `test_a_script_that_moves_is_not_a_script_that_runs` in `tests/unit/tools/test_plain_moves.py`.
+
+### BB-1142: A move that could not work was refused for deleting
+
+- Symptom: `mv a.txt b.txt` with an existing `b.txt` was answered with "Delete operations are disabled", or a person approved it and then read "already exists".
+  Hachi never replaces a file without `-f`, so the command could only fail.
+- Root cause: The permission check ran before the plan, and ignored a plan that failed.
+- Fix: If all places are in the allowed folders, the reason comes first and nobody is asked.
+  For other places the refusal stays as it was, so it doesn't tell what is there.
+- Avoid: Ask a person last, as in BB-483.
+- Locked by: `test_a_move_that_cannot_work_says_why_and_asks_nobody` and `test_a_refusal_does_not_tell_what_is_in_a_closed_folder` in `tests/unit/tools/test_plain_moves.py`.
+
+### BB-1143: A large file could not get another spelling of its name
+
+- Symptom: On a Mac, `mv holiday.mov Holiday.mov` was refused with "exceeds max_file_size_mb" for a file over the limit, although `mv holiday.mov film.mov` worked where deleting was allowed.
+- Root cause: The new name already led to the file itself, so the check took the move for writing to a file of that size.
+- Fix: A move that deletes nothing needs the right to write in both folders, and the size of the file doesn't matter.
+- Avoid: The size limit is for text that Hachi reads or writes, not for files that only change their place.
+- Locked by: `test_a_large_file_can_get_another_name` in `tests/unit/tools/test_plain_moves.py`, on a disk that ignores upper and lower case.

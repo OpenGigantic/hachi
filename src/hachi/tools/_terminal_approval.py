@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from hachi.core.security import (
     AskBeforePolicy,
@@ -13,6 +13,8 @@ from hachi.core.security import (
     SwitchGate,
 )
 from hachi.tools._file_tool_hints import suggest_file_tool
+from hachi.tools._native_commands import NativeCommandError
+from hachi.tools._plain_moves import FolderRules, plan_plain_moves
 from hachi.tools._terminal_path_guard import (
     check_shell_script,
     check_terminal_paths,
@@ -24,6 +26,11 @@ from hachi.tools._terminal_workspace_guard import (
     command_environment,
 )
 
+if TYPE_CHECKING:
+    from hachi.tools._copy_or_move import Transfer
+
+    Moves = tuple[Transfer, ...]
+
 _CHANGED = "Permission Denied: a path changed while the request was waiting."
 _STILL_WORKS = (
     "Nobody can approve it now. The file tools, and commands such as ls, cat, head, and find, "
@@ -31,7 +38,7 @@ _STILL_WORKS = (
 )
 
 
-class TerminalGate(WorkspaceGate, Protocol):
+class TerminalGate(WorkspaceGate, FolderRules, Protocol):
     """What the terminal tools need from a permission gate."""
 
     @property
@@ -96,16 +103,22 @@ def _command_denial(gate: TerminalGate, result: PermissionResult, command: str) 
     return f"{denied} {_STILL_WORKS} {suggest_file_tool(command, can_ask=False)}".rstrip()
 
 
-def _switch_result(gate: TerminalGate, command: str, cwd: str) -> PermissionResult:
-    """Return whether the user's switches let *command* run without approval."""
-    concern = gate.ask_before.command_concern(command, Path(cwd or ".").expanduser())
+def _switch_result(
+    gate: TerminalGate, command: str, cwd: str, moves: Moves = ()
+) -> PermissionResult:
+    """Return whether the user's switches let *command* run without approval.
+
+    None of them covers *moves*, which delete nothing, whatever is in a script that moves.
+    """
+    folder = Path(cwd or ".").expanduser()
+    concern = None if moves else gate.ask_before.command_concern(command, folder)
     return PermissionResult(concern is None, concern or "")
 
 
-def _denial_by_rules(gate: TerminalGate, command: str, cwd: str) -> str | None:
+def _denial_by_rules(gate: TerminalGate, command: str, cwd: str, moves: Moves) -> str | None:
     """Return why the rules refuse *command*, without asking anyone."""
     denied = _command_denial(gate, gate.check_command(command, cwd), command)
-    denied = denied or check_terminal_paths(gate, command, cwd)
+    denied = denied or check_terminal_paths(gate, command, cwd, moves)
     return denied or _denial(check_workspace(gate, command, cwd))
 
 
@@ -126,10 +139,10 @@ def _places(gate: InteractivePermissionGate, command: str, cwd: str) -> list[tup
 
 
 def _changed_since(
-    before: PermissionResult, gate: TerminalGate, command: str, cwd: str
+    before: PermissionResult, gate: TerminalGate, command: str, cwd: str, moves: Moves = ()
 ) -> str | None:
     """Return a denial if a script that *command* runs isn't what the person approved."""
-    if _switch_result(gate, command, cwd) == before:
+    if _switch_result(gate, command, cwd, moves) == before:
         return None
     return "Permission Denied: a script changed while the request was waiting."
 
@@ -141,10 +154,13 @@ class TerminalVerdict:
     Attributes:
         denial: Why the command must not run, or None if it may.
         environment: The environment it must run with, or None for the one every command gets.
+        moves: What the command moves, if it is a move that deletes nothing. Carry out these
+            moves then, and don't run the command.
     """
 
     denial: str | None = None
     environment: dict[str, str] | None = None
+    moves: Moves = ()
 
 
 def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> TerminalVerdict:
@@ -165,15 +181,28 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
             "Permission Denied: Git can use only the repository of its working folder here. "
             "Leave out -C, --git-dir, and --work-tree, and give that folder as cwd."
         )
-    switch = _switch_result(gate, command, cwd)
-    if not isinstance(gate, InteractivePermissionGate) or isinstance(gate, SwitchGate):
-        denied = _denial_by_rules(gate, command, cwd)
-        if denied is None and not switch.allowed:
-            denied = _ask_about(switch, gate, command, cwd) or _denial_by_rules(gate, command, cwd)
-        denied = denied or _changed_since(switch, gate, command, cwd)
-        return TerminalVerdict(denied, None if denied else command_environment(gate, command))
+    try:
+        moves = plan_plain_moves(gate, command, cwd)
+    except NativeCommandError as exc:
+        return TerminalVerdict(f"Error: {exc}")
+    if isinstance(gate, InteractivePermissionGate) and not isinstance(gate, SwitchGate):
+        return _review_with_a_person(gate, command, cwd, moves)
+    switch = _switch_result(gate, command, cwd, moves)
+    denied = _denial_by_rules(gate, command, cwd, moves)
+    if denied is None and not switch.allowed:
+        denied = _ask_about(switch, gate, command, cwd)
+        denied = denied or _denial_by_rules(gate, command, cwd, moves)
+    denied = denied or _changed_since(switch, gate, command, cwd, moves)
+    return TerminalVerdict(denied, None if denied else command_environment(gate, command), moves)
+
+
+def _review_with_a_person(
+    gate: InteractivePermissionGate, command: str, cwd: str, moves: Moves
+) -> TerminalVerdict:
+    """Review a command with one request for everything that needs approval."""
+    switch = _switch_result(gate, command, cwd, moves)
     review = _PathReview(gate)
-    denied = check_terminal_paths(review, command, cwd)
+    denied = check_terminal_paths(review, command, cwd, moves)
     if denied is not None:
         return TerminalVerdict(denied)
     places = list(review.checked)
@@ -188,15 +217,24 @@ def review_terminal_command(gate: TerminalGate, command: str, cwd: str) -> Termi
     # Check again: during the wait, a path may have become a link to a blocked folder, or the
     # repository or a script may have gained a problem that the person didn't see.
     second = _PathReview(gate)
-    denied = check_terminal_paths(second, command, cwd)
-    if denied is None and second.checked != places:
+    denied = check_terminal_paths(second, command, cwd, moves)
+    if denied is None and (second.checked != places or _have_changed(moves, gate, command, cwd)):
         denied = _CHANGED
     current = check_workspace(_PathReview(gate), command, cwd, for_approval=True)
     if denied is None and (current.final or current.reason != workspace.reason):
         denied = _denial(current)
-    denied = denied or _changed_since(switch, gate, command, cwd)
+    denied = denied or _changed_since(switch, gate, command, cwd, moves)
     is_as_written = denied is not None or not current.allowed
-    return TerminalVerdict(denied, None if is_as_written else command_environment(gate, command))
+    environment = None if is_as_written else command_environment(gate, command)
+    return TerminalVerdict(denied, environment, moves)
+
+
+def _have_changed(moves: Moves, gate: TerminalGate, command: str, cwd: str) -> bool:
+    """Return whether *command* would no longer do what was planned as *moves*."""
+    try:
+        return bool(moves) and plan_plain_moves(gate, command, cwd) != moves
+    except NativeCommandError:
+        return True
 
 
 def shell_script_denial(gate: TerminalGate, shell: str, script: str, cwd: str) -> str | None:

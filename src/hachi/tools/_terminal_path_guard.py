@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path, PurePath
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from hachi.core.config import read_env
 from hachi.core.security import command_words, path_candidates
@@ -17,6 +17,11 @@ from hachi.tools._native_commands import (
     program_name,
     read_native_call,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from hachi.tools._copy_or_move import Transfer
 
 _READ_STEMS: frozenset[str] = frozenset({"cat", "type", "head", "tail"})
 _LIST_STEMS: frozenset[str] = frozenset({"ls", "dir", "find", "tree"})
@@ -499,13 +504,22 @@ def check_shell_script(gate: PathGate, script: str, cwd: str) -> str | None:
     return None
 
 
-def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:
+def check_terminal_paths(
+    gate: PathGate, command: str, cwd: str, moves: Sequence[Transfer] = ()
+) -> str | None:
     """Resolve and permission-check ``cwd`` and command path operands against *gate*.
 
     ``PermissionGate.check_command`` resolves tokens against the process working
     directory, not the ``cwd`` passed to ``run_terminal_command``, and only checks
     ``blocked_paths``. This helper validates ``cwd`` first and enforces full
     ``check_path`` tier rules for filesystem, ``git``, and path-taking commands.
+
+    Args:
+        gate: The permission gate of the session.
+        command: The command line.
+        cwd: The folder the command runs in.
+        moves: What *command* moves if that deletes nothing. It then needs the right to write
+            in each folder, and not the one to delete.
 
     Returns:
         A ``"Permission Denied: ..."`` message if any target is disallowed, or
@@ -518,6 +532,9 @@ def check_terminal_paths(gate: PathGate, command: str, cwd: str) -> str | None:
         return cwd_err
     if not argv:
         return None
+    if moves:
+        folders = [place.parent for move in moves for place in (move.source, move.destination)]
+        return _check_all(gate, folders, "write")
     try:
         return _check_command_paths(gate, stem, argv, effective_cwd)
     except NativeCommandError as exc:

@@ -31,7 +31,7 @@ from hachi.tools._native_commands import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-_MOVES = frozenset({"mv", "move"})
+MOVES = frozenset({"mv", "move"})
 _MOST_SECONDS = 3_600
 
 
@@ -42,7 +42,7 @@ class Transfer:
     Attributes:
         source: What is copied or moved.
         destination: The path that it gets.
-        may_replace: Whether something at that path was seen, and may go.
+        may_replace: Whether something else at that path was seen, and may go.
     """
 
     source: Path
@@ -66,11 +66,11 @@ def plan_transfers(program: str, words: Sequence[str], folder: Path) -> list[Tra
     if len(call.operands) < 2:
         raise NativeCommandError(f"{program} requires source and destination arguments.")
     *names, goal = call.operands
-    is_move = program in _MOVES
+    is_move = program in MOVES
     sources = [_find_source(name, folder, is_move=is_move) for name in names]
     target = new_entry(goal, folder)
     if is_move and len(sources) == 1 and _is_new_spelling(sources[0], target):
-        return [Transfer(sources[0], target, may_replace=True)]
+        return [Transfer(sources[0], target)]
     if target.is_dir():
         unnamed = next((name for name in names if names_no_entry(name)), None)
         if unnamed is not None:
@@ -93,9 +93,18 @@ def copy_or_move(program: str, words: Sequence[str], folder: Path) -> str:
     Raises:
         NativeCommandError: If nothing or not everything was copied or moved.
     """
-    is_move = program in _MOVES
+    return carry_out(plan_transfers(program, words, folder), is_move=program in MOVES)
+
+
+def carry_out(transfers: Sequence[Transfer], *, is_move: bool) -> str:
+    """Copy or move files as planned, and return what the command would print.
+
+    Raises:
+        NativeCommandError: If nothing or not everything was copied or moved. The message says
+            what was done.
+    """
     done: list[str] = []
-    for transfer in plan_transfers(program, words, folder):
+    for transfer in transfers:
         try:
             transfer.destination.parent.mkdir(parents=True, exist_ok=True)
             if is_move:
@@ -195,7 +204,8 @@ def _check_replacing(source: Path, destination: Path, *, may_replace: bool) -> N
 
 def _rename(current: Path, transfer: Transfer) -> None:
     """Give *current* the name in *transfer*, unless something new has taken it."""
-    if not transfer.may_replace and os.path.lexists(transfer.destination):
+    is_free = transfer.may_replace or not os.path.lexists(transfer.destination)
+    if not is_free and not _is_new_spelling(transfer.source, transfer.destination):
         raise NativeCommandError(
             f"'{transfer.destination}' was created by another program in the meantime, so "
             f"'{transfer.source}' was left as it is."
@@ -203,7 +213,18 @@ def _rename(current: Path, transfer: Transfer) -> None:
     current.replace(transfer.destination)
 
 
+def _check_folders(transfer: Transfer) -> None:
+    """Refuse a move if one of its folders became a link after the plan, and leads elsewhere."""
+    for folder in (transfer.source.parent, transfer.destination.parent):
+        if folder.resolve() != folder:
+            raise NativeCommandError(
+                f"'{folder}' became a link in the meantime, so '{transfer.source}' was left as "
+                "it is."
+            )
+
+
 def _move(transfer: Transfer) -> None:
+    _check_folders(transfer)
     try:
         _rename(transfer.source, transfer)
         return

@@ -235,7 +235,7 @@ def test_copy_denied_when_source_outside_allowed_paths(tmp_path: Path) -> None:
 def test_move_allowed_within_allowed_paths_when_delete_enabled(tmp_path: Path) -> None:
     """Sanity check: the new gate must not break the legitimate in-bounds case.
 
-    Guided tier defaults allow_delete=false, and 'move' needs delete on its
+    Guided tier defaults allow_delete=false, and some moves need delete on their
     source. Enable it here to isolate the path-scope check under
     test from the (correctly, separately enforced) delete-permission check.
     """

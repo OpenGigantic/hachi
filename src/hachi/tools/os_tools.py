@@ -42,7 +42,7 @@ from hachi.tools._file_reading import (
     read_text,
     take_part,
 )
-from hachi.tools._folder_commands import format_listing, run_native
+from hachi.tools._folder_commands import format_listing, run_moves, run_native
 from hachi.tools._native_commands import (
     NativeCommandError,
     explain_missing_program,
@@ -457,6 +457,8 @@ def _make_guarded_run_terminal(gate: Any) -> Callable[..., str]:
         verdict = review_terminal_command(gate, command, cwd)
         if verdict.denial is not None:
             return verdict.denial
+        if verdict.moves:
+            return run_moves(verdict.moves)
 
         output = _raw_run_terminal_command(
             command, cwd, timeout=take_time(gate.terminal_timeout), env=verdict.environment

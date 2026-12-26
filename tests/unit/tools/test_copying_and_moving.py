@@ -98,8 +98,10 @@ def test_a_name_that_only_differs_in_case_can_be_changed(files: Path) -> None:
     assert "A.txt" in _names(files)
 
 
-@pytest.mark.parametrize("command", ["mv a.txt done", "move a.txt done"])
-def test_moving_needs_the_permission_to_delete(files: Path, command: str) -> None:
+@pytest.mark.parametrize("command", ["mv -f a.txt b.txt", "move -f a.txt b.txt"])
+def test_replacing_a_file_by_a_move_needs_the_permission_to_delete(
+    files: Path, command: str
+) -> None:
     result = _run(files, command, may_delete=False)
 
     assert "Delete operations are disabled" in result

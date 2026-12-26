@@ -402,7 +402,7 @@ def test_a_repository_with_its_files_elsewhere_is_not_used(computer: _Computer) 
 
 
 @NEEDS_LINKS
-@pytest.mark.parametrize("command", ["rm -r l/photos", "mv l/photos here"])
+@pytest.mark.parametrize("command", ["rm -r l/photos", "mv l/photos ../private"])
 def test_a_person_sees_what_a_link_would_remove(computer: _Computer, command: str) -> None:
     photos = computer.desk / "all" / "photos"
     photos.mkdir(parents=True)
@@ -414,7 +414,7 @@ def test_a_person_sees_what_a_link_would_remove(computer: _Computer, command: st
 
 
 @NEEDS_LINKS
-@pytest.mark.parametrize("command", ["rm -r s/photos", "mv s/photos ."])
+@pytest.mark.parametrize("command", ["rm -r s/photos", "mv s/photos ../private"])
 def test_a_link_that_changes_during_the_wait_removes_nothing(
     computer: _Computer, command: str
 ) -> None:
