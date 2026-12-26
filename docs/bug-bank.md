@@ -11367,3 +11367,29 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_without_secrets` cleans all arguments before anything is built from them.
 - Avoid: Clean data where it comes in, not at one of the places where it is used.
 - Locked by: `test_a_key_in_the_address_is_not_sent` in `tests/integration/test_bundled_web_skills.py`.
+
+### BB-1120: A repaired bundled skill never reached people who already had Hachi
+
+- Symptom: After an update, the currency skill still called `api.frankfurter.app`, although the new version of Hachi had the new address.
+- Root cause: The first start copies the bundled skills into the user's folder, where a copy counts more than the bundled skill.
+  Nothing told a copy that is only old from one that somebody changed.
+- Fix: `versions.json` lists the hash of every version that a bundled skill has had.
+  A start replaces a copy that is one of them, and `hachi doctor` names the copies that aren't.
+- Avoid: If Hachi copies a file into the user's folder, it needs a way to update the copy.
+- Locked by: `tests/integration/test_updates_of_bundled_skills.py` and `test_the_list_of_versions_has_every_bundled_skill` in `tests/unit/core/test_skills_paths.py`.
+
+### BB-1121: The next start overwrote changes to a Google, Slack, or Notion skill
+
+- Symptom: An edit of `google/morning_briefing.og` in the skills folder was gone after the next chat started.
+- Root cause: Each start copied the skills of the connected services again, over the copies that were there.
+- Fix: `_copy_relative_entries` leaves a copy that isn't a version of the bundled skill.
+- Avoid: Don't write over a file in the user's folder without a check whether somebody changed it.
+- Locked by: `test_a_change_to_a_skill_of_a_service_outlives_the_next_start` in `tests/integration/test_updates_of_bundled_skills.py`.
+
+### BB-1122: The cookbook copied a skill into a folder named null
+
+- Symptom: `cp my-skill.og "$(hachi doctor --json | jq -r '.skills_dir')/my-skill.og"` from the cookbook failed, because there is no folder `null`.
+- Root cause: The report of `hachi doctor --json` had no `skills_dir`.
+- Fix: The report has it.
+- Avoid: Run the commands of a guide before you publish it.
+- Locked by: `test_a_changed_copy_stays_and_the_doctor_names_it` in `tests/integration/test_updates_of_bundled_skills.py`.

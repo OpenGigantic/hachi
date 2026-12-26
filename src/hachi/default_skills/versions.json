@@ -1,0 +1,120 @@
+{
+  "brain.og": [
+    "0394dde4469b0c4d2dc163906a8cbfdc98344a4004bb426dbbaac353656e2a3c"
+  ],
+  "core_integrations.og": [
+    "784e201f8a837d91d1fa25fb580096e2df502a84838213ea9cb4982fdf9bde46"
+  ],
+  "general/career.og": [
+    "d625c3fffb18d4931ca3e70ec96d6b50ee3a6383c5e814576395cd2468d96831"
+  ],
+  "general/currency.og": [
+    "12095af2ed2b9e437ac32cfd02c571cab334f709f53faf6e145422d00fc36172",
+    "8a38de220cbff0fbddcdc55073eb7f65fe759487d218abb6c9bf2735a4699b13"
+  ],
+  "general/dictionary.og": [
+    "de73256e2f3da9a76f8d197ad4ca79c78ba86cdda80df243b9f7879c6aa4b590"
+  ],
+  "general/finance.og": [
+    "83d735d3fbb5de7e67aa047ce04327dcff795ae7886f5a4770a8b70acc7279b3"
+  ],
+  "general/flight_radar.og": [
+    "7cdaf444986ae1ade445c04f1d0a94908d699d1576e844e921b0c0e473c38d40"
+  ],
+  "general/learning.og": [
+    "68b83962fdb007f1c5abe54d3e6b92344e6fb21ab24c74b35084a7e1bc4761dc"
+  ],
+  "general/math_engine.og": [
+    "23dcd8761c07a3bbf140bb80cc261a9192bcb89274085aad251ebfb9970f1bae"
+  ],
+  "general/network.og": [
+    "0e4398430bb442985115be009bdcab86ae7bbb601fda52bb9acb82769361988b"
+  ],
+  "general/qr_creator.og": [
+    "e4768d6a63c07a8d8989059a3dc491e01c356eb0281f44dfab79c69d6bbf0e7f"
+  ],
+  "general/translator.og": [
+    "4749e755ba1ab322d56fa47b5fac592fa7f39298f80b7304288d873ba90c31eb"
+  ],
+  "general/weather.og": [
+    "ee8a859c406a7e570999c2bce10332b699b2f7fee6c00e626b5b1149dea68dcb"
+  ],
+  "general/wiki.og": [
+    "b22671eedb4a809c521b0730db9c5fd580d58d38a3958413275531e7b0750a62"
+  ],
+  "google/inbox_sentinel.og": [
+    "57a6609ce4ee38d6fef43aca27aa5862f031ed88ccca7ae84480bffea77586be"
+  ],
+  "google/meeting_copilot.og": [
+    "490b3c01425171c48af148accb61cde58465d7765539de805b97fd959ffe9562"
+  ],
+  "google/morning_briefing.og": [
+    "a34220c483165189a139b2084d9f11d3c3c81a799fec87051f284d0952fa0256"
+  ],
+  "google/receipt_sweeper.og": [
+    "eed092e0c48443f199c42699072852da66cf4913fb585e12f143b038aed5459c"
+  ],
+  "google/travel_organizer.og": [
+    "5d80ebde015e527d31c2ef00d16fe08a2ee6a5b02e1d589f8a132b9baf19c0c9"
+  ],
+  "notion/notion_brain_dump.og": [
+    "43cdf6b4bfd822a764bbeca8db8d9d021a37ff8c6f3a60bcbbfa0d740cc525b0"
+  ],
+  "notion/project_kickoff.og": [
+    "ec153a6a6aa420ad60c15ec4c1c81cfc1a36c0e763ff39f2302997b3880b8d31"
+  ],
+  "notion/weekly_review.og": [
+    "58da9c5d3038908d746e013e7ab2f8315d20117ba4d419e3fdb43059570e5855"
+  ],
+  "roles/analyst.og": [
+    "c33b1ef5e40730180fb002b6aff64e291a8c085565487ebb961d19d5c7bdaf67"
+  ],
+  "roles/coder.og": [
+    "8ab9946158b0f17a29d3915b8817877c1d4a0bb65c44929a1eac7eb0f473c2b0"
+  ],
+  "roles/devops.og": [
+    "ec579f1b5c908789ccf2f45bc26e5474b2e1156f9999e7bfc6e8667e7d63e79f"
+  ],
+  "roles/emailer.og": [
+    "4ad685c668956c6f71ef71ed045c3e56ae734f4a6559770c77386638f44f5332"
+  ],
+  "roles/researcher.og": [
+    "322a740dca94d53b58c03856ccd08c95a0f5ed9dfc55d0fa6d4bfc93dbc184c6"
+  ],
+  "slack/daily_standup.og": [
+    "84e19c10fbf8e94312302b0e75923c8c72ec7373e1c31fc37d6e6c988860bbc4"
+  ],
+  "slack/dnd_coordinator.og": [
+    "014f5f529e376634cf8a460b11e0ef7214c95c65db8c7234f0c6228a42362cfc"
+  ],
+  "slack/urgent_escalator.og": [
+    "73518d126f3f5b42e7bb6129ce95cde46edef4cc5f007c5349ee5c1c8b31607b"
+  ],
+  "technical/crates.og": [
+    "db4559644a824b19aac88f1cb63d712e92fb26bf3cfb5fc9f2263e20b77e01af"
+  ],
+  "technical/frontend_dev.og": [
+    "9ecfca786ae5ae0548bab01e0edc9387fcbff18a8b7e9626188d3a71d38d13ab"
+  ],
+  "technical/github.og": [
+    "d72f8993b6afe8deef2410b79877f6fda74182e21bb3ca29fc2ccf9074dea296",
+    "2137a2bd827050bce03060d366305833c77387fd061444b4c61dd81d103b0750"
+  ],
+  "technical/go.og": [
+    "624f706c7c07de862899b933c9a41fbe6c65b08ce7a651add32ac02bb7063507",
+    "d1b61e6a59203e7725620b5955176a7945a894951839a1e065e366ab8f381778"
+  ],
+  "technical/hex.og": [
+    "ceb2200f89facc5b3540c9b05fea4df2c4fc84e8c4fce5825d4752084a6873a9",
+    "f6a313e01edecd4afa342a87d7cd2da67383bdba0ea7129080c284ec5ca5a77a"
+  ],
+  "technical/npm.og": [
+    "aa4779d6e16c84d20f96d626ef35fe35112f0f6fe3190a704b6e54ac82b451ee"
+  ],
+  "technical/pypi.og": [
+    "eba1816e219d2cdb97ec80a6b00fd15f387f2decd4d9c5f8adf71f747c6276a2"
+  ],
+  "technical/rubygems.og": [
+    "aeb94ab091915a9638f1b8682f02f5ee415ad22fc0bd7e60d5bc8e254963262a"
+  ]
+}

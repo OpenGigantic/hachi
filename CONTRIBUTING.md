@@ -63,6 +63,8 @@ One careful pull request is worth more to us than ten generated ones.
 
 A new `.og` skill is the easiest first contribution: about 30 lines, no Python, and linted in CI.
 Look at `src/hachi/default_skills/` for examples and at the [format reference](docs/reference/objectgraph-spec.md) for the tags.
+When you add or change a skill there, add its hash to `versions.json` in that folder, so that a later version can update it.
+`tests/unit/core/test_skills_paths.py` fails with the missing hash until you do.
 
 Issues labeled `good first issue` are scoped and include a file path and an acceptance criterion.
 For anything larger, agree on the approach in the issue before you write a lot of code.

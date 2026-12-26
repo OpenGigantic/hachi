@@ -33,7 +33,13 @@ if TYPE_CHECKING:
         render_scope_diff,
     )
     from hachi.core.skills._pack_index import DEFAULT_INDEX_URL, fetch_pack_index, load_cached_index
-    from hachi.core.skills._skill_packs import install_core_skill_packs, install_skill_pack
+    from hachi.core.skills._skill_packs import (
+        find_changed_skills,
+        install_core_skill_packs,
+        install_skill_pack,
+        update_bundled_skill,
+        update_bundled_skills,
+    )
 
 _EXPORTS = {
     "evaluate_assertions": "_assertion_eval",
@@ -60,8 +66,11 @@ _EXPORTS = {
     "DEFAULT_INDEX_URL": "_pack_index",
     "fetch_pack_index": "_pack_index",
     "load_cached_index": "_pack_index",
+    "find_changed_skills": "_skill_packs",
     "install_core_skill_packs": "_skill_packs",
     "install_skill_pack": "_skill_packs",
+    "update_bundled_skill": "_skill_packs",
+    "update_bundled_skills": "_skill_packs",
 }
 
 __all__ = [
@@ -71,6 +80,7 @@ __all__ = [
     "ScheduleBudget",
     "evaluate_assertions",
     "fetch_pack_index",
+    "find_changed_skills",
     "get_installed_manifest",
     "get_version",
     "install_bundled_pack",
@@ -91,6 +101,8 @@ __all__ = [
     "remove_pack",
     "render_consent_sheet",
     "render_scope_diff",
+    "update_bundled_skill",
+    "update_bundled_skills",
 ]
 
 if not TYPE_CHECKING:
