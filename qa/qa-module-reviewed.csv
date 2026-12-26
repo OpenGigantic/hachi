@@ -784,3 +784,4 @@ tests/integration/test_project_env_file.py,Security & Trust
 tests/unit/core/config/test_project_env.py,Security & Trust
 tests/unit/cli/test_trust_command.py,Security & Trust
 tests/integration/test_folder_of_tool_servers.py,Security & Trust
+tests/integration/test_code_of_the_start_folder.py,Security & Trust

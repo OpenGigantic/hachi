@@ -337,6 +337,7 @@ Until 1.0, a minor version can include breaking changes.
   This affects all earlier versions, and every server that you added with `hachi mcp add`.
 
   What you have to do, if a server uses a file or a folder by a relative path: write its full path, or add a `cwd` line with the full path of the folder to the server's settings.
+- `hachi upgrade` and `hachi skill benchmark` no longer run code of the folder where you start them.
 
 ## 0.4.1 - 2026-12-25
 

@@ -12054,3 +12054,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   It refuses a program that `shutil.which` found by a relative path.
 - Avoid: Give each process that Hachi starts for itself a folder, and don't let it inherit the start folder.
 - Locked by: `tests/integration/test_folder_of_tool_servers.py`.
+
+### BB-1082: Two commands ran code of the folder that they were started in
+
+- Symptom: `hachi skill benchmark` in a project with a `benchmarks` package ran that package.
+  `hachi upgrade` without uv and pipx ran a `pip` package of the project instead of the real one.
+- Root cause: The benchmark put the start folder into `sys.path` to find Hachi's own `benchmarks`, which is only in a source checkout.
+  `python -m` looks for a module in the current folder first.
+- Fix: The benchmark looks in the checkout that Hachi runs from, and the upgrade calls Python with `-P`.
+- Avoid: Don't put the current folder into `sys.path`, and use `-P` with `python -m`.
+- Locked by: `tests/integration/test_code_of_the_start_folder.py`.

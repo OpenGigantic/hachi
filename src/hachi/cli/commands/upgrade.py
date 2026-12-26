@@ -68,8 +68,9 @@ def detect_upgrade(
         return UpgradePlan(command=("uv", "tool", "upgrade", PACKAGE_NAME))
     if has_pipx:
         return UpgradePlan(command=("pipx", "upgrade", PACKAGE_NAME))
+    # With -P, Python doesn't take a pip from the folder that Hachi was started in (BB-1082).
     return UpgradePlan(
-        command=(sys.executable, "-m", "pip", "install", "--upgrade", PACKAGE_NAME)
+        command=(sys.executable, "-P", "-m", "pip", "install", "--upgrade", PACKAGE_NAME)
     )
 
 
