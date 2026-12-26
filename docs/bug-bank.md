@@ -11370,14 +11370,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 ### BB-1072: The question before an undo didn't name the file
 
 - Symptom: The question said only `rollback_changes {}` and "It deletes files", also when the undo restored a file.
+  `hachi run`, which can't ask, gave the same wrong reason for its refusal.
 - Root cause: `ToolAccess` asked before the tool ran, and only the tool knows which change is next.
   After the answer, the tool took whatever was the newest change by then.
 - Fix: The tool finds the change first, and `ToolAccess.undo_refusal` asks with the file and what happens to it.
   `CheckpointManager.take_back` then takes back exactly that change by its id, or nothing if it is gone.
   Nobody is asked when there is nothing to undo.
+  `AskBeforePolicy.action_concern`, which knows only the name of the tool, says that it deletes files or puts back older versions.
 - Avoid: Ask about what will happen, not about the input of the call.
   If time passes between the question and the action, act on the thing that was shown.
-- Locked by: `test_the_question_names_the_file_and_what_happens_to_it` in `tests/integration/test_undo_in_two_chats.py`, and `test_a_change_that_is_gone_after_the_question_is_not_replaced_by_another` in `tests/unit/tools/test_undo.py`.
+- Locked by: `test_the_question_names_the_file_and_what_happens_to_it` in `tests/integration/test_undo_in_two_chats.py`, `test_a_change_that_is_gone_after_the_question_is_not_replaced_by_another` in `tests/unit/tools/test_undo.py`, and `test_a_refused_undo_says_that_it_can_also_restore_a_file` in `tests/unit/core/security/test_ask_before.py`.
 
 ### BB-1073: An undo reported success although the saved copy was gone
 
@@ -11438,3 +11440,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A path is a place, not a file.
   Before you delete or replace what is there, check that it is still the thing you mean.
 - Locked by: `test_an_undo_leaves_another_file_that_has_the_name_now`, `test_an_undo_keeps_what_a_person_added_after_the_change`, and `test_an_undo_does_not_follow_a_link_that_took_the_place_of_a_folder` in `tests/unit/tools/test_undo.py`.
+### BB-1130: A signal in the moment in which Hachi began to end skipped the end
+
+- Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.
+- Root cause: A terminal that closes gives a chat the end of its input, and then a signal.
+  If the chat noticed the end of the input first, it called `ignore_repeats` and then saved the session.
+  A signal that came before `ignore_repeats` was through still raised `KeyboardInterrupt`, which skipped the saving.
+- Fix: `_interrupt` raises nothing when the signal comes while `ignore_repeats` runs, because Hachi is ending already.
+- Avoid: In a `finally` block, the first step can be interrupted too, so test a signal at exactly that moment.
+- Locked by: `test_a_signal_that_comes_as_the_end_begins_does_not_cut_it_short` in `tests/integration/test_stop_signals.py`.
+
+### BB-1131: Two stop signals at once could leave a service running for a minute
+
+- Symptom: `hachi serve` didn't end within 30 seconds after Ctrl+C and SIGTERM half a millisecond apart, in three CI runs on Linux.
+- Root cause: Linux wakes the main thread for the first signal, and another thread for the second one.
+  If the other thread runs first, it takes both signals, and the main thread goes on sleeping.
+  Python raises `KeyboardInterrupt` only in the main thread, whose `time.sleep` lasted 60 seconds.
+- Fix: `_wait_until_interrupted` sleeps for one second at a time.
+- Avoid: Don't rely on a signal to interrupt a long sleep or wait, because another thread can get it.
+- Locked by: `test_signals_that_another_thread_gets_end_the_wait_soon` in `tests/integration/test_stop_signals.py`.
