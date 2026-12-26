@@ -74,3 +74,18 @@ export function keepTurns(reloaded: ChatMessage[]): ChatMessage[] {
     return turn ? { ...m, turn } : m;
   });
 }
+
+/**
+ * Give each of your messages the turn of its reply, so that you can edit it.
+ *
+ * The history has your messages from before the page was opened. A turn that failed isn't
+ * saved, so there is nothing to go back to.
+ */
+export function nameTurns(messages: ChatMessage[], sessionId: string): ChatMessage[] {
+  return messages.map((message, index) => {
+    const reply = messages[index + 1];
+    const turnId = reply?.error ? null : reply?.replyTurn?.id;
+    const isNamed = message.role !== 'you' || message.turn !== undefined;
+    return isNamed || !turnId ? message : { ...message, turn: { sessionId, turnId } };
+  });
+}

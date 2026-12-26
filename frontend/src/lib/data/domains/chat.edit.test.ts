@@ -15,7 +15,12 @@ vi.mock('../sse', () => ({ streamSSE: net.streamSSE }));
 import { ApiError } from '../client';
 import { useStore } from '../../store/store';
 import type { ChatMessage } from '../types';
-import { getLiveSessionId, loadConversationHistory, startTaskLive } from './chat';
+import {
+  getLiveSessionId,
+  loadConversationHistory,
+  startTaskLive,
+  switchSessionLive,
+} from './chat';
 
 const question: ChatMessage = { id: 1, role: 'you', text: 'q1', cards: [] };
 const pending: ChatMessage = { id: 2, role: 'hachi', text: '', cards: [] };
@@ -130,5 +135,30 @@ describe('loadConversationHistory', () => {
     const [sent, reply] = useStore.getState().messages;
     expect(reply.text).toBe('reply');
     expect(sent.turn).toEqual(turn);
+  });
+
+  it('names the turns of a conversation from before the page was opened', async () => {
+    useStore.setState({ streaming: false, messages: [], sessions: [] });
+    const events = ['0123abcd', '4567ef01'].flatMap((turn_id, index) => [
+      { event_type: 'session.turn.started', payload: { user_text: `q${index}` }, turn_id },
+      { event_type: 'text.stream.delta', payload: { text: `reply ${index}` }, turn_id },
+      { event_type: 'session.chat.completed', payload: {}, turn_id },
+    ]);
+    net.apiGet.mockResolvedValue({
+      session_id: 'st-2',
+      next_sequence: events.length,
+      events: events.map((event, index) => ({ ...event, sequence: index + 1, time: '' })),
+    });
+
+    await switchSessionLive('st-2');
+
+    const { messages } = useStore.getState();
+    expect(messages.map((message) => message.turn)).toEqual([
+      { sessionId: 'st-2', turnId: '0123abcd' },
+      undefined,
+      { sessionId: 'st-2', turnId: '4567ef01' },
+      undefined,
+    ]);
+    expect(getLiveSessionId()).toBe('st-2');
   });
 });

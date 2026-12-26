@@ -2973,6 +2973,7 @@ Decided.
 `POST /sessions/{session_id}/messages` returns the `turn_id` it ran under and takes an optional `rewind_to_turn_id` (#845).
 `AgentSession.chat` rewinds and then runs the new turn under one hold of its chat lock, so a scheduled turn can't run in between and an edit sent after Stop waits for the cancelled turn.
 `TurnLog` in `src/hachi/gateway/turn_rewind.py` remembers, for each completed turn, its user message object in memory, its first transcript row, and memory's state when it started.
+A turn that an earlier agent of the conversation ran is found in the transcript instead, through `message_turns` (BB-1105).
 The rewind checks first and changes nothing when it refuses: an unknown turn, a compaction summary in progress that covers removed turns, or a daily spending cap that would block the new turn each return a 409.
 Then it deletes the transcript rows, cuts memory's history at that message by identity (or rebuilds it from the transcript when compaction already removed the message), restores the skill and task ledger, clears the memory prefetch, cancels the runs the removed turns left waiting, and titles the conversation again when its first turn goes.
 `interaction_log` rows of removed turns get `rewound_at` and stay as the audit trail; episodes leave them out.

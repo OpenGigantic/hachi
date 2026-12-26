@@ -10,6 +10,14 @@ if TYPE_CHECKING:
 
     from hachi.core.sessions._open import ConnectionLock
 
+_TURNS_FROM = """
+SELECT turn_id, id FROM messages JOIN message_turns USING (id)
+WHERE session_id = :session AND role = 'user' AND id >= (
+    SELECT min(id) FROM messages JOIN message_turns USING (id)
+    WHERE session_id = :session AND role = 'user' AND turn_id = :turn)
+ORDER BY id
+"""
+
 
 class TranscriptRewindMixin:
     """Gives SessionStore the queries a conversation rewind needs."""
@@ -42,6 +50,32 @@ class TranscriptRewindMixin:
                 (session_id, message_id, limit),
             ).fetchall()
         return [(str(role), str(content or "")) for role, content in reversed(rows)]
+
+    def read_turns_from(self, session_id: str, turn_id: str) -> list[tuple[str, int]]:
+        """Return a turn of a session and every later one, oldest first.
+
+        Args:
+            session_id: The session.
+            turn_id: The first turn to return.
+
+        Returns:
+            Each turn's id and the row id of its user message, or nothing if the transcript
+            doesn't have that turn. Turns of versions that didn't save the id are left out.
+        """
+        with self._lock:
+            self._flush_locked()
+            rows = self._conn.execute(_TURNS_FROM, {"session": session_id, "turn": turn_id})
+            return [(str(turn), int(row_id)) for turn, row_id in rows]
+
+    def was_rewound(self, session_id: str, turn_id: str) -> bool:
+        """Return whether a rewind removed a turn from a session."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM interaction_log"
+                " WHERE session_id = ? AND turn_id = ? AND rewound_at IS NOT NULL",
+                (session_id, turn_id),
+            ).fetchone()
+        return row is not None
 
     def rewind_transcript(
         self,

@@ -28,7 +28,7 @@ import { Conversation } from './chatConversation';
 import type { History } from './chatHistory';
 import * as recovery from './chat_recovery';
 import * as transcript from './chatTranscript';
-import { bindTurn, keepTurns, type TurnSend } from './chatTurns';
+import { bindTurn, keepTurns, nameTurns, type TurnSend } from './chatTurns';
 import { extractInjectedAttachments } from './injectedAttachments';
 import { loadDailySpend } from './spend';
 
@@ -399,7 +399,8 @@ function driveRunSlice(eventType: string, payload: Record<string, unknown>): voi
 
 /** Show what was said before, and the request that a running turn waits with. */
 function handleHistory({ events }: History): void {
-  showMessages(keepTurns(transcript.replayHistory(useStore.getState().messages, events)));
+  const messages = keepTurns(transcript.replayHistory(useStore.getState().messages, events));
+  showMessages(_conversation.id ? nameTurns(messages, _conversation.id) : messages);
   const requests = events.reduce(requestsAfter, _conversation.requests);
   if (requests !== _conversation.requests) showRequests(requests);
 }
