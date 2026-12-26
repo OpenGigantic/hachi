@@ -2695,6 +2695,18 @@ Version 0.4.0 wrote `guided` into `settings.toml` when somebody saved any settin
 The maintainer chose the strictest tier.
 A missing permissions file names no tier, so `settings.toml` decides then, as in 0.4.1.
 
+## `hachi schedule add` reads times on the computer's clock (2026-12-26)
+
+Found.
+`--cron` and `--at` were in UTC, while the same hour in a chat meant the user's own clock (#1007).
+
+Decided.
+A new schedule from the command uses the computer's clock, and a time with an offset keeps it.
+Schedules that exist already keep their UTC times, and the release notes name the change.
+
+Why.
+Printing both time zones (BB-447) showed the difference, but each user still had to convert every time, and again at each change to summer time.
+
 ## Ask before a turn goes over its own cost cap (2026-12-26)
 
 Found.

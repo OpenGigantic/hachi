@@ -44,6 +44,16 @@ def find_schedule_id(scheduler: Scheduler, wanted: str) -> str:
     return matches[0].schedule_id if matches else wanted
 
 
+def on_this_clock(run_at: str) -> str:
+    """Return *run_at* with an offset; a time without one is on this computer's clock.
+
+    Raises:
+        ValueError: If *run_at* isn't an ISO date and time.
+    """
+    moment = datetime.fromisoformat(run_at)
+    return (moment if moment.tzinfo else moment.replace(tzinfo=resolve_tzinfo())).isoformat()
+
+
 def describe_next_run(next_run: str | None) -> str:
     """Return the time of the next run in UTC and on the user's clock."""
     if next_run is None:

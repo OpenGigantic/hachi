@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from typer.testing import CliRunner
@@ -78,15 +80,40 @@ def test_an_empty_reference_matches_nothing(isolated_hachi_home: Path) -> None:
     assert len(_scheduler().list_schedules()) == 1
 
 
-def test_adding_a_cron_schedule_says_the_time_zone(
-    isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "when", [("--cron", "0 9 * * *"), ("--at", "2031-01-15T09:00"), ("--at", "2031-01-15T03:30Z")]
+)
+def test_a_new_schedule_uses_the_clock_of_the_computer(
+    isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch, when: tuple[str, str]
 ) -> None:
-    """BB-447: "0 9 * * *" ran at 14:30 for a user in India, and nothing said why."""
+    """BB-447: "0 9 * * *" ran at 14:30 for a user in India. A time with an offset keeps it."""
     monkeypatch.setenv("HACHI_TIMEZONE", "Asia/Kolkata")
 
-    result = runner.invoke(app, ["schedule", "add", "report", "Report.", "--cron", "0 9 * * *"])
+    result = runner.invoke(app, ["schedule", "add", "report", "Report.", *when])
 
-    assert "09:00 UTC" in result.output
-    assert "14:30" in result.output
+    [schedule] = _scheduler().list_schedules()
+    assert schedule.next_run is not None
+    next_run = datetime.fromisoformat(schedule.next_run).astimezone(ZoneInfo("Asia/Kolkata"))
+    assert f"{next_run:%H:%M}" == "09:00"
+    assert f"{next_run:%Y-%m-%d} 09:00 in your time zone" in " ".join(result.output.split())
+    assert "03:30 UTC" in result.output
+
+
+def test_a_cron_schedule_follows_the_change_to_summer_time(
+    isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HACHI_TIMEZONE", "Europe/Berlin")
+    runner.invoke(app, ["schedule", "add", "report", "Report.", "--cron", "0 9 * * *"])
+    [schedule] = _scheduler().list_schedules()
+
+    winter = schedule.compute_next(after=datetime(2031, 1, 15, tzinfo=UTC))
+    summer = schedule.compute_next(after=datetime(2031, 7, 15, tzinfo=UTC))
+
+    assert winter is not None and summer is not None
+    assert (winter.astimezone(UTC).hour, summer.astimezone(UTC).hour) == (8, 7)
+
+
+def test_the_help_says_whose_clock_counts() -> None:
     help_text = runner.invoke(app, ["schedule", "add", "--help"]).output
-    assert "cron in UTC" in " ".join(help_text.replace("│", "").split())
+
+    assert "on this computer's clock" in " ".join(help_text.replace("│", "").split())
