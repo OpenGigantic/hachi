@@ -17,16 +17,19 @@ from hachi.tools._column_uses import find_meanings
 from hachi.tools._compared_values import find_comparisons
 from hachi.tools._date_forms import DAY_FIRST, MONTH_FIRST, read_date
 from hachi.tools._dates import write_out_date
+from hachi.tools._file_table import quote
 from hachi.tools._operands import put_around
-from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
+from hachi.tools._second_answer import IS_RANDOM, changes_the_answer
 from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from hachi.tools._amounts import Value
+    from hachi.tools._column_uses import Meanings
     from hachi.tools._date_forms import Order
     from hachi.tools._dates import DateReader
+    from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
 
 _CANT_COMPARE = (
@@ -35,8 +38,8 @@ _CANT_COMPARE = (
 )
 _GIVES_A_DATE = frozenset({"to_date", "strftime", "date", "datetime"})
 _GIVES_A_DATE |= {"current_date", "current_timestamp"}
-_HAS_SUCH_A_DAY = re.compile(r"(?<![0-9])(?:19|20)[0-9]{2}[01][0-9][0-3][0-9](?![0-9])")
 _IN_ORDER = re.compile(r"[12][0-9]{3}-[01][0-9](?![0-9])")  # Also '2025-01%' behind LIKE.
+_CELLS_TO_LOOK_AT = 1_000
 _IS_CONSTANT = re.compile(r"'(?:[^']|'')*'|[0-9]+")
 
 
@@ -100,9 +103,7 @@ def find_days_without_signs(
         sqlite3.Error: If one of the answers takes too long.
     """
     sql = finding.sql
-    columns = [column for table in finding.used_tables for column in table.columns]
-    has_days = any(column.numbers for column in columns) or _HAS_SUCH_A_DAY.search(sql)
-    groups = _find_comparisons_with_dates(finding) if has_days else []
+    groups = _find_comparisons_with_days(db, finding)
     if not groups or IS_RANDOM.search(sql):
         return ""
     places = {span: place for place, span in enumerate(dict.fromkeys(chain(*groups)))}
@@ -117,8 +118,7 @@ def find_days_without_signs(
         spans = {span: places[span] for span in chain(*mixed)}
         better = put_around(sql, spans, "write_day")
         for look.order in (DAY_FIRST, MONTH_FIRST) if mixed else ():
-            rows = show_rows(db.execute(sql)), show_rows(db.execute(better))
-            if not are_same(*rows, is_ordered="order by" in sql.lower()):
+            if changes_the_answer(db, sql, better):
                 return _explain(sql, spans, look)
     except sqlite3.OperationalError as exc:
         if "interrupted" in str(exc):
@@ -126,19 +126,34 @@ def find_days_without_signs(
     return ""  # Also if the question tells about its own mistake.
 
 
-def _find_comparisons_with_dates(finding: Finding) -> list[list[tuple[int, int]]]:
-    """Return where values are compared of which one is a date, by its column or its function."""
-    columns = [column for table in finding.used_tables for column in table.columns]
-    meanings = find_meanings(finding, [column for column in columns if column.is_date])
+def _find_comparisons_with_days(
+    db: sqlite3.Connection, finding: Finding
+) -> list[list[tuple[int, int]]]:
+    """Return where a question compares what can be a day without signs with another date."""
+    places = [(table, column) for table in finding.used_tables for column in table.columns]
+    dates = find_meanings(finding, [column for _, column in places if column.is_date])
 
-    def can_be_a_date(span: tuple[int, int]) -> bool:
+    def _can_be(span: tuple[int, int], meanings: Meanings, is_meant: Callable[[str], bool]) -> bool:
         text = finding.sql[slice(*span)]
         if _IS_CONSTANT.fullmatch(text):
-            return _is_a_date(text.strip("'"))
+            return is_meant(text.strip("'"))
         words = {unquote(word).lower() for word in WORD.findall(text)}
-        return not words.isdisjoint(_GIVES_A_DATE) or any(map(meanings.get, words))
+        is_written = meanings is dates and not words.isdisjoint(_GIVES_A_DATE)
+        return is_written or any(map(meanings.get, words))
 
-    return [group for group in find_comparisons(finding.sql) if any(map(can_be_a_date, group))]
+    found = find_comparisons(finding.sql)
+    if not (groups := [each for each in found if any(_can_be(x, dates, _is_a_date) for x in each)]):
+        return []
+    days = [column for table, column in places if column.numbers and _has_days(db, table, column)]
+    meanings = find_meanings(finding, days)
+    return [each for each in groups if any(_can_be(x, meanings, _is_a_day) for x in each)]
+
+
+def _has_days(db: sqlite3.Connection, table: Table, column: Column) -> bool:
+    """Return whether one of the first cells of a column is a day without signs."""
+    source = f"{quote(table.name)} LIMIT {_CELLS_TO_LOOK_AT}"
+    cells = db.execute(f"SELECT {quote(column.name)} FROM {source}")  # noqa: S608 (quoted)
+    return any(_is_a_day(str(cell)) for (cell,) in cells)
 
 
 def _is_a_day(text: str) -> bool:

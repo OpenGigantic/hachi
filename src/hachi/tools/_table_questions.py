@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from hachi.core.errors import HachiError
 from hachi.tools._amounts import AmountReader
-from hachi.tools._answer_checks import CHECKS
+from hachi.tools._answer_checks import BRIEF_CHECKS, CHECKS
 from hachi.tools._cell_notes import find_asked_units, note_cells
 from hachi.tools._compound_questions import find_compounds
 from hachi.tools._dates import DateReader
@@ -50,7 +50,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MOST_SECONDS = 20.0
-_SECONDS_FOR_A_CHECK = 3.0
+LEAST_SECONDS_FOR_CHECKS = 3.0
+_LEAST_SECONDS_FOR_A_BRIEF_ONE = 0.5
 _MOST_ROWS = 200
 _MOST_CHARS = 7_000  # With the label, that is below what the execution loop passes on.
 _MOST_CELL_CHARS = 500
@@ -275,6 +276,7 @@ def open_question(
     Raises:
         QueryError: If the statement has a mistake, takes too long, or would do more than read.
     """
+    began = monotonic()
     with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
         desk = _Desk(db, sql)
         desk.add_first(source, needs_lines=LINES in sql.lower())
@@ -293,7 +295,8 @@ def open_question(
                 desk.amounts,
                 desk.dates,
             )
-            if mistake := find_mistake(db, finding) or desk.compare_answers(finding):
+            taken = monotonic() - began
+            if mistake := find_mistake(db, finding) or desk.compare_answers(finding, taken):
                 raise QueryError(mistake, described)
             yield finding
         # Before Python 3.12, a second statement is a warning.
@@ -427,15 +430,23 @@ class _Desk:
                 tried.add(name.lower())
                 sql = _put_in_quotes(sql, name)
 
-    def compare_answers(self, finding: Finding) -> str:
-        """Return what to change if SQLite compares amounts or dates letter by letter."""
+    def compare_answers(self, finding: Finding, taken: float) -> str:
+        """Return what to change if SQLite compares amounts or dates letter by letter.
+
+        All checks together get the seconds that the question has *taken* so far, or a few more.
+        """
         now = datetime.now(UTC)
         finding = replace(finding, sql=stop_the_clock(finding.sql, now))
-        found = next(filter(None, (self._compare(finding, find) for find in CHECKS)), "")
-        return name_the_clock(found, now)
+        end = monotonic() + max(taken, LEAST_SECONDS_FOR_CHECKS)
+        for find in CHECKS:
+            is_brief = find in BRIEF_CHECKS
+            soon = monotonic() + max(taken, _LEAST_SECONDS_FOR_A_BRIEF_ONE)
+            if found := self._compare(finding, find, min(soon, end) if is_brief else end):
+                return name_the_clock(found, now)
+        return ""
 
-    def _compare(self, finding: Finding, find: Check) -> str:
-        """Return what one of the checks finds, or nothing if it takes too long.
+    def _compare(self, finding: Finding, find: Check, end: float) -> str:
+        """Return what one of the checks finds, or nothing if it isn't done at the time *end*.
 
         A check can change the question, so SQLite may not run it, although it runs the question.
         It can also change the cells, so what it can't read there isn't in the file.
@@ -446,7 +457,7 @@ class _Desk:
 
             def _begin() -> None:
                 _limit(desk.db, self.size, is_ascii=self.is_ascii and finding.sql.isascii())
-                _stop_after(_SECONDS_FOR_A_CHECK, desk.db, self.db)
+                _stop_after(end - monotonic(), desk.db, self.db)
 
             try:
                 return find(self.db, other, finding, _begin)

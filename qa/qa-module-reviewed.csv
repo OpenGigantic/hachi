@@ -767,3 +767,4 @@ tests/unit/tools/test_unlike_measures.py,Files & Workspace
 tests/unit/tools/test_unlike_units.py,Files & Workspace
 tests/unit/tools/test_numbered_texts.py,Files & Workspace
 tests/unit/tools/test_truth_above_zero.py,Files & Workspace
+tests/unit/tools/test_time_for_checks.py,Files & Workspace

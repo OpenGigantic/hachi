@@ -11399,7 +11399,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: `WHERE day > '2025-01-05'` found nothing in a column with days such as `20250110`, and `<` found every row.
   With a word such as TBD in the column, the advice was `to_number(day)`, which is refused beside a date, too.
 - Root cause: A day without signs is a number for SQLite, and it puts every number below every text.
-- Fix: A question that compares something with a date runs once with a function around each compared value.
+- Fix: A question that compares a date with something that can be a day without signs runs once with a function around each compared value.
+  A column can hold such days if one of its first 1,000 cells is one.
   If days without signs meet other dates there, it runs again with all of them written as `2025-01-10`.
   If that changes the answer, the question is refused with `to_date(day)`.
   Order numbers with eight digits stay numbers, because a single one that is no day switches the check off, and `day >= 20250105` stays as it is.
@@ -11513,3 +11514,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The column stays in the second answer, with sizes that can be compared (BB-1115).
 - Avoid: To keep a check from a wrong refusal, correct what it compares, and don't take the column away from it.
 - Locked by: `test_a_right_comparison_hides_no_wrong_one` in `tests/unit/tools/test_unlike_units.py`.
+
+### BB-1128: The checks took longer than the question
+
+- Symptom: A join of 2,000 rows by two dates took 0.3 to 1.3 seconds, and 7.4 to 10.6 with its checks.
+- Root cause: Each check had 3 seconds of its own, so several slow ones added up.
+  The check for days without signs also ran if no column had any.
+- Fix: All checks of a question share the time that it took itself, or 3 seconds if that is more.
+  Within that, each check that puts a function into the question gets no more time than the question took, or half a second.
+  A check that isn't done by then says nothing.
+- Avoid: Before a check runs a question again, look at the cells to see whether it can find anything.
+- Locked by: `tests/unit/tools/test_time_for_checks.py`.

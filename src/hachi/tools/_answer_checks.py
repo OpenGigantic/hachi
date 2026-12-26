@@ -40,7 +40,6 @@ CHECKS = (
     find_lost_orders,
     find_mixed_units,
     find_sizes_by_letter,
-    find_numbers_among_words,
     find_lost_values,
     find_misread_dates,
     find_cut_dates,
@@ -58,4 +57,17 @@ CHECKS = (
     find_counted_truth_value,
     find_percent_as_a_factor,
     find_tiny_errors,
+    find_numbers_among_words,
+)
+# With a function at some places of a question, it can take ten times as long. So each of these gets
+# no more time than the question itself.
+BRIEF_CHECKS = frozenset(
+    {
+        find_wrong_forms,
+        find_days_without_signs,
+        find_mixed_units,
+        find_sizes_by_letter,
+        find_counted_truth_value,
+        find_numbers_among_words,
+    }
 )
