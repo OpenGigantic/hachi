@@ -30,20 +30,77 @@ _REFERENCE = re.compile(
 # These send, fetch, or start something, in Excel, LibreOffice, or Google Sheets. INDIRECT can
 # name another file in a text.
 _REACH_OUTSIDE = frozenset(
-    "CALL COPILOT CUBEKPIMEMBER CUBEMEMBER CUBEMEMBERPROPERTY CUBERANKEDMEMBER CUBESET "
-    "CUBESETCOUNT CUBEVALUE DDE DETECTLANGUAGE EXEC GOOGLEFINANCE GOOGLETRANSLATE IMAGE "
-    "IMPORTDATA IMPORTFEED IMPORTHTML IMPORTRANGE IMPORTXML INDIRECT PY REGISTER REGISTER.ID RTD "
-    "SQL.REQUEST STOCKHISTORY TRANSLATE WEBSERVICE".split()
+    {
+        "CALL",
+        "COPILOT",
+        "CUBEKPIMEMBER",
+        "CUBEMEMBER",
+        "CUBEMEMBERPROPERTY",
+        "CUBERANKEDMEMBER",
+        "CUBESET",
+        "CUBESETCOUNT",
+        "CUBEVALUE",
+        "DDE",
+        "DETECTLANGUAGE",
+        "EXEC",
+        "GOOGLEFINANCE",
+        "GOOGLETRANSLATE",
+        "IMAGE",
+        "IMPORTDATA",
+        "IMPORTFEED",
+        "IMPORTHTML",
+        "IMPORTRANGE",
+        "IMPORTXML",
+        "INDIRECT",
+        "PY",
+        "REGISTER",
+        "REGISTER.ID",
+        "RTD",
+        "SQL.REQUEST",
+        "STOCKHISTORY",
+        "TRANSLATE",
+        "WEBSERVICE",
+    }
 )
 _LINK = "HYPERLINK"
 _LINK_INSIDE = '"#'
 # Excel shows #NAME? for these functions, which are newer than the format, without the prefix.
 _PREFIX = "_xlfn."
 _NEWER = frozenset(
-    "AGGREGATE CEILING.MATH CONCAT DAYS FLOOR.MATH FORECAST.LINEAR IFNA IFS ISOWEEKNUM MAXIFS "
-    "MINIFS MODE.SNGL NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV NUMBERVALUE PERCENTILE.EXC "
-    "PERCENTILE.INC QUARTILE.EXC QUARTILE.INC RANK.AVG RANK.EQ STDEV.P STDEV.S SWITCH TEXTJOIN "
-    "VAR.P VAR.S XLOOKUP XMATCH XOR".split()
+    {
+        "AGGREGATE",
+        "CEILING.MATH",
+        "CONCAT",
+        "DAYS",
+        "FLOOR.MATH",
+        "FORECAST.LINEAR",
+        "IFNA",
+        "IFS",
+        "ISOWEEKNUM",
+        "MAXIFS",
+        "MINIFS",
+        "MODE.SNGL",
+        "NORM.DIST",
+        "NORM.INV",
+        "NORM.S.DIST",
+        "NORM.S.INV",
+        "NUMBERVALUE",
+        "PERCENTILE.EXC",
+        "PERCENTILE.INC",
+        "QUARTILE.EXC",
+        "QUARTILE.INC",
+        "RANK.AVG",
+        "RANK.EQ",
+        "STDEV.P",
+        "STDEV.S",
+        "SWITCH",
+        "TEXTJOIN",
+        "VAR.P",
+        "VAR.S",
+        "XLOOKUP",
+        "XMATCH",
+        "XOR",
+    }
 )
 
 
