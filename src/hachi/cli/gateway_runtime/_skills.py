@@ -189,7 +189,8 @@ class _SkillsMixin(_RuntimeBase):
 
         Returns:
             Dict with ``ok``, and ``kept_messages``: how many messages Hachi no longer uses
-            but still shows in their conversations.
+            but still shows in their conversations. ``unfound_messages`` is there if the
+            interaction log may hold edited messages that Hachi can't tell apart.
         """
         if not fact_id.strip():
             raise GatewayProtocolError("fact_id cannot be empty")
@@ -197,4 +198,5 @@ class _SkillsMixin(_RuntimeBase):
             forgotten = forget_fact(stores, fact_id.strip(), erase=erase_messages)
         if forgotten is None:
             return {"ok": False, "error": "no such fact"}
-        return {"ok": True, "kept_messages": forgotten.kept}
+        unfound = {"unfound_messages": forgotten.unfound} if forgotten.unfound else {}
+        return {"ok": True, "kept_messages": forgotten.kept, **unfound}

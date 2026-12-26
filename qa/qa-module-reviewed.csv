@@ -527,6 +527,7 @@ tests/integration/test_failed_fact_jobs.py,Memory & Context
 tests/integration/test_failed_model_calls.py,LLM & Providers
 tests/integration/test_fallback_spending.py,LLM & Providers
 tests/integration/test_forgetting.py,Memory & Context
+tests/integration/test_forgetting_edited_messages.py,Memory & Context
 tests/integration/test_gateway_approvals.py,API & Gateway
 tests/integration/test_granted_access.py,Security & Trust
 tests/integration/test_long_tasks.py,Agent Orchestration

@@ -11337,3 +11337,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1095: Erasing a fact's message left the text that you had edited
+
+- Symptom: You told Hachi something, edited the message, and forgot the fact with its messages.
+  `GET /interactions` still returned the first text and its answer, and `sessions.db` had them.
+  A finished job, a sub-agent's task, and the reason of a waiting task stayed too.
+- Root cause: A fact names its message by the id in the transcript.
+  An edit deletes that row and keeps the turn in `interaction_log`, which didn't have the id.
+  Forgetting found no message, so it changed nothing and reported that no message kept its text.
+- Fix: A rewind notes the message's id on the log row.
+  Forgetting reads an edited message from the log, and erases it like any other.
+  A row without an id is left, and the answer counts it in `unfound_messages`.
+- Avoid: When you remove a row that other data points to, keep the pointer usable on whatever still holds its text.
+  When nothing says which row it was, say so instead of guessing.
+- Locked by: `tests/integration/test_forgetting_edited_messages.py`.

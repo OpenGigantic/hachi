@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.security import UNTRUSTED_MARK
-from hachi.core.sessions import _declined, _forgotten, _repeats
+from hachi.core.sessions import _declined, _edited_messages, _forgotten, _repeats
 from hachi.core.sessions._message_turns import MessageTurns
 from hachi.core.sessions._turn_pieces import add_pieces, create_pieces
 from hachi.core.sessions._turn_spans import TurnSpan, build_span
@@ -313,9 +313,58 @@ class TurnStore:
         found = self._read(_BY_ID, (session_id, message_id))
         return found[0] if found else None
 
-    def read_span(self, message: Turn) -> TurnSpan:
-        """Return the id and the time of the turn that a message of the user began."""
+    def find_edited(self, session_id: str, message_id: int) -> Turn | None:
+        """Return a user's message that an edit removed from a session, or None.
+
+        Nothing recalls it, and only forgetting reads it.
+
+        Args:
+            session_id: The session.
+            message_id: The message.
+        """
         with self._lock:
+            edited = _edited_messages.read_edited(self._conn, session_id, message_id)
+        if edited is None:
+            return None
+        text, ended_at, _turn_id, is_forgotten = edited
+        return Turn(
+            id=message_id,
+            session_id=session_id,
+            role="user",
+            text=text,
+            said_at=_read_time(ended_at),
+            tools=None,
+            from_user=False,
+            after_outside_text=True,
+            is_forgotten=is_forgotten,
+        )
+
+    def find_same_text(self, message: Turn) -> list[Turn]:
+        """Return the other messages that are this one, sent again by an edit or a retry."""
+        with self._lock:
+            found = _edited_messages.find_same_text(
+                self._conn, message.session_id, message.id, message.text
+            )
+        turns = (
+            self.find(message.session_id, each) or self.find_edited(message.session_id, each)
+            for each in found
+        )
+        return [turn for turn in turns if turn is not None]
+
+    def has_unnamed_edits(self, session_id: str) -> bool:
+        """Return whether the log has edited messages of a session that nothing can name."""
+        with self._lock:
+            return _edited_messages.has_unnamed(self._conn, session_id, _forgotten.ERASED)
+
+    def read_span(self, message: Turn) -> TurnSpan:
+        """Return the id and the time of the turn that a message of the user began.
+
+        An edited message has no time, so that only its turn's id finds what is its own.
+        """
+        with self._lock:
+            edited = _edited_messages.read_edited(self._conn, message.session_id, message.id)
+            if edited is not None:
+                return TurnSpan(message.session_id, edited[2], after="", after_any="", until="")
             [(turn_id, previous, previous_any)] = self._conn.execute(
                 "SELECT (SELECT turn_id FROM message_turns WHERE id = ?1), (SELECT timestamp"
                 " FROM messages WHERE session_id = ?2 AND id < ?1 ORDER BY id DESC LIMIT 1),"
@@ -394,10 +443,17 @@ class TurnStore:
         return found[0] if found else None
 
     def read_forgotten(self) -> list[Turn]:
-        """Return the messages the user took back that still have their text, oldest first."""
+        """Return the messages the user took back that still have their text, oldest first.
+
+        Those that an edit removed from their conversation are among them.
+        """
         with self._lock:
             kept = _forgotten.read_kept(self._conn)
-        found = (self.find(session_id, message_id) for message_id, session_id in kept)
+            kept += _edited_messages.read_forgotten(self._conn, _forgotten.ERASED)
+        found = (
+            self.find(session_id, message_id) or self.find_edited(session_id, message_id)
+            for message_id, session_id in sorted(kept)
+        )
         return [turn for turn in found if turn is not None]
 
     def drop_replies(self, session_ids: Collection[str]) -> None:

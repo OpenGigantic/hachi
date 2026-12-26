@@ -2984,6 +2984,24 @@ Why.
 An edit only means something if the model no longer sees what was edited away, and a server-issued turn id is the one reference that can't point at the wrong turn.
 Doing the rewind inside the send keeps it atomic with the turn that replaces it.
 
+## Erase edited messages from the interaction log only when a person asks (2026-12-26)
+
+Found.
+An edit deletes the message from the transcript and keeps its row in `interaction_log`.
+A fact names its message by the id in the transcript, so erasing found nothing, and the first text stayed (BB-1095).
+
+Decided.
+The rows of edited turns stay as a record, as #842 decided.
+A rewind notes on each row the id of the message that it removes (`interaction_log.message_id`).
+Forgetting a fact reaches these rows by that id, and erases their text only when the person asks for that.
+A message with the same text that took the place of an edited one, as after Retry, counts as the same message.
+Rows that were rewound without an id are never matched by guessing.
+Hachi leaves them and says that it couldn't erase them.
+
+Why.
+Erasing text that a person asked to erase matters more than the record.
+Matching by time or by likeness can pick the wrong row, and what is erased by mistake can't be brought back.
+
 ## Show no model name under replies (2026-12-24)
 
 Found.
