@@ -17,6 +17,7 @@ from hachi.core.agent._background_calls import (
 from hachi.core.agent._spend_guard import (
     CallEstimate,
     Cap,
+    Refusal,
     crossed_cap_reason,
     daily_caps,
     judge_caps,
@@ -55,6 +56,20 @@ def run_for_turn(
         return run(*args)
     finally:
         _turn.reset(token)
+
+
+def _ask_in_turn(refusal: Refusal) -> Refusal | None:
+    """Return why a call must not be sent, or None if a person lets its turn go on."""
+    turn = _turn.get()
+    return refusal if turn is None else turn.ask_for_tool(refusal)
+
+
+class _TurnClient(CappedClient):
+    """Sends the model calls of a tool, whose turn can ask a person to go over its cap."""
+
+    def ask(self, refusal: Refusal) -> Refusal | None:
+        """Return why the call must not be sent, or None if a person lets the turn go on."""
+        return _ask_in_turn(refusal)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +124,8 @@ class DirectSpending:
     ) -> LLMResponse:
         """Send a model call and count it.
 
+        If only the cost cap of the turn is in the way, a person can let the turn go on.
+
         Args:
             client: The client that sends the call.
             messages: The conversation to send.
@@ -124,7 +141,7 @@ class DirectSpending:
             return saved.generate(messages, system_prompt)
         record = partial(self.tracker.record, feature=feature)
         scope = scope_of(self.tracker)
-        capped = CappedClient(client, self._read_caps, purpose, scope=scope, record=record)
+        capped = _TurnClient(client, self._read_caps, purpose, scope=scope, record=record)
         return capped.generate(messages, system_prompt)
 
     def check_speech(self, call: SpeechCall) -> None:
@@ -144,8 +161,7 @@ class DirectSpending:
         refusal = judge_caps(
             caps, lambda some: reached_cap_reason(some) or crossed_cap_reason(some, estimate)
         )
-        if refusal is not None and (turn := _turn.get()) is not None:
-            refusal = turn.ask_for_tool(refusal)
+        refusal = _ask_in_turn(refusal) if refusal else None
         if refusal is not None:
             raise refuse_call("speech", refusal.reason)
         warning = unenforced_cap_warning(caps, estimate, call.model, call.base_url)

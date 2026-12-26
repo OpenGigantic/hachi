@@ -11346,6 +11346,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   The caps for a conversation and for a day still count.
 - Avoid: If two places check the same limit, let both read the one that is in force.
 - Locked by: `test_speech_follows_a_turn_that_may_go_over_its_cost_cap` in `tests/integration/test_paid_tool_spending.py`.
+
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.
@@ -11365,3 +11366,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_wait_until_interrupted` sleeps for one second at a time.
 - Avoid: Don't rely on a signal to interrupt a long sleep or wait, because another thread can get it.
 - Locked by: `test_signals_that_another_thread_gets_end_the_wait_soon` in `tests/integration/test_stop_signals.py`.
+
+### BB-1098: An image for another model was refused at the cost cap of a turn without a question
+
+- Symptom: `view_image` failed with "turn cost cap", where the chat's own calls and speech ask a person whether the turn may go over it.
+- Root cause: `CappedClient` reduced each refusal to its text, so nobody could tell that a person may lift this cap.
+- Fix: `CappedClient` passes the refusal on, and `DirectSpending` lets the turn ask, as it does for speech.
+  It looks at the caps that nobody can lift first.
+- Avoid: Don't turn a decision into a sentence before the last place that needs it.
+- Locked by: `test_an_image_that_would_go_over_the_cap_of_its_turn_asks` in `tests/integration/test_paid_tool_spending.py`, and `test_nobody_is_asked_about_a_call_of_a_tool_that_another_cap_refuses_anyway` in `tests/unit/core/agent/test_cost_cap_question.py`.

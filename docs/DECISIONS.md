@@ -2704,7 +2704,7 @@ Decided.
 The behavior of 0.4.1 stays, in every permission tier.
 A turn that nobody watches, such as a schedule or a sub-agent, stops at the cap while the switch is on.
 The caps for a conversation and for a day always end a turn, and no approval lifts them.
-Speech that a tool pays for asks in the same way before it crosses the cap of its turn (#962).
+Speech and images that a tool pays for ask in the same way before they cross the cap of their turn (#962, #1030).
 
 Why.
 The maintainer chose it: the person at the screen can judge best whether a task is worth more, and the two other caps still limit the damage.
