@@ -302,6 +302,8 @@ Until 1.0, a minor version can include breaking changes.
 - `hachi run`, schedules, and chats move and rename files in the allowed folders without approval, if nothing gets replaced.
   Before, each move counted as deleting.
   A move into the trash, out of the allowed folders, or over another file still does.
+- A move to another disk deletes only what it has copied, and names what stays.
+  Before, a file that another program saved into the folder during the move was deleted with it.
 - `mv photos pictures/` renames the folder if there is no `pictures` yet, as in a terminal.
 - A move or a copy that fails no longer leaves new empty folders behind.
 - An undo in one chat no longer takes back what another chat, a schedule, or an older version of Hachi did.

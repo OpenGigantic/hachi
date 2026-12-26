@@ -11376,6 +11376,22 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: The size limit is for text that Hachi reads or writes, not for files that only change their place.
 - Locked by: `test_a_large_file_can_get_another_name` in `tests/unit/tools/test_plain_moves.py`, on a disk that ignores upper and lower case.
 
+### BB-1144: A move to another disk deleted what other programs saved meanwhile
+
+- Symptom: `mv dl <another disk>/` with 3,000 files lost up to 129 of the 400 files that another program saved into `dl` during the move.
+  A single file that was saved during the copy lost its new text, and the answer was "Moved".
+  Sometimes the answer was "There is a complete copy", which was wrong.
+- Root cause: A rename doesn't work between disks, so `_move` copied the source and then removed whatever was at its path.
+  That was no longer what it had copied.
+- Fix: `note_source` in `src/hachi/tools/_moved_sources.py` notes each file, link, and folder before the copy.
+  `remove_source` then removes only what is in the copy and still has the same inode, size, and times, and the folders that are empty after that.
+  Some disks keep times only to a second or two, so a file that is younger than that is also compared with its copy.
+  So is a file with several names, because removing one of them changes the time of the others.
+  If something stays, the answer is an error that names it and says where the rest is.
+- Avoid: Between a copy and the removal of its source, other programs go on working.
+  Remove what you copied, not what is there.
+- Locked by: `tests/unit/tools/test_moves_to_another_disk.py`.
+
 ### BB-1147: A move looked only at where links led before it
 
 - Symptom: `mv sub/l l` ran without a question for a link to `../.keys`, which led to the blocked `~/.keys` from its new place.

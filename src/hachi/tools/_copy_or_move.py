@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from hachi.core.security import run_contained
 from hachi.core.storage import FileBusyError, hold_files
+from hachi.tools._moved_sources import note_source, remove_source
 from hachi.tools._native_commands import (
     NativeCommandError,
     find_entry,
@@ -252,14 +253,9 @@ def _move(transfer: Transfer) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
+    note = note_source(transfer.source)
     _copy(transfer, follow=False)
-    try:
-        remove_entry(transfer.source)
-    except OSError as exc:
-        raise NativeCommandError(
-            f"There is a complete copy at '{transfer.destination}', but '{transfer.source}' "
-            f"could only be removed in part or not at all: {exc}."
-        ) from exc
+    remove_source(note, transfer.destination)
 
 
 def _copy(transfer: Transfer, *, follow: bool) -> None:

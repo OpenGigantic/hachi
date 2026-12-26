@@ -172,6 +172,7 @@ def test_a_move_whose_source_stays_says_so(desk: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(Path, "replace", _other_disk)
     monkeypatch.setattr(shutil, "rmtree", _locked)
+    monkeypatch.setattr(Path, "unlink", _locked)
 
     answer = _run(desk, "mv old ../Documents")
 
