@@ -8,7 +8,6 @@ with an order that knows that they are the same moment.
 from __future__ import annotations
 
 import re
-import sqlite3
 from typing import TYPE_CHECKING
 
 from hachi.tools._date_forms import DAY_FIRST
@@ -18,6 +17,7 @@ from hachi.tools._second_answer import IS_RANDOM, are_same, copy_table, copy_the
 from hachi.tools._select_items import WORD
 
 if TYPE_CHECKING:
+    import sqlite3
     from collections.abc import Callable, Iterator
 
     from hachi.tools._amounts import Value

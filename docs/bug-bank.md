@@ -11347,12 +11347,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   `2026 - born` stays, because the year is meant there.
 - Avoid: Don't guess from the wording what a calculation gets.
   Look at the values that arrive.
-- Symptom: `date(Start, '+' || Days || ' days')` was refused, because `'+'` isn't a modifier.
-- Root cause: The check for unknown modifiers took the first part of a longer text for all of it.
-- Fix: It only looks at a text that is the whole value.
-- Avoid: Before a text in a question is judged, look at what stands behind it, too.
-- Locked by: `tests/unit/tools/test_days_from_a_column.py`.
-
+- Locked by: `tests/unit/tools/test_calculations_with_dates.py`.
 
 ### BB-1031: The days between two dates in a column named end
 
