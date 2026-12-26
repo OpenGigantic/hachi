@@ -11346,3 +11346,22 @@ The agent pays far more attention to a comment beside the function than to a doc
   The caps for a conversation and for a day still count.
 - Avoid: If two places check the same limit, let both read the one that is in force.
 - Locked by: `test_speech_follows_a_turn_that_may_go_over_its_cost_cap` in `tests/integration/test_paid_tool_spending.py`.
+### BB-1130: A signal in the moment in which Hachi began to end skipped the end
+
+- Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.
+- Root cause: A terminal that closes gives a chat the end of its input, and then a signal.
+  If the chat noticed the end of the input first, it called `ignore_repeats` and then saved the session.
+  A signal that came before `ignore_repeats` was through still raised `KeyboardInterrupt`, which skipped the saving.
+- Fix: `_interrupt` raises nothing when the signal comes while `ignore_repeats` runs, because Hachi is ending already.
+- Avoid: In a `finally` block, the first step can be interrupted too, so test a signal at exactly that moment.
+- Locked by: `test_a_signal_that_comes_as_the_end_begins_does_not_cut_it_short` in `tests/integration/test_stop_signals.py`.
+
+### BB-1131: Two stop signals at once could leave a service running for a minute
+
+- Symptom: `hachi serve` didn't end within 30 seconds after Ctrl+C and SIGTERM half a millisecond apart, in three CI runs on Linux.
+- Root cause: Linux wakes the main thread for the first signal, and another thread for the second one.
+  If the other thread runs first, it takes both signals, and the main thread goes on sleeping.
+  Python raises `KeyboardInterrupt` only in the main thread, whose `time.sleep` lasted 60 seconds.
+- Fix: `_wait_until_interrupted` sleeps for one second at a time.
+- Avoid: Don't rely on a signal to interrupt a long sleep or wait, because another thread can get it.
+- Locked by: `test_signals_that_another_thread_gets_end_the_wait_soon` in `tests/integration/test_stop_signals.py`.
