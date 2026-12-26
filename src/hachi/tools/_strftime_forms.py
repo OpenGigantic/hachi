@@ -7,6 +7,7 @@ January as ``01``, so ``strftime('%m', day) = '1'`` is never true.
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from hachi.tools._compared_values import find_comparisons
@@ -125,8 +126,13 @@ def _find_short_numbers(
 
 
 def _add_zeros(db: sqlite3.Connection, form: str, text: str) -> str:
-    """Return ``2026-01`` for ``2026-1``, or an empty text if it isn't a short text of a form."""
+    """Return ``2026-01`` for ``2026-1``, or an empty text if it isn't a short text of a form.
+
+    In ``%Y%m``, nothing tells where the month begins.
+    """
     parts = [(part, _write(db, part)) for part in _PART.findall(form)]
+    if any(one[1].isdecimal() and other[1].isdecimal() for one, other in pairwise(parts)):
+        return ""
     pattern = "".join("([0-9]+)" if shown.isdecimal() else re.escape(shown) for _, shown in parts)
     if not (found := re.fullmatch(pattern, text)):
         return ""
