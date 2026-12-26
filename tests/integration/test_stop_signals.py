@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from hachi.cli.gateway_server import _wait_until_interrupted
 from hachi.cli.stop_signals import ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths, save_permission_tier
 from hachi.jobs.scheduler import Scheduler, ScheduleStore
@@ -589,3 +590,25 @@ def test_a_signal_that_comes_as_the_end_begins_does_not_cut_it_short(
         pytest.fail("the signal skipped the rest of the end")
 
     signal.raise_signal(stop)  # Any further signal is a repeat.
+
+
+def test_signals_that_another_thread_gets_end_the_wait_soon() -> None:
+    """BB-1131: Linux can give two signals at once to a thread that isn't the main one."""
+    stop_as_with_ctrl_c()
+    came: list[float] = []
+
+    def _take_both() -> None:
+        time.sleep(0.2)  # The main thread sleeps by now.
+        came.append(time.monotonic())
+        signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+        signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+
+    main = threading.get_ident()
+    rescue = threading.Timer(15, signal.pthread_kill, (main, signal.SIGINT))
+    rescue.start()
+    threading.Thread(target=_take_both).start()
+    with pytest.raises(KeyboardInterrupt):
+        _wait_until_interrupted()
+
+    rescue.cancel()
+    assert time.monotonic() - came[0] < 5
