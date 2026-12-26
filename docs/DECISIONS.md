@@ -3053,3 +3053,27 @@ This lifts the desktop app from the list of things that are out of scope; mobile
 Why.
 By median, a shell with Electron used more memory in both stages that could be compared, and it is about 250 MB larger.
 Keeping one web UI means that a feature is built once.
+## Load a project's .env only from a folder that the user trusts (2026-12-26)
+
+Found.
+Hachi merged the `.env` of the folder it was started in into its environment, and three other places read the file again.
+A downloaded project could name its own server there, and received the chats and the API key (BB-1075).
+BB-2 had settled where `.env` is loaded, not whose `.env` it is.
+
+Decided.
+This narrows BB-2: the CLI entry point still loads `.env`, but a project's file only after the user trusted the folder once.
+Hachi always loads the `.env` in its own config folder, and the order of the sources stays the same.
+`check_project_env` in `hachi.core.config` is the one reader of a project's file.
+`hachi trust add`, `list`, and `remove` change the record, `trusted-folders.json` in the config folder.
+Trust is for the real path of one folder, and for the content of the file: the record holds a hash, and a changed file needs trust again.
+Nothing asks at the start.
+Hachi prints one line on stderr with the command, because a question would block scripts and the full-screen chat.
+A project's file can't set the variables that say where Hachi's config folder is, even in a trusted folder.
+Otherwise a later version of the project could bring other settings there without a change of its `.env`.
+
+Why.
+The person who starts Hachi in a project often didn't write its files.
+A list of dangerous variables would always miss some, so the whole file waits for a decision.
+If only the folder counted, `git pull` could bring the redirect after the user trusted the folder.
+The cost is one more command after each edit of the file.
+To let trust outlast a change, `_is_still_trusted` is the only place to change, because the hash is already stored.

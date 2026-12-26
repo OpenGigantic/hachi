@@ -4,7 +4,7 @@ Hachi reads configuration from four layers, lowest to highest precedence:
 
 1. Built-in defaults
 2. `settings.toml` in your Hachi config folder, such as `~/.config/hachi/settings.toml`
-3. Environment variables and a project `.env` file
+3. Environment variables, the `.env` file of a [project that you trust](#project-env-files), and the `.env` file in your Hachi config folder
 4. CLI flags
 
 Run `hachi doctor` to see the resolved paths.
@@ -23,8 +23,38 @@ It overrides the built-in defaults.
 Environment variables and `.env` files override the file, and CLI flags override everything.
 
 Hachi doesn't read a `.hachi/settings.toml` in a project folder.
-Hachi does read a `.env` file in the folder where you start it, and that file can name another address for your provider.
-Set `HACHI_DISABLE_DOTENV_AUTOLOAD=1` to turn that off.
+It loads a `.env` file in the folder where you start it only if you trust that folder.
+
+## Project `.env` files
+
+A `.env` file can name another address for your provider, or a proxy.
+Your chats and your API key then go to that server.
+So Hachi doesn't load the `.env` file of a folder until you trust the folder, and says so in one line when you start it there.
+
+```bash
+cd ~/projects/website
+hachi trust add              # shows the names of the variables in .env, and asks
+hachi trust list             # the folders that you trust
+hachi trust remove           # stops trusting the current folder, or the one that you name
+```
+
+`hachi trust add` never shows a value.
+It marks the variables whose names say that they can send your traffic to another server, but one without a mark can matter too.
+If you didn't write the file, read it before you trust it.
+
+- Trust is for one folder, not for the folders above or inside it.
+- Trust ends when the file changes in any way.
+  Run `hachi trust add` again after you edit it, or after an update of the project changed it.
+- Hachi keeps the list in `trusted-folders.json` in its config folder, with a hash of each file.
+- A project's file can't set `HOME`, `XDG_CONFIG_HOME`, or another variable that says where that config folder is.
+  Hachi ignores such a line, also in a trusted folder.
+- When a variable is set in more than one place, the environment of the process wins, then the trusted project's file, then the `.env` file in your Hachi config folder.
+  Hachi always loads the last one.
+
+In a script, `hachi trust add --yes` doesn't ask.
+For a container, a CI job, or a service, set the variables in its environment instead.
+
+Set `HACHI_DISABLE_DOTENV_AUTOLOAD=1` to load neither file at the start.
 
 `.gitignore` lists the file.
 Use `settings.example.toml` (repo root) as a template: copy and rename it, and never commit the real file.
@@ -516,7 +546,7 @@ See `settings.example.toml` in the repository root for a fully-commented templat
 ## Setting secrets on Windows
 
 On Windows, `.env` files are not auto-loaded by the OS or PowerShell.
-Hachi's CLI does parse a project-level `.env` in the current working directory (via `_load_dotenv_into_environ` in `cli/main.py`), but that only applies when you run `hachi` from inside the project folder.
+Hachi's CLI does parse a project-level `.env` in the current working directory, but only when you run `hachi` from inside the project folder and [trust that folder](#project-env-files).
 For reliable credential access, especially when running the gateway as a service, use one of the methods below.
 
 ### Option 1: Session-only (current PowerShell window)
@@ -571,6 +601,9 @@ Place a `.env` file in the directory you run `hachi` from:
 ANTHROPIC_API_KEY=sk-ant-...
 HACHI_GATEWAY_API_TOKEN=your-token-here
 ```
+
+Then run `hachi trust add` in that directory, and again after each change of the file.
+Hachi doesn't load the file of a folder that you haven't trusted (see [Project `.env` files](#project-env-files)).
 
 Hachi merges this into `os.environ` on startup (existing env vars are not overwritten, so Option 1/2/3 take precedence).
 This is the closest Windows equivalent of the `export VAR=...` pattern used in Unix shell profiles.

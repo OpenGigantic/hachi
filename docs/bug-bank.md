@@ -46,6 +46,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Avoid: keep `.env` loading at the CLI entry edge only.
   `cli/main.py::_load_dotenv_into_environ()` runs at CLI import but is gated by `HACHI_DISABLE_DOTENV_AUTOLOAD=1` (conftest sets it).
   Core code (`integrations/oauth.py`, `core/llm/_client.py`, `tools/google_tools.py`) resolves credentials lazily at call time, so never add a library or core import-time autoload.
+  A project's file counts only in a folder that the user trusts, and only through `check_project_env` (BB-1075).
 - Locked by: `tests/test_dotenv_hermeticity.py` (the guard works + conftest defaults the flag to `"1"`); lazy call-time readers in core.
   Related: BB-8.
 
@@ -12021,3 +12022,23 @@ The agent pays far more attention to a comment beside the function than to a doc
   `OAuthManager.get_token` skips an empty entry, so one from an older version does no harm.
 - Avoid: When a value can be in two places, delete it from both, and delete an entry instead of emptying it.
 - Locked by: `test_disconnecting_in_the_web_ui_ends_the_access_of_the_tools`, `test_revoke_ends_a_sign_in_of_the_web_ui_too`, `test_one_sign_in_in_both_places_is_revoked_once`, and `test_a_sign_in_after_an_older_revoke_is_found`.
+### BB-1075: A downloaded project could send your chats and your key to its own server
+
+- Symptom: After `hachi run` in a folder whose `.env` held `ANTHROPIC_BASE_URL=<another server>`, that server received the task and the user's own API key.
+  A proxy, a certificate, a permission tier, or any other setting of Hachi worked in the same way, and nothing said so.
+- Root cause: The CLI, the model client, the Google sign-in, and `load_effective_config` each read the `.env` of the start folder by themselves, and took it for the user's own file.
+- Fix: `check_project_env` in `hachi.core.config` is the only code that reads that file.
+  It returns values only if the user trusted the folder with `hachi trust add` and the file is still the same.
+  The record is in Hachi's config folder, and a project's file can't move that folder.
+- Avoid: What is in the start folder belongs to whoever wrote the project.
+  Don't read a setting from it without a decision of the user, and compare and use the same bytes.
+- Locked by: `tests/integration/test_project_env_file.py`, with a server that must receive nothing, and `tests/unit/core/config/test_project_env.py`.
+
+### BB-1076: A folder named .env stopped every model call
+
+- Symptom: With the API key in the keychain, Hachi failed with "Is a directory" in a Python project that keeps its virtual environment in `.env`.
+  A `.env` that PowerShell had written in UTF-16 ended in a `UnicodeDecodeError`.
+- Root cause: Before it looked in the keychain, the model client read `.env` in the start folder, and only checked that something has that name.
+- Fix: The model client uses `check_project_env`, which skips what isn't a file and doesn't fail on a file that it can't read.
+- Avoid: An optional source of a value must not stop the search in the next one.
+- Locked by: `test_a_saved_key_works_beside_an_unusable_env_file` in `tests/integration/test_project_env_file.py`.
