@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from hachi.tools._amounts import AmountReader
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -193,3 +195,12 @@ def test_the_exact_length_of_a_certain_time_is_found(ask: Ask, other: str) -> No
 
     sql = f"SELECT Name FROM data WHERE to_number(Ende) - {other} = 7.25"
     assert ask(table, sql) == "C"
+
+
+def test_a_time_equals_its_number_with_the_digits_of_each_sqlite() -> None:
+    """BB-1065: SQLite before 3.53 writes a number with 15 digits beside a column of texts."""
+    amounts = AmountReader()
+
+    assert amounts.compare("17:35", "17.5833333333333") == 0
+    assert amounts.compare("17:35", "17.583333333333332") == 0
+    assert amounts.compare("17:35", "17.5833333333334") < 0

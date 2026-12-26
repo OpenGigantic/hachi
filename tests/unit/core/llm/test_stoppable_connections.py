@@ -64,6 +64,28 @@ def test_a_wait_still_ends_at_its_own_limit() -> None:
         _open(_Connection(silent_reads=1000), encrypted=False).read(100, timeout=0.01)
 
 
+def test_a_connection_that_closes_after_a_stop_does_not_hide_it() -> None:
+    """BB-1063: a session that ends closes its connections while a sub-agent still reads."""
+    connection = _Connection(silent_reads=0)
+    stop = threading.Event()
+
+    def _fail() -> None:
+        raise httpx.ReadError("Bad file descriptor")
+
+    def _end_the_session() -> None:
+        stop.set()
+        _fail()
+
+    with stoppable_by(stop):
+        connection.on_read = _fail
+        with pytest.raises(httpx.ReadError):
+            _open(connection, encrypted=False).read(100, timeout=600)
+
+        connection.on_read = _end_the_session
+        with pytest.raises(ModelCallStoppedError):
+            _open(connection, encrypted=False).read(100, timeout=600)
+
+
 def test_nothing_is_sent_after_a_stop() -> None:
     """A connection that is open from an earlier call would cost another request."""
     connection = _Connection(silent_reads=0)

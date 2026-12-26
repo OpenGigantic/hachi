@@ -143,6 +143,8 @@ class StoppableStream:
             try:
                 return self._stream.read(max_bytes, timeout=max(0.001, min(left, _STEP_SECONDS)))
             except Exception as exc:
+                # A session that ends closes its connections, also one that is still read.
+                _raise_if_stopped()
                 # httpcore raises its own ReadTimeout from the socket's error.
                 if left <= _STEP_SECONDS or not isinstance(exc.__cause__, TimeoutError):
                     raise

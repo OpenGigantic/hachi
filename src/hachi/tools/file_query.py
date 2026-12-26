@@ -156,7 +156,9 @@ class _Files:
             return [beside, name]
         if Path(beside).exists() or find_refusal(self.gate, folder) is not None:
             return [beside]
-        same = [str(file) for file in folder.iterdir() if file.stem.lower() == name.lower()]
+        files = list(folder.iterdir())
+        same = [str(file) for file in files if file.name.lower() == name.lower()]
+        same = same or [str(file) for file in files if file.stem.lower() == name.lower()]
         return same if len(same) == 1 else []
 
 

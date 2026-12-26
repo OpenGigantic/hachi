@@ -11303,3 +11303,36 @@ The agent pays far more attention to a comment beside the function than to a doc
   The idea comes from pull request #856.
 - Avoid: What one provider wrote goes to another one only in a form that both accept.
 - Locked by: `test_claude_accepts_the_tool_calls_of_another_provider` in `tests/integration/test_calls_between_providers.py`.
+
+### BB-1063: The cost of a stopped call was lost when its session closed at that moment
+
+- Symptom: After a stop while a sub-agent waited for its model, the session and the day sometimes lacked the cost of that call.
+  It happened once in CI, and never in 60 runs on a faster computer.
+- Root cause: A session that ends closes its connections.
+  When that came between the look for a Stop and the read, the read failed with "Bad file descriptor".
+  That counted as a network error, and a request without an answer costs nothing then.
+- Fix: `StoppableStream.read` looks for a Stop again after a read that failed.
+- Avoid: When something can be closed by another thread, ask why it was closed before you report its error.
+- Locked by: `test_a_connection_that_closes_after_a_stop_does_not_hide_it` in `tests/unit/core/llm/test_stoppable_connections.py`.
+
+### BB-1064: A question found FEB.csv only on some file systems
+
+- Symptom: On Linux, a question about `"FEB.csv"` said that there is no such table, although `feb.csv` was in the folder.
+  `FEB` found it, and macOS found both.
+- Root cause: Only the name without its ending was compared without regard to case.
+  For the whole name, the file system decided.
+- Fix: `_Files._guess_paths` compares the whole name in the same way, and before the name without its ending.
+- Avoid: macOS and Windows ignore the case of a file name, and Linux doesn't.
+  Compare names in the code if the answer must not depend on that.
+- Locked by: `test_another_file_is_found_by_its_name` in `tests/unit/tools/test_questions_about_several_files.py`, on Linux.
+
+### BB-1065: With an older SQLite, 17:35 wasn't equal to its own number
+
+- Symptom: On Linux, `WHERE ende = to_number('17:35', 'h:mm')` was refused with the advice to use `to_number(ende)`.
+- Root cause: The column holds texts, so SQLite turns the number into a text before it compares.
+  SQLite 3.46 writes 15 digits (17.5833333333333), and 3.53 writes 17.
+  The 15 digits weren't equal to the number of the cell.
+- Fix: `AmountReader.compare` looks at 15 digits of each number.
+- Avoid: Python uses the SQLite of the system on Linux.
+  Don't rely on how one version writes a number.
+- Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` in `tests/unit/tools/test_certain_times.py`.

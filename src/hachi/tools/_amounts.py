@@ -358,8 +358,9 @@ class AmountReader:
             if len(self._places) >= _MOST_KEPT:
                 self._places.clear()
             number = self._read(text, is_from_question=True)
-            if number is not None:
-                place = _Place(0, number, self.find_unit_of(text))
+            if number is not None:  # Beside a text, SQLite before 3.53 gives 15 digits of it.
+                rounded = float(f"{number:.{_MOST_DIGITS}g}")
+                place = _Place(0, rounded, self.find_unit_of(text))
             else:
                 place = _Place(1 if text else -1, text)
             self._places[text] = place
