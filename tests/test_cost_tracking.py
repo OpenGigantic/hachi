@@ -427,7 +427,7 @@ def test_clamp_nonnegative_cost_delta_clamps_and_logs(caplog) -> None:
         result = clamp_nonnegative_cost_delta(-0.05, context="test-session")
 
     assert result == 0.0
-    assert any("negative" in rec.message.lower() for rec in caplog.records)
+    assert any("negative" in rec.getMessage().lower() for rec in caplog.records)
 
 
 def test_clamp_nonnegative_cost_delta_passes_through_positive() -> None:

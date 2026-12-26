@@ -320,7 +320,7 @@ class TestFailoverUnderLoad:
         with caplog.at_level(logging.WARNING, logger="hachi.core.resilience"):
             client.generate([Message(role="user", content="hi")])
 
-        assert any("failing over" in rec.message.lower() for rec in caplog.records)
+        assert any("failing over" in rec.getMessage().lower() for rec in caplog.records)
 
 
 # ---------------------------------------------------------------------------

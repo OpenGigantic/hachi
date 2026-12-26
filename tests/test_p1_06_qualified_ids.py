@@ -89,9 +89,11 @@ def test_collision_detection_skips_second_file(tmp_path: Path, caplog) -> None:
 
     # Collision must be logged at ERROR
     collision_logs = [
-        r for r in caplog.records if "collision" in r.message.lower() and r.levelno >= logging.ERROR
+        r
+        for r in caplog.records
+        if "collision" in r.getMessage().lower() and r.levelno >= logging.ERROR
     ]
-    records_summary = [(r.levelno, r.message) for r in caplog.records]
+    records_summary = [(r.levelno, r.getMessage()) for r in caplog.records]
     assert collision_logs, f"Expected ERROR log for collision, records: {records_summary}"
 
 
@@ -257,7 +259,7 @@ def shared_engine(caplog: pytest.LogCaptureFixture) -> Iterator[SkillEngine]:
 def test_the_users_copies_of_bundled_skills_are_not_reported_as_collisions(
     shared_engine: SkillEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    messages = [r.message for r in caplog.get_records("setup")]
+    messages = [r.getMessage() for r in caplog.get_records("setup")]
     assert [m for m in messages if "collision" in m.lower()] == []
     assert [s for s in shared_engine._skipped_files if "collision" in s["error"]] == []
     career = shared_engine._nodes["career:career_audit"]

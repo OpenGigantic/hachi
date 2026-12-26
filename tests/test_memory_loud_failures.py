@@ -98,7 +98,7 @@ def test_no_thread_spawned_when_no_queue(caplog, tmp_path: Path) -> None:
     after = threading.active_count()
 
     assert after <= before, "No daemon thread must be spawned when no queue is configured"
-    warn_messages = [r.message for r in caplog.records if r.levelno >= logging.WARNING]
+    warn_messages = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("job queue" in m.lower() or "queue" in m.lower() for m in warn_messages), (
         f"Expected a warning about missing job queue, got: {warn_messages}"
     )
@@ -121,7 +121,7 @@ def test_enqueue_failure_logs_error_not_thread(caplog, tmp_path: Path) -> None:
     after = threading.active_count()
 
     assert after <= before, "No daemon thread must be spawned on enqueue failure"
-    error_messages = [r.message for r in caplog.records if r.levelno >= logging.ERROR]
+    error_messages = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("enqueue" in m.lower() or "fact extraction" in m.lower() for m in error_messages), (
         f"Expected an error log for enqueue failure, got: {error_messages}"
     )

@@ -161,7 +161,9 @@ def test_speech_without_a_known_price_is_counted_as_free_with_a_warning(
     assert session.loop.cost_tracker is not None
     spent = session.loop.cost_tracker.snapshot()
     assert (spent.call_count, spent.estimated_cost_usd) == (2, 0.0)
-    [warning] = [r.message for r in caplog.records if "no price for gpt-4o-mini-tts" in r.message]
+    [warning] = [
+        r.getMessage() for r in caplog.records if "no price for gpt-4o-mini-tts" in r.getMessage()
+    ]
     assert "max_session_tokens" not in warning  # a token cap doesn't limit speech
 
 

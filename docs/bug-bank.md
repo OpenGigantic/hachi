@@ -11345,3 +11345,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A fixture for all tests closes each agent loop that a test leaves open.
 - Avoid: When code looks at the whole process, reset that state after each test in `tests/conftest.py`, not in single tests.
 - Locked by: `tests/unit/test_leftover_loops.py`.
+
+### BB-1146: A test about a log message failed when another thread logged at the same moment
+
+- Symptom: `test_obs_enabled_bus_funnel_false_warns` failed once in a full run with `'LogRecord' object has no attribute 'message'`.
+- Root cause: `caplog` adds a record to its list first and writes its `message` afterward, when it formats the record.
+  A test that reads the list between the two, while an earlier test's thread logs, finds a record without it.
+- Fix: The nine test files that looked for a text in `caplog.records` now call `getMessage()`, which needs no formatting.
+- Avoid: Read a log record's text with `getMessage()`, not with `message`.
+- Locked by: `test_obs_enabled_bus_funnel_false_warns` in `tests/test_obs_boot_config.py`, which can't show the race by itself.
