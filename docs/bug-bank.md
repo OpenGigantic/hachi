@@ -11406,6 +11406,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   That is `edit_file`, `write_file`, the undo, `query_file` with `save_as`, `cp`, `mv`, and `rm`.
   The locks are files in Hachi's state folder, so all chats share them, and so do processes with the same folder.
   One lock stands for the real file, without regard to links or upper and lower case.
+  There are 256 of them, so that they don't pile up, and two files that share one wait for each other for a moment.
   A call with two files takes both in one order, and a call that nobody waits for any more stops waiting and changes nothing.
 - Avoid: A tool that reads or copies a file and then changes it holds it with `hold_files` for all of that time.
   Ask the person before that, never inside, and name all files in one call of `hold_files`.

@@ -93,13 +93,17 @@ def hold_files(*paths: Path) -> Iterator[None]:
 
 
 def _name_locks(path: Path) -> list[str]:
-    """Return the names of the locks for *path*, the same ones for every way to write it."""
+    """Return the names of the locks for *path*, the same ones for every way to write it.
+
+    There are 256 of them for all files, so that they don't pile up. Two files that share one
+    wait for each other for a moment.
+    """
     real = os.path.realpath(path)
     # Some file systems ignore the case. Where they don't, two files share a lock for a moment.
     folded = unicodedata.normalize("NFC", unicodedata.normalize("NFC", real).casefold())
-    names = [hashlib.sha256(folded.encode("utf-8", "surrogatepass")).hexdigest()]
+    names = [folded]
     with suppress(OSError):
         info = Path(real).stat()
         if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:  # A hard link has another path.
             names.append(f"{info.st_dev}-{info.st_ino}")
-    return names
+    return [hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:2] for name in names]
