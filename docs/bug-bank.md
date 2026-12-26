@@ -11338,6 +11338,15 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1145: The limit on the size of the prompt left out five core tools
+
+- Symptom: The fixed part of each request had grown to about 6,855 tokens, and the two tests that limit it to about 6,000 passed.
+- Root cause: `scripts/measure_turn.py` registered the core tools in its own list, and nobody added `rollback_changes`, `web_search`, `extract_url`, `find_files`, and `query_file` there.
+  In CI, which has no `brain.og` in Hachi's home, one test was skipped, and the other counted the system prompt as one token.
+- Fix: The script registers every core tool and reads the `brain.og` that Hachi ships.
+  Both tests use one baseline, `OFFLINE_BASELINE_TOKENS`, plus 10 percent.
+- Avoid: If a check has its own list of what it covers, compare that list with the real one in a test.
+- Locked by: `test_every_core_tool_is_counted` in `tests/test_measure_turn.py`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.
