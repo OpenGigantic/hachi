@@ -118,6 +118,7 @@ class SQLiteJobQueue(JobQueue):
         self._func_table: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] = {}
         self._claims = ExitStack()
         self._claim_slot: int | None = None
+        self._claimed_started_at: dict[str, str] = {}
         self._closed = False
         self._init_db()
         recovered = self._recover_running() if recover else 0
@@ -147,12 +148,7 @@ class SQLiteJobQueue(JobQueue):
 
     @contextmanager
     def _post_shutdown_conn(self) -> Generator[sqlite3.Connection | None, None, None]:
-        """Open a short-lived connection when an in-flight job finishes after shutdown.
-
-        Yields None for in-memory queues or when the database file has already
-        been removed, so a daemon worker thread exits cleanly without recreating
-        a deleted file.
-        """
+        """Open a short-lived connection for an in-flight job finishing after shutdown."""
         if str(self._db_path) == ":memory:" or not self._db_path.exists():
             yield None
             return
@@ -373,44 +369,29 @@ class SQLiteJobQueue(JobQueue):
         return self._row_to_job(row) if row else None
 
     def _persist_status_after_shutdown(
-        self,
-        job_id: str,
-        status: JobStatus,
-        result: JobResult | None,
-        now_str: str,
+        self, job_id: str, status: JobStatus, result: JobResult | None, now_str: str
     ) -> bool:
-        """Save an in-flight job's terminal state even after shutdown closed _db_conn."""
+        """Save an in-flight job's terminal state without clobbering a newer claim."""
+        claimed = self._claimed_started_at.pop(job_id, None)
         with self._post_shutdown_conn() as conn:
             if conn is None:
                 return False
             if result:
+                out = str(result.output)[:500] if result.output else None
+                fields = (status.value, now_str, result.status.value, out, result.error)
                 cur = conn.execute(
-                    """
-                    UPDATE jobs SET
-                        status = ?,
-                        claim_slot = NULL,
-                        completed_at = ?,
-                        result_status = ?,
-                        result_output = ?,
-                        result_error = ?,
-                        result_duration = ?
-                    WHERE job_id = ? AND status IN ('running', 'pending')
-                    """,
-                    (
-                        status.value,
-                        now_str,
-                        result.status.value,
-                        str(result.output)[:500] if result.output else None,
-                        result.error,
-                        result.duration_seconds,
-                        job_id,
-                    ),
+                    "UPDATE jobs SET status = ?, claim_slot = NULL, completed_at = ?, "
+                    "result_status = ?, result_output = ?, result_error = ?, result_duration = ? "
+                    "WHERE job_id = ? AND ((? IS NOT NULL AND status = 'running' "
+                    "AND started_at = ?) OR (status = 'pending' AND started_at IS NULL))",
+                    (*fields, result.duration_seconds, job_id, claimed, claimed),
                 )
             else:
                 cur = conn.execute(
-                    "UPDATE jobs SET status = ?, claim_slot = NULL "
-                    "WHERE job_id = ? AND status IN ('running', 'pending')",
-                    (status.value, job_id),
+                    "UPDATE jobs SET status = ?, claim_slot = NULL WHERE job_id = ? "
+                    "AND ((? IS NOT NULL AND status = 'running' AND started_at = ?) "
+                    "OR (status = 'pending' AND started_at IS NULL))",
+                    (status.value, job_id, claimed, claimed),
                 )
             return cur.rowcount > 0
 
@@ -437,6 +418,7 @@ class SQLiteJobQueue(JobQueue):
                     )
                     if cur.rowcount == 0:
                         return False
+                    self._claimed_started_at[job_id] = now_str
                 elif result:
                     conn.execute(
                         """
@@ -460,11 +442,13 @@ class SQLiteJobQueue(JobQueue):
                             job_id,
                         ),
                     )
+                    self._claimed_started_at.pop(job_id, None)
                 else:
                     conn.execute(
                         "UPDATE jobs SET status = ?, claim_slot = NULL WHERE job_id = ?",
                         (status.value, job_id),
                     )
+                    self._claimed_started_at.pop(job_id, None)
                 # A terminal or dead-lettered job no longer needs its callable retained.
                 if status in (
                     JobStatus.COMPLETED,
@@ -478,13 +462,22 @@ class SQLiteJobQueue(JobQueue):
     def update_attempt(self, job_id: str, attempt: int, scheduled_for: str) -> None:
         """Persist a retry attempt and its backoff timestamp."""
         with self._lock:
+            claimed_started_at = self._claimed_started_at.pop(job_id, None)
             if self._closed:
                 with self._post_shutdown_conn() as conn:
                     if conn is not None:
                         conn.execute(
                             "UPDATE jobs SET attempt = ?, scheduled_for = ?, status = 'pending', "
-                            "claim_slot = NULL WHERE job_id = ? AND status = 'running'",
-                            (attempt, scheduled_for, job_id),
+                            "started_at = NULL, claim_slot = NULL WHERE job_id = ? "
+                            "AND ((? IS NOT NULL AND status = 'running' AND started_at = ?) "
+                            "OR (status = 'pending' AND started_at IS NULL))",
+                            (
+                                attempt,
+                                scheduled_for,
+                                job_id,
+                                claimed_started_at,
+                                claimed_started_at,
+                            ),
                         )
                 return
             with self._conn() as conn:
