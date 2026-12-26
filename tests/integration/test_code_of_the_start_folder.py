@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from hachi.cli.commands.upgrade import detect_upgrade
+from hachi.cli.frontend_build import find_frontend_dist
 
 # As an installed `hachi` starts: Python doesn't look for modules in the start folder.
 HACHI = [sys.executable, "-P", "-c", "from hachi.cli.main import app; app()"]
@@ -42,3 +43,14 @@ def test_a_benchmark_uses_the_metrics_of_hachi(project: Path, isolated_hachi_hom
 
     assert not (project.parent / "ran.txt").exists()
     assert '"m1"' in ran.stdout, ran.stderr
+
+
+def test_the_web_ui_is_not_a_page_of_the_start_folder(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = project / "frontend" / "dist" / "index.html"
+    page.parent.mkdir(parents=True)
+    page.write_text("<script>/* gets the token of the gateway */</script>", encoding="utf-8")
+    monkeypatch.chdir(project)
+
+    assert find_frontend_dist() != page.parent

@@ -31,8 +31,4 @@ def find_frontend_dist() -> Path | None:
     Returns:
         The directory whose ``index.html`` the gateway mounts, or None.
     """
-    return resolve_frontend_dist(
-        resources.files("hachi.webui"),
-        checkout_root=_checkout_root(),
-        working_directory=Path.cwd(),
-    )
+    return resolve_frontend_dist(resources.files("hachi.webui"), checkout_root=_checkout_root())
