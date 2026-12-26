@@ -88,6 +88,11 @@ class ModelServer(ThreadingHTTPServer):
         """The model and key of each chat call, which are the calls that stream."""
         return [(r["model"], r["key"]) for r in self.requests if r["stream"]]
 
+    @property
+    def last_chat(self) -> dict[str, Any]:
+        """The newest request of a chat. A call in the background can arrive after it."""
+        return [request for request in self.requests if request["stream"]][-1]
+
     def keep(self, request: dict[str, Any]) -> None:
         with self._arrived:
             self.requests.append(request)

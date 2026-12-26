@@ -70,7 +70,7 @@ def test_the_next_message_is_answered(
         assert _look(session, chosen, image) == "Noted."
 
     assert session.chat("Never mind. What is 2+2?") == "Noted."
-    assert "refused this picture" in chosen.requests[-1]["body"]
+    assert "refused this picture" in chosen.last_chat["body"]
 
 
 def test_a_chat_with_claude_goes_on_too(chosen: ModelServer) -> None:
@@ -116,7 +116,7 @@ def test_a_good_picture_stays_in_sight_after_a_bad_one(
     session.chat("What was in the first picture?")
 
     assert _pictures(chosen)[-1] == 1
-    assert chosen.requests[-1]["body"].count("refused this picture") == 1
+    assert chosen.last_chat["body"].count("refused this picture") == 1
 
 
 def test_a_provider_that_takes_one_picture_gets_the_newest(
@@ -131,14 +131,14 @@ def test_a_provider_that_takes_one_picture_gets_the_newest(
     session.chat("And now?")
 
     assert _pictures(chosen) == [0, 1, 1, 2, 1, 1]
-    body = chosen.requests[-1]["body"]
+    body = chosen.last_chat["body"]
     assert "refused this picture" not in body
     assert "takes only one picture at a time" in body
 
     _look(session, chosen, image)  # The first one again, which now is the newest.
 
     assert _pictures(chosen)[-1] == 1
-    assert "refused this picture" not in chosen.requests[-1]["body"]
+    assert "refused this picture" not in chosen.last_chat["body"]
 
 
 def test_a_failure_of_the_server_does_not_count_against_a_picture(
@@ -168,7 +168,8 @@ def test_a_picture_is_not_refused_when_the_second_try_breaks_off() -> None:
         message = Message(role="user", content=[picture])
 
         def _serve() -> None:
-            for answer in (b"HTTP/1.1 400 Bad\r\nContent-Length: 2\r\n\r\n{}", b"", b""):
+            refusal = b"HTTP/1.1 400 Bad\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}"
+            for answer in (refusal, b"", b""):
                 connection, _address = listener.accept()
                 with connection, connection.makefile("rb") as request:
                     size = 0

@@ -53,7 +53,7 @@ def test_a_picture_reaches_an_openai_compatible_model(
 
     _look(boot(), chosen, image)
 
-    result, shown = _messages(chosen.requests[-1])[-2:]
+    result, shown = _messages(chosen.last_chat)[-2:]
     assert result["role"] == "tool"
     assert "Loaded image" in result["content"]  # A tool message can hold only text.
     assert shown["role"] == "user"
@@ -82,7 +82,7 @@ def test_a_chat_goes_on_with_a_model_that_refuses_pictures(
     assert _look(session, chosen, image) == "Noted."
     assert session.chat("Never mind.") == "Noted."
 
-    [result] = [m for m in _messages(chosen.requests[-1]) if m["role"] == "tool"]
+    [result] = [m for m in _messages(chosen.last_chat) if m["role"] == "tool"]
     assert "refused this picture" in result["content"]
 
 

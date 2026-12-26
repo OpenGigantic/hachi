@@ -191,7 +191,7 @@ def test_saving_in_the_editor_again_reaches_the_chat_that_could_not_restart(
 
         chosen.calls = [call()]
         gateway.say(chat, "Go on.")
-    assert "Permission Denied" in chosen.requests[-1]["body"]
+    assert "Permission Denied" in chosen.last_chat["body"]
 
 
 def test_a_generated_change_can_be_applied_again_and_undone_after_a_chat_could_not_restart(
