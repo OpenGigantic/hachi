@@ -297,6 +297,14 @@ Until 1.0, a minor version can include breaking changes.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
+- The skills for the weather, a dictionary, currency rates, Wikipedia, translations, and 10 others work on a new installation.
+  Before, each of their requests was blocked until you set `HACHI_REST_ALLOWLIST`.
+  The words of your question, such as the name of a city, go to the service that the skill names.
+  If you have set a list, only that list counts, and `HACHI_REST_ALLOWLIST=none` refuses them all.
+  Setup copied these skills into your skills folder, and your copy counts.
+  Delete `general/currency.og` there once, so that Hachi uses the new address of that service.
+- A web tool sends `&`, `#`, `?`, and `+` in your words along, so "salt & pepper" is no longer translated as "salt".
+- Hachi also removes API keys from the address that a web tool calls, not only from what it adds to it.
 
 ## 0.4.1 - 2026-12-25
 

@@ -375,8 +375,8 @@ def security_audit(
         add_finding(
             "high",
             "rest.allowlist_missing",
-            "HACHI_REST_ALLOWLIST is empty; secret-bearing REST calls are blocked "
-            "and outbound posture is broad.",
+            "HACHI_REST_ALLOWLIST is empty, so only the skills that ship with Hachi "
+            "can call the web address that is written in them.",
             "Define explicit allowed hosts, e.g. "
             "HACHI_REST_ALLOWLIST=api.example.com,*.example.org",
         )

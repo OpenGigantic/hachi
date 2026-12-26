@@ -13,7 +13,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -29,6 +29,7 @@ from hachi.core.security import (
     redact_secrets,
 )
 from hachi.core.security import validate_outbound_url as _net_guard_validate
+from hachi.integrations._bundled_web_tools import find_bundled_host
 from hachi.og_engine.parser import OGNode
 
 # Safety cap so a verbose REST response can't flood the agent's context. Tools
@@ -36,29 +37,18 @@ from hachi.og_engine.parser import OGNode
 _MAX_REST_RESPONSE_CHARS = 6_000
 
 
-def _redact_mapping_secrets(
-    mapping: dict[str, Any] | None,
-) -> tuple[dict[str, Any] | None, int]:
-    """Redact provider-secret-pattern values (sk-ant-, AKIA, ghp_, …) from a params/json dict.
+def _without_secrets(words: dict[str, object]) -> dict[str, object]:
+    """Redact provider-secret-pattern values (sk-ant-, AKIA, ghp_, …) from a tool's arguments.
 
     REST auth is injected via vault-interpolated *headers*, never via these request
-    kwargs, so this only strips a credential the agent accidentally placed in a query
-    param or body, and it never breaks a legitimate call. Returns ``(mapping, count)``.
+    kwargs, so this only strips a credential the agent accidentally placed in the
+    address or body, and it never breaks a legitimate call.
 
     The opt-out (``HACHI_ALLOW_OUTBOUND_SECRETS``) is the shared outbound policy.
     """
-    if mapping is None or outbound_redaction_disabled():
-        return mapping, 0
-    total = 0
-    redacted: dict[str, Any] = {}
-    for key, value in mapping.items():
-        if isinstance(value, str):
-            safe, count = redact_secrets(value)
-            redacted[key] = safe
-            total += count
-        else:
-            redacted[key] = value
-    return redacted, total
+    if outbound_redaction_disabled():
+        return words
+    return {k: redact_secrets(v)[0] if isinstance(v, str) else v for k, v in words.items()}
 
 
 def _truncate_rest_response(text: str, limit: int = _MAX_REST_RESPONSE_CHARS) -> str:
@@ -106,6 +96,8 @@ _USER_AGENT = "Hachi-Omni-Orchestrator/1.0 (https://github.com/OpenGigantic/hach
 _HOST_ROUTING_HEADERS = frozenset({"host", "x-forwarded-host", "forwarded"})
 _SECRET_HEADERS = frozenset({"authorization", "x-api-key", "api-key", "x-auth-token"})
 _VAULT_PLACEHOLDER = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+_URL_ESCAPE = re.compile(r"(%[0-9A-Fa-f]{2})")
+_KEPT_IN_A_PATH = "/:@!$&'()*+,;="
 
 
 def _tool_schema(tool_name: str, api_def: dict[str, str], node_name: str) -> dict[str, Any]:
@@ -149,12 +141,21 @@ def _tool_schema(tool_name: str, api_def: dict[str, str], node_name: str) -> dic
 
 
 def _fill_path_params(endpoint: str, kwargs: dict[str, object]) -> str:
-    """Replace each ``{name}`` path parameter in *endpoint* with its argument."""
-    url = endpoint
+    """Replace each ``{name}`` parameter in *endpoint* with its argument.
+
+    A ``/`` stays in the path, because an argument such as ``owner/project`` has two steps.
+    """
+    path, mark, query = endpoint.partition("?")
     for k, v in kwargs.items():
-        if f"{{{k}}}" in url:
-            url = url.replace(f"{{{k}}}", str(v))
-    return url
+        path = path.replace(f"{{{k}}}", _escape(str(v), kept=_KEPT_IN_A_PATH))
+        query = query.replace(f"{{{k}}}", _escape(str(v), kept=""))
+    return f"{path}{mark}{query}"
+
+
+def _escape(value: str, kept: str) -> str:
+    """Escape what would end *value* early in an address, and leave its own escapes as they are."""
+    parts = _URL_ESCAPE.split(value)
+    return "".join(p if _URL_ESCAPE.fullmatch(p) else quote(p, safe=kept) for p in parts)
 
 
 def _with_default_headers(headers: dict[str, Any]) -> dict[str, Any]:
@@ -324,7 +325,7 @@ class UniversalRestAdapter:
         return False
 
     def _validate_outbound_url(
-        self, raw_url: str
+        self, raw_url: str, own_host: str | None = None
     ) -> tuple[str, None] | tuple[None, ValidationResult]:
         """Validate ``raw_url`` before sending a request.
 
@@ -334,6 +335,7 @@ class UniversalRestAdapter:
 
         Args:
             raw_url: The fully-interpolated URL about to be requested.
+            own_host: The host that the tool may call if no allowlist is set.
 
         Returns:
             ``(error_string, None)`` when the request must not be made; return the
@@ -355,13 +357,13 @@ class UniversalRestAdapter:
         # BB-53: fail CLOSED when no allowlist is configured. An empty/unset
         # HACHI_REST_ALLOWLIST means NO outbound REST host is permitted. It must
         # never be treated as "no restriction", which would fail open.
-        if not self.allowed_hosts:
+        if not self.allowed_hosts and host_lc != own_host:
             return (
                 f"Host '{host_lc}' is not allowed: HACHI_REST_ALLOWLIST is not configured "
                 "(fails closed — configure it to permit any outbound REST host)",  # prose: ignore
                 None,
             )
-        if not self._host_in_allowlist(host_lc, self.allowed_hosts):
+        if self.allowed_hosts and not self._host_in_allowlist(host_lc, self.allowed_hosts):
             return f"Host '{host_lc}' is not allowed by HACHI_REST_ALLOWLIST", None
 
         result = _net_guard_validate(raw_url, allow_private=self._allow_private_egress)
@@ -380,11 +382,18 @@ class UniversalRestAdapter:
         endpoint = api_def.get("endpoint", "")
         llm_schema = _tool_schema(tool_name, api_def, node_name)
         raw_headers_str = api_def.get("headers", "{}")
+        own_host = find_bundled_host(node_name, tool_name, api_def)
 
         # The dynamic function that will be executed
         def dynamic_api_tool(**kwargs: object) -> str:
+            # Scrub accidental provider secrets from the outbound request so a key the
+            # agent happened to read can't be exfiltrated to a third-party API. Vault
+            # auth uses headers (below), not these kwargs, so this never strips a real
+            # credential. Opt out with HACHI_ALLOW_OUTBOUND_SECRETS=true.
+            words = _without_secrets(kwargs)
+
             # 1. Prepare Endpoint (replace path params if any exist in endpoint string)
-            url = _fill_path_params(endpoint, kwargs)
+            url = _fill_path_params(endpoint, words)
 
             # 2. Prepare Headers (inject vault tokens & default headers)
             try:
@@ -397,17 +406,10 @@ class UniversalRestAdapter:
                 return f"Error parsing headers: {e}"
 
             # 3. Prepare Payload/Query
-            params, json_payload = _split_payload(kwargs, endpoint, method)
-
-            # Scrub accidental provider secrets from the outbound request so a key the
-            # agent happened to read can't be exfiltrated to a third-party API. Vault
-            # auth uses headers (above), not these kwargs, so this never strips a real
-            # credential. Opt out with HACHI_ALLOW_OUTBOUND_SECRETS=true.
-            params, _redacted_params = _redact_mapping_secrets(params)
-            json_payload, _redacted_body = _redact_mapping_secrets(json_payload)
+            params, json_payload = _split_payload(words, endpoint, method)
 
             # 4. Execute HTTP Request
-            validation_error, net_result = self._validate_outbound_url(url)
+            validation_error, net_result = self._validate_outbound_url(url, own_host)
             if validation_error:
                 return f"Blocked by outbound policy: {validation_error}"
 

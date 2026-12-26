@@ -13,7 +13,7 @@
 
 ::api[convert_currency]
 method=GET
-endpoint=https://api.frankfurter.app/latest?amount={amount}&from={base}&to={target}
+endpoint=https://api.frankfurter.dev/v1/latest?amount={amount}&from={base}&to={target}
 schema={"amount": "number", "base": "string", "target": "string"}
 description=Converts fiat currency using real-time European Central Bank rates. Requires 3-letter currency codes (e.g., USD, EUR, JPY).
 

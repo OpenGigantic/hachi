@@ -3055,3 +3055,20 @@ The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (
 Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
+
+## Let the bundled skills call the web address that is written in them (2026-12-26)
+
+Found.
+On a new installation, all 15 bundled skills with a web address were blocked, because BB-53 refuses every host until `HACHI_REST_ALLOWLIST` is set (BB-1100).
+
+Decided.
+A web tool may call its host without the setting if its skill, its name, and its whole definition are the same as in the package.
+People can change the texts of their copy of a skill, but not the request.
+Every other skill still needs the setting.
+A list that somebody has set counts alone, so an update never opens more than they chose.
+No bundled web tool sends a secret, and one that did would not belong into this exception.
+
+Why.
+The addresses are part of Hachi and reviewed with its code, unlike the ones in a skill from somewhere else.
+Asking in `hachi setup` would leave the skills broken for everyone who skips it.
+The cost is that the words of a question go to a third party without a further question.
