@@ -15,8 +15,11 @@ Verifies:
 
 from __future__ import annotations
 
+import logging
 import os
 from unittest.mock import patch
+
+import pytest
 
 from hachi.core.llm import Message
 from hachi.core.memory._session import _MAX_ACTIVE_TOKENS, MemoryManager
@@ -255,6 +258,19 @@ def test_max_active_tokens_env_override() -> None:
     with patch.dict(os.environ, {"HACHI_MAX_ACTIVE_TOKENS": "5000"}):
         mm = MemoryManager()
     assert mm._max_active_tokens == 5000
+
+
+@pytest.mark.parametrize("value", ["24k", "1.5", "-1", "0"])
+def test_unusable_max_active_tokens_env_warns_and_uses_default(
+    value: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A budget that can't be used is named in a warning, and the chat still starts."""
+    monkeypatch.setenv("HACHI_MAX_ACTIVE_TOKENS", value)
+    with caplog.at_level(logging.WARNING, logger="hachi.core.memory"):
+        mm = MemoryManager()
+    assert mm._max_active_tokens == _MAX_ACTIVE_TOKENS
+    assert "HACHI_MAX_ACTIVE_TOKENS" in caplog.text
+    assert repr(value) in caplog.text
 
 
 def test_max_active_tokens_constructor_beats_env() -> None:

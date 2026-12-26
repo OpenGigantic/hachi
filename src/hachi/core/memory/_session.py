@@ -32,9 +32,9 @@ import logging
 import threading
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.config import read_env
 from hachi.core.llm import Message
 from hachi.core.memory._rewind import HistoryRewindMixin
+from hachi.core.memory._token_budget import token_budget_from_env
 
 if TYPE_CHECKING:
     from hachi.core.memory._conversation import IterationState
@@ -456,8 +456,7 @@ class MemoryManager(HistoryRewindMixin):
         if max_active_tokens is not None:
             self._max_active_tokens: int = max_active_tokens
         else:
-            env_val = read_env("HACHI_MAX_ACTIVE_TOKENS")
-            self._max_active_tokens = int(env_val) if env_val else _MAX_ACTIVE_TOKENS
+            self._max_active_tokens = token_budget_from_env(_MAX_ACTIVE_TOKENS)
         self._last_user_query: str = ""
         self.job_queue = job_queue
         self.strict_errors: bool = True

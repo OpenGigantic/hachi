@@ -3815,6 +3815,15 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: An unusable `HACHI_MAX_ACTIVE_TOKENS` stopped every chat
+
+- Symptom: with a value such as `24k` or `1.5`, the agent failed to boot with `invalid literal for int()`, which didn't name the variable.
+  A value of zero or below was accepted, and then every message counted as over the budget.
+- Root cause: `MemoryManager.__init__` passed the raw environment value to `int()` without checking it.
+- Fix: `token_budget_from_env` in `src/hachi/core/memory/_token_budget.py` names the variable and the value in a warning, and uses the default budget.
+- Avoid: check a number read from the environment before you use it, and name the variable when you can't use its value.
+- Locked by: `tests/test_token_window_management.py` (`test_unusable_max_active_tokens_env_warns_and_uses_default`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
