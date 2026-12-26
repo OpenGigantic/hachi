@@ -255,9 +255,20 @@ class ResidentWorkerThread:
         self._thread.start()
         logger.debug("ResidentWorkerThread started")
 
-    def stop(self, timeout: float = 2.0) -> None:
+    def stop(self, timeout: float = 2.0, drain_timeout: float = 30.0) -> None:
+        """Signal the thread to exit and wait for it.
+
+        ``timeout`` bounds the wait for an idle thread. A job that is already
+        running cannot be cancelled here, and the caller closes the queue right
+        after this call, so a job cut off mid-save loses its result and the
+        next start runs it again although it had finished (issue #986). A
+        thread still busy after ``timeout`` therefore gets up to
+        ``drain_timeout`` to finish and save before this returns.
+        """
         self._stop_event.set()
         self._thread.join(timeout=timeout)
+        if self._thread.is_alive():
+            self._thread.join(drain_timeout)
         logger.debug("ResidentWorkerThread stopped (alive=%s)", self._thread.is_alive())
 
     @property

@@ -467,3 +467,44 @@ def test_retry_can_move_to_a_different_worker(tmp_path: Path) -> None:
     finally:
         second.shutdown()
         first.shutdown()
+
+
+def test_stop_that_outlasts_the_job_keeps_its_result(tmp_path: Path) -> None:
+    """A job that finishes after stop() keeps its result (issue #986).
+
+    stop() waits a bounded time, so a caller whose session ends closes the
+    queue while the job is still running. If that job then cannot save, the
+    next start reads it as RUNNING and runs it again although it had finished.
+    """
+    db = tmp_path / "jobs.db"
+    q = _queue(tmp_path)
+    started = threading.Event()
+    finished = threading.Event()
+
+    def slow() -> None:
+        started.set()
+        time.sleep(1.0)
+        finished.set()
+
+    registry = JobRegistry()
+    registry.register("slow.job", slow)
+
+    job_id = q.enqueue(
+        Job(job_id="", name="slow", handler_name="slow.job", payload={})
+    )
+    worker = JobWorker(q, registry=registry)
+    rt = ResidentWorkerThread(worker, poll_interval=0.02)
+    rt.start()
+
+    assert started.wait(5.0), "the job never started"
+
+    rt.stop(timeout=0.1)
+    q.shutdown()
+    assert finished.wait(5.0), "the job never finished"
+
+    reopened = SQLiteJobQueue(db_path=db)
+    job = reopened.get_job(job_id)
+    assert job is not None
+    assert job.status == JobStatus.COMPLETED, (
+        "a job that finished after the stop lost its result and will run again"
+    )

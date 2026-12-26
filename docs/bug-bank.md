@@ -3815,6 +3815,14 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: a job that finishes during shutdown loses its result and runs again
+
+- Symptom: a background job that ends just after `ResidentWorkerThread.stop()` returns leaves an error with a traceback in the log, still counts as running, and the next start runs it again although it had finished.
+- Root cause: `stop()` joined the thread with a two-second timeout and returned even when a job was still executing, so the caller's `SQLiteJobQueue.shutdown()` closed the database under that job and its final `update_status` raised `sqlite3.ProgrammingError: Cannot operate on a closed database`.
+- Fix: after the bounded join, a thread that is still alive gets a longer `drain_timeout` (30 s) to finish the job in hand and save its result before `stop()` returns.
+- Avoid: never close a job queue while its worker thread may still be saving; give the thread a bounded drain after the stop timeout instead of returning as soon as the timeout expires.
+- Locked by: `tests/test_p2_02_job_queue.py` (`test_stop_that_outlasts_the_job_keeps_its_result`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
