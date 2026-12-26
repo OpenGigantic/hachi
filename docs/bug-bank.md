@@ -11393,3 +11393,36 @@ The agent pays far more attention to a comment beside the function than to a doc
   A mean with percentages as in `SUM(a * b) / SUM(a)` stays as it is.
 - Avoid: A unit that changes the size of a number is checked in calculations, and not only in comparisons.
 - Locked by: `tests/unit/tools/test_percent_factors.py`.
+
+### BB-1110: A bill from the 10th wasn't later than the 5th
+
+- Symptom: `WHERE day > '2025-01-05'` found nothing in a column with days such as `20250110`, and `<` found every row.
+  With a word such as TBD in the column, the advice was `to_number(day)`, which is refused beside a date, too.
+- Root cause: A day without signs is a number for SQLite, and it puts every number below every text.
+- Fix: A question that compares something with a date runs once with a function around each compared value.
+  If days without signs meet other dates there, it runs again with all of them written as `2025-01-10`.
+  If that changes the answer, the question is refused with `to_date(day)`.
+  Order numbers with eight digits stay numbers, because a single one that is no day switches the check off, and `day >= 20250105` stays as it is.
+- Avoid: Eight digits alone don't tell whether a column holds days.
+  Look at what a question compares them with.
+- Locked by: `tests/unit/tools/test_days_without_signs.py`.
+
+### BB-1111: All bills were in one month without a name
+
+- Symptom: `GROUP BY strftime('%B', day)` gave one group with an empty name, and `%b`, `%y`, `%A`, and `%-m` were empty too.
+- Root cause: SQLite's `strftime` knows few letters, and gives no value for the whole text if one of them is unknown.
+- Fix: Each letter in the form is tried on a day.
+  If SQLite gives nothing for it, the question is refused, and the advice says what gives the name of a month, a weekday, a short year, or a number without a zero.
+- Avoid: Don't keep a list of the letters.
+  Ask the SQLite that runs, because newer versions know more of them.
+- Locked by: `test_a_form_that_sqlite_does_not_know_is_refused` in `tests/unit/tools/test_strftime_forms.py`.
+
+### BB-1112: No bill was from month 1
+
+- Symptom: `WHERE strftime('%m', day) = '1'` counted 0 bills in January, and `IN ('1', '2')` and `CASE ... WHEN '1'` missed them, too.
+- Root cause: `strftime` writes January as `01`, and only the comparison with a number without quotes was refused.
+- Fix: If a text beside `strftime` has fewer digits than the form gives, the question runs again with the zeros.
+  If that changes the answer, it is refused, and the advice names each text to write.
+  In `IN ('1', '01')`, the first text does no harm, so that is answered.
+- Avoid: When a check refuses one way to write a condition, look for the ways beside it.
+- Locked by: `test_a_month_without_its_zero_is_refused` in `tests/unit/tools/test_strftime_forms.py`.

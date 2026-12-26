@@ -12,6 +12,7 @@ from hachi.tools._date_calculations import find_date_in_a_calculation
 from hachi.tools._date_questions import find_misread_dates
 from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._days_beside_times import find_days_beside_times
+from hachi.tools._days_without_signs import find_days_without_signs
 from hachi.tools._dropped_rests import find_dropped_rests
 from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._last_days import find_early_ends
@@ -20,6 +21,7 @@ from hachi.tools._other_spellings import find_other_spellings
 from hachi.tools._percent_factors import find_percent_as_a_factor
 from hachi.tools._second_answer import find_lost_values
 from hachi.tools._split_spellings import find_split_spellings
+from hachi.tools._strftime_forms import find_wrong_forms
 from hachi.tools._tiny_errors import find_tiny_errors
 from hachi.tools._total_rows import find_total_rows
 from hachi.tools._truth_values import find_hidden_truth_value
@@ -27,6 +29,8 @@ from hachi.tools._words_among_dates import find_words_among_dates
 from hachi.tools._words_for_no_value import find_words_for_no_value
 
 CHECKS = (
+    find_wrong_forms,
+    find_days_without_signs,
     find_date_in_a_calculation,
     find_misread_clocks,
     find_misread_lengths,
