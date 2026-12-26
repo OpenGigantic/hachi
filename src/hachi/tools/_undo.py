@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from hachi.core.storage import FileBusyError, NoChangeError
@@ -11,6 +12,38 @@ if TYPE_CHECKING:
 
     from hachi.core.security import ToolAccess
     from hachi.core.storage import CheckpointManager, FileChange
+
+logger = logging.getLogger(__name__)
+
+
+def take_snapshot(checkpoints: CheckpointManager | None, path: Path, label: str) -> str | None:
+    """Keep the file as it is before a tool changes it, or return why that failed.
+
+    A failed checkpoint must NOT be silently ignored. If we cannot take a snapshot, we refuse
+    the destructive write so that rollback remains possible. Only skip the snapshot when
+    checkpoints is None (not registered).
+    """
+    if checkpoints is None:
+        return None
+    try:
+        checkpoints.snapshot(path, label=label)
+    except Exception as exc:
+        return (
+            f"Write aborted: Could not create a rollback checkpoint for '{path}': "
+            f"{exc}. The file has NOT been modified. "
+            "Resolve the checkpoint storage issue and retry."
+        )
+    return None
+
+
+def note_result(checkpoints: CheckpointManager | None, path: Path) -> None:
+    """Remember what a tool left in a file, so that an undo doesn't lose what comes later."""
+    if checkpoints is None:
+        return
+    try:
+        checkpoints.note_result(path)
+    except OSError:
+        logger.warning("Couldn't note the result of a change, so its undo won't check it.")
 
 
 def undo_change(checkpoints: CheckpointManager, access: ToolAccess, file: Path | None) -> str:
@@ -35,6 +68,8 @@ def undo_change(checkpoints: CheckpointManager, access: ToolAccess, file: Path |
             )
     except (NoChangeError, FileBusyError) as exc:
         return str(exc)
+    except OSError as exc:
+        return f"Error: {exc}. Nothing was rolled back."
     if change.file_existed:
         return f"Restored previous version of {change.path}."
     return f"Removed {change.path} (it did not exist before the change)."

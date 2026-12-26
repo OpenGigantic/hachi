@@ -11424,6 +11424,22 @@ The agent pays far more attention to a comment beside the function than to a doc
   If the file changed, it says so and writes nothing.
 - Avoid: If a question or slow work lies between a read and a write, look again under the lock, and refuse if what you read is out of date.
 - Locked by: `test_an_edit_does_not_slip_into_saving_an_answer` and `test_an_answer_is_not_saved_over_a_change_made_meanwhile` in `tests/unit/tools/test_edits_at_once.py`.
+
+### BB-1088: An undo deleted or replaced a file that Hachi hadn't written
+
+- Symptom: Hachi created `notes.txt`.
+  You renamed it and gave the name to your own file.
+  "Undo your last change" deleted your file and said "Removed notes.txt (it did not exist before the change)".
+  In the same way, an undo replaced what you had added to a file after Hachi's change, and said "Restored previous version".
+- Root cause: An undo entry had the path and the old content, but not what the change left in the file.
+  So `take_back` couldn't tell its own file from a later one, and wrote to whatever the path led to.
+- Fix: `CheckpointManager.note_result` adds a hash of the file to the entry after each change of `write_file`, `edit_file`, and `query_file`.
+  `find_change` and `take_back` refuse if the file isn't what the newest change left, if it is gone and had to be removed, or if a link has come into its path.
+  A file that was deleted after the change still comes back, because that loses nothing.
+  Entries of version 0.4.1 and before have no hash, so for them the question to the person stays the only check.
+- Avoid: A path is a place, not a file.
+  Before you delete or replace what is there, check that it is still the thing you mean.
+- Locked by: `test_an_undo_leaves_another_file_that_has_the_name_now`, `test_an_undo_keeps_what_a_person_added_after_the_change`, and `test_an_undo_does_not_follow_a_link_that_took_the_place_of_a_folder` in `tests/unit/tools/test_undo.py`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.

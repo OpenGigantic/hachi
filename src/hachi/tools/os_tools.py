@@ -54,7 +54,7 @@ from hachi.tools._native_commands import (
 )
 from hachi.tools._terminal_path_guard import build_terminal_env
 from hachi.tools._text_formats import find_format_problem
-from hachi.tools._undo import undo_change
+from hachi.tools._undo import note_result, take_snapshot, undo_change
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 _SHOWN_NAME_CHARS = 80
@@ -310,7 +310,11 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
             return _TOO_LARGE_TO_WRITE
         with hold_files(normalized):
             failure = take_snapshot(checkpoints, normalized, "write_file")
-            return failure or _raw_write_file(str(normalized), content)
+            if failure is not None:
+                return failure
+            answer = _raw_write_file(str(normalized), content)
+            note_result(checkpoints, normalized)
+            return answer
 
     return guarded_write_file
 
@@ -326,26 +330,6 @@ def find_write_refusal(
         return f"Error: '{target}' is not a regular file."
     problem = find_format_problem(target)
     return f"Error: {problem}" if problem else None
-
-
-def take_snapshot(checkpoints: CheckpointManager | None, path: Path, label: str) -> str | None:
-    """Keep the file as it is before a tool changes it, or return why that failed.
-
-    A failed checkpoint must NOT be silently ignored. If we cannot take a snapshot, we refuse
-    the destructive write so that rollback remains possible. Only skip the snapshot when
-    checkpoints is None (not registered).
-    """
-    if checkpoints is None:
-        return None
-    try:
-        checkpoints.snapshot(path, label=label)
-    except Exception as exc:
-        return (
-            f"Write aborted: Could not create a rollback checkpoint for '{path}': "
-            f"{exc}. The file has NOT been modified. "
-            "Resolve the checkpoint storage issue and retry."
-        )
-    return None
 
 
 def _make_edit_file(
@@ -377,6 +361,7 @@ def _make_edit_file(
                 failure = take_snapshot(checkpoints, target, "edit_file")
                 if failure is None:
                     target.write_bytes(data)
+                    note_result(checkpoints, target)
         except (UnusableNameError, EditError, FileBusyError) as exc:
             return f"Error: {exc}"
         except OSError as exc:
