@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from typing import Any, cast
 
+import pytest
 from fastapi import Request
 
+from hachi.core.security import PermissionRequest, get_approval_registry
+from hachi.gateway._running_turns import RunningTurns
 from hachi.gateway.control_plane import GatewayControlPlane, GatewayProtocolError
 from hachi.gateway.session_stream import StreamWindow, session_event_stream
 
@@ -15,6 +19,7 @@ class _Plane:
     """Replays a script of event batches; an exception in the script is raised instead."""
 
     def __init__(self, script: list[Any]) -> None:
+        self.running_turns = RunningTurns()
         self._script = script
         self.calls: list[Any] = []
 
@@ -92,3 +97,40 @@ def test_a_disconnected_client_interrupts_the_turn_without_reading() -> None:
 
     assert chunks == [": connected\n\n"]
     assert plane.calls == [("interrupt", "sess-1")]
+
+
+@pytest.fixture
+def waiting_approval() -> Iterator[None]:
+    """Park an approval request for the session under test."""
+    request = PermissionRequest(
+        request_id="stream-approval",
+        operation="execute",
+        tool="run_terminal_command",
+        target="touch note",
+        reason="not allowed",
+        policy_summary="guided",
+        session_id="sess-1",
+    )
+    get_approval_registry().create(request)
+    yield
+    get_approval_registry().wait(request.request_id, timeout=0)
+
+
+@pytest.mark.usefixtures("waiting_approval")
+def test_leaving_the_chat_keeps_a_turn_that_waits_for_an_approval() -> None:
+    """BB-1346: the person may have left to answer on the approvals screen."""
+    plane = _Plane([[_event(1)]])
+
+    _stream(plane, disconnected=True)
+
+    assert plane.calls == []
+
+
+@pytest.mark.usefixtures("waiting_approval")
+def test_the_stream_stays_open_while_an_approval_waits() -> None:
+    """BB-1346: the reply comes after the answer, which can take longer than the idle limit."""
+    plane = _Plane([[], [], [], [_event(7)], GatewayProtocolError("closed")])
+
+    chunks = _stream(plane, idle=1)
+
+    assert any(chunk.startswith("id: 7") for chunk in chunks)

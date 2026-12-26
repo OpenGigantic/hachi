@@ -15,12 +15,40 @@ SessionRunner = Callable[[str, str], str]
 
 @dataclass(slots=True)
 class InboundMessage:
-    """A message received from an external channel."""
+    """A message received from an external channel.
 
-    channel: str  # e.g. "telegram"
-    sender_id: str  # stable per-user/chat id within the channel
+    Attributes:
+        channel: The channel's name, such as ``telegram``.
+        sender_id: A stable id of the person or chat within the channel.
+        text: What the sender wrote.
+        sender_name: The name to show for the sender.
+        message_id: The platform's id for this delivery, which stays the same when it
+            delivers the message again. Empty if it gives none.
+        notice: What to answer without starting a turn, for a message that Hachi can't
+            work on. Empty for every other message.
+    """
+
+    channel: str
+    sender_id: str
     text: str
     sender_name: str = ""
+    message_id: str = ""
+    notice: str = ""
+
+
+EDITED_NOTICE = (
+    "You edited a message. Hachi works only on new messages, so it didn't act on the change. "
+    "Send the changed text as a new message."
+)
+
+
+def unreadable_notice(content: str, *, has_caption: bool) -> str:
+    """Tell a sender that Hachi can't read what they sent, such as ``the photo``."""
+    ignored = f"{content} or its caption" if has_caption else content
+    return (
+        f"Hachi reads only text here, so it didn't look at {ignored}. "
+        "Send what you need as a text message."
+    )
 
 
 @dataclass(slots=True)
@@ -30,6 +58,18 @@ class OutboundMessage:
     channel: str
     recipient_id: str
     text: str
+
+
+class MessageHandler(Protocol):
+    """Takes the messages that a channel receives.
+
+    :class:`~hachi.channels.router.ChannelRouter` answers at once, and
+    :class:`~hachi.channels.turns.ChannelTurns` answers later from its own threads.
+    """
+
+    def dispatch(self, message: InboundMessage) -> OutboundMessage | None:
+        """Handle one message, and return a reply to send now, if there is one."""
+        ...
 
 
 class ChannelAdapter(Protocol):

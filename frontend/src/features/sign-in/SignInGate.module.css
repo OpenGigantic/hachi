@@ -1,0 +1,20 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--hachi-canvas);
+}
+
+/* The answer usually comes at once, so the text appears only when it takes longer. */
+.waiting {
+  color: var(--hachi-muted);
+  font: var(--text-body);
+  animation: appear var(--dur-fast) var(--ease) 0.4s both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

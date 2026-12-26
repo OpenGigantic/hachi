@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
     InspectorAction,
@@ -56,13 +56,10 @@ def _audit_inspector(
         InspectorField(row=True, label="policy", value=entry.policy or EMPTY_VALUE, color=MUTED),
         InspectorField(row=True, label="decision", value=entry.decision, color=dec_color),
     ]
-    actions: list[InspectorAction] = [
-        InspectorAction(key="c", label="copy target", primary=False, action="copy"),
-    ]
-    return fields, actions, f"event · {entry.op}"
+    return fields, [], f"event · {entry.op}"
 
 
-class AuditView(CockpitView):
+class AuditView(FilterableView):
     """Permission audit log table (isTable view).
 
     Columns: seq · time · event · owner · detail.
@@ -102,7 +99,7 @@ class AuditView(CockpitView):
     def populate(self, data: CockpitData) -> None:
         """Load audit entries from *data* and render the table."""
         self._data = data
-        self._entries = data.audit()
+        self._entries = self._filtered(data.audit())
         self._rebuild()
 
     def _row_accent(self, entry: AuditEntry) -> str:
@@ -164,31 +161,15 @@ class AuditView(CockpitView):
                 inspector_fields=fields,
                 inspector_actions=actions,
                 inspector_title=title,
+                countdown=self._filter_note,
                 empty_text="no audit events yet",
             )
         )
 
     def move_selection(self, delta: int) -> None:
         """Move table selection and rebuild the inspector for the new entry."""
-        table = self.query_one(CockpitTable)
-        table.move_selection(delta)
-        fields, actions, title = self._inspector_for_index(table.selected_index)
-        table.load(
-            TableContent(
-                columns=[
-                    TableColumn("seq", 5, align="right"),
-                    TableColumn("time", 10),
-                    TableColumn("event", 22),
-                    TableColumn("owner", grow=True),
-                    TableColumn("detail", 14),
-                ],
-                rows=self._build_rows(),
-                inspector_fields=fields,
-                inspector_actions=actions,
-                inspector_title=title,
-                empty_text="no audit events yet",
-            )
-        )
+        self.query_one(CockpitTable).move_selection(delta)
+        self._rebuild()
 
     def toggle_inspector(self) -> None:
         """Show/hide the event detail inspector panel."""

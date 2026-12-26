@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from difflib import get_close_matches
 
+from rich.markup import escape
 from rich.padding import Padding
 from rich.prompt import Confirm, Prompt
 
@@ -20,11 +22,15 @@ from hachi.cli.wizard._screen import _SetupScreen
 from hachi.cli.wizard._secret import read_secret
 from hachi.core.config import (
     PROVIDER_KEY_URLS,
-    default_api_key_env_for,
     default_model_for,
     forget_provider_api_key,
+    key_variable_for,
     persist_provider_api_key_with_fallback,
 )
+
+_KEY_REJECTED = (401, 403)
+# How many names to show when a provider doesn't have the model.
+_SHOWN_MODELS = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +69,7 @@ class _ConnectionAttempt:
         self._inputs = inputs
         self._screen = screen
         self._kind = choice.kind
-        self._is_custom = choice.custom_base_url is not None
+        self._is_custom = choice.custom_base_url is not None and choice.kind != "ollama"
         self._base_url = choice.custom_base_url
         self._key_storage = "none"
         self._verified = False
@@ -73,14 +79,16 @@ class _ConnectionAttempt:
         self._force_key_prompt = False
         if choice.kept is not None:
             self._base_url = getattr(choice.kept, "base_url", None)
-            self._model = str(choice.kept.model)
+            self._model = (inputs.model or "").strip() or str(choice.kept.model)
         elif self._is_custom:
             # Deliberately no provider default here: "gpt-4o-mini" is api.openai.com's
             # model, not whatever a local server serves. Leaving it blank lets the probe
             # fill it in from /v1/models.
-            self._model = (inputs.model or "").strip() or choice.custom_model or ""
+            self._model = (inputs.model or "").strip() or choice.model or ""
         else:
-            self._model = (inputs.model or "").strip() or default_model_for(self._kind)
+            self._model = (
+                (inputs.model or "").strip() or choice.model or default_model_for(self._kind)
+            )
 
     def result(self) -> _Connection:
         """Return what step 2 settled."""
@@ -94,6 +102,11 @@ class _ConnectionAttempt:
             entered_key=bool(self._raw_key),
         )
 
+    @property
+    def _key_variable(self) -> str:
+        """The variable for the key, which depends on the address that the user gives."""
+        return key_variable_for(self._kind, self._base_url)
+
     def use_saved_credentials(self) -> None:
         """Keep the provider already in settings.toml, with its saved key."""
         self._key_storage = "existing"
@@ -106,9 +119,8 @@ class _ConnectionAttempt:
         while True:
             label = _provider_label(self._kind, is_custom=self._is_custom)
             self._screen.step(f"Connect to {label}")
-            env_name = default_api_key_env_for(self._kind)
             self._raw_key = None
-            self._collect_credentials(env_name)
+            self._collect_credentials()
 
             # BB-121: the forced prompt has now been shown (or skipped), so a later
             # iteration goes back to trusting a saved key.
@@ -132,28 +144,33 @@ class _ConnectionAttempt:
                     )
                 ):
                     continue
-                self._persist_key(env_name)
+                self._persist_key()
                 return
 
             with inputs.console.status(f"Checking {label}..."):
                 probe = inputs.probe_fn(
                     kind=self._kind,
                     api_key=self._raw_key,
-                    api_key_env=env_name or None,
+                    api_key_env=None if self._is_custom else self._key_variable or None,
                     base_url=self._base_url,
                 )
 
             if probe.ok:
                 self._verified = True
                 inputs.console.print(f"  [green]✓[/green] {probe.message}")
-                self._persist_key(env_name)
+                self._persist_key()
                 self._choose_server_model(probe.models)
+                if not probe.lists_model(self._model):
+                    self._replace_missing_model(probe.models)
                 return
 
             reason = probe.message.replace(f" {self._kind} ", f" {label} ")
             message = f"[red]✗[/red] {reason}"
             inputs.console.print(Padding(message, (0, 2, 1, 2)), highlight=False)
-            if not self._recover(env_name):
+            if not self._recover():
+                # Only the provider can say that a key is wrong, so one it never saw is kept.
+                if probe.status_code not in _KEY_REJECTED:
+                    self._persist_key()
                 return
 
     def ensure_custom_model(self) -> None:
@@ -174,7 +191,7 @@ class _ConnectionAttempt:
                 "again once you know the model name your server serves."
             )
 
-    def _collect_credentials(self, env_name: str) -> None:
+    def _collect_credentials(self) -> None:
         """Set the Ollama endpoint, take an optional key for a custom endpoint, or find a key."""
         console = self._inputs.console
         if self._kind == "ollama":
@@ -191,15 +208,15 @@ class _ConnectionAttempt:
                 console.print("  [dim]Press Enter alone for a local server with no key.[/dim]")
                 entered = self._ask_hidden("API key [dim](optional)[/dim]")
                 if entered:
-                    self._take_key(env_name, entered)
+                    self._take_key(entered)
         else:
-            self._collect_api_key(env_name)
+            self._collect_api_key()
 
-    def _collect_api_key(self, env_name: str) -> None:
+    def _collect_api_key(self) -> None:
         """Use a saved key, or show where to get one and ask for it."""
         console = self._inputs.console
         key_ok, key_msg = self._inputs.service.validate_provider(
-            kind=self._kind, api_key_env=env_name
+            kind=self._kind, api_key_env=self._key_variable
         )
         # BB-121: after a failed probe the user asked to re-enter the key, so the
         # saved one must not short-circuit the prompt even if a store could not be
@@ -227,16 +244,16 @@ class _ConnectionAttempt:
             if custom_url:
                 self._base_url = custom_url
 
-        entered = self._ask_for_key(env_name)
+        entered = self._ask_for_key()
         if entered:
-            self._take_key(env_name, entered)
+            self._take_key(entered)
         else:
             console.print(
                 f"  [yellow]⚠[/yellow] Skipped key entry. You can set it later with "
-                f"[bold]hachi secrets --set {env_name}=<key>[/bold]"
+                f"[bold]hachi secrets --set {self._key_variable}=<key>[/bold]"
             )
 
-    def _ask_for_key(self, env_name: str) -> str:
+    def _ask_for_key(self) -> str:
         """Ask for the provider's key, and return "" when the user skips it."""
         if self._inputs.full_screen:
             self._inputs.console.print(
@@ -244,7 +261,7 @@ class _ConnectionAttempt:
             )
             return self._ask_hidden("[bold]API key[/bold]")
         entered = self._ask_hidden(
-            f"Paste [bold]{env_name}[/bold] [dim](hidden; Enter to skip)[/dim]"
+            f"Paste [bold]{self._key_variable}[/bold] [dim](hidden; Enter to skip)[/dim]"
         )
         if entered:
             return entered
@@ -252,7 +269,7 @@ class _ConnectionAttempt:
         # like an empty Enter. Offer one retry with the key visible before treating
         # the key as skipped.
         return Prompt.ask(
-            f"  No key seen. Paste [bold]{env_name}[/bold] "
+            f"  No key seen. Paste [bold]{self._key_variable}[/bold] "
             "[dim](shown as you type; Enter to skip)[/dim]",
             default="",
             show_default=False,
@@ -271,27 +288,28 @@ class _ConnectionAttempt:
             console=self._inputs.console,
         ).strip()
 
-    def _take_key(self, env_name: str, key: str) -> None:
+    def _take_key(self, key: str) -> None:
         """Keep the key on this attempt, and say it arrived without echoing it."""
         self._raw_key = key
         self._inputs.console.print(
-            f"  [green]✓[/green] Received [bold]{env_name}[/bold]. Checking it before saving."
+            f"  [green]✓[/green] Received [bold]{self._key_variable}[/bold]. "
+            "Checking it before saving."
         )
 
-    def _persist_key(self, env_name: str) -> None:
-        """Store the key the provider accepted, and report where it went."""
+    def _persist_key(self) -> None:
+        """Store the key unless the provider rejected it, and report where it went."""
         key = self._raw_key
         if not key:
             return
         persist_res = persist_provider_api_key_with_fallback(
             self._kind,
             key,
-            api_key_env=env_name,
+            api_key_env=self._key_variable,
             paths=self._inputs.paths,
         )
         self._key_storage = persist_res.storage
         self._inputs.console.print(
-            f"  [green]✓[/green] Saved [bold]{env_name}[/bold] to "
+            f"  [green]✓[/green] Saved [bold]{self._key_variable}[/bold] to "
             f"[cyan]{persist_res.location}[/cyan]"
         )
 
@@ -315,6 +333,15 @@ class _ConnectionAttempt:
                 confirmation="Using local model",
             )
 
+    def _replace_missing_model(self, models: Sequence[str]) -> None:
+        """Ask for another model, because the provider no longer has this one (BB-478)."""
+        similar = get_close_matches(self._model, models, n=_SHOWN_MODELS, cutoff=0.0)
+        self._inputs.console.print(
+            f"  [yellow]⚠[/yellow] The provider doesn't offer [bold]{escape(self._model)}[/bold]. "
+            f"Some that it has: {escape(', '.join(similar))}"
+        )
+        self._model = Prompt.ask("  Model id", default=similar[0], console=self._inputs.console)
+
     def _pick_model(
         self, models: Sequence[str], *, title: str, description: str, confirmation: str
     ) -> str:
@@ -333,7 +360,7 @@ class _ConnectionAttempt:
             interactive_arrows=self._inputs.interactive_arrows,
         )
 
-    def _recover(self, env_name: str) -> bool:
+    def _recover(self) -> bool:
         """Ask what to do after a failed probe; return True to try again."""
         recovery = select_option(
             self._inputs.console,
@@ -347,14 +374,14 @@ class _ConnectionAttempt:
             interactive_arrows=self._inputs.interactive_arrows,
         )
         if recovery == "retry":
-            self._forget_rejected_key(env_name)
+            self._forget_rejected_key()
             return True
         if recovery == "switch":
             self._switch_provider()
             return True
         return False
 
-    def _forget_rejected_key(self, env_name: str) -> None:
+    def _forget_rejected_key(self) -> None:
         """Clear the key the provider rejected, so the next attempt asks for a new one."""
         # BB-121: clear every store, including os.environ. validate_provider()
         # also reads the OS keyring, so a rejected key left there makes the
@@ -362,19 +389,18 @@ class _ConnectionAttempt:
         # and the user can't recover inside quickstart (issue #196).
         # BB-171: nothing is written before the probe, so the rejected key may
         # only ever have existed on this attempt.
-        entered = bool(self._raw_key)
+        entered, name = bool(self._raw_key), self._key_variable
         self._raw_key = None
         cleared = (
-            forget_provider_api_key(self._kind, api_key_env=env_name, paths=self._inputs.paths)
-            if env_name
+            forget_provider_api_key(self._kind, api_key_env=name, paths=self._inputs.paths)
+            if name
             else []
         )
         if entered:
             cleared.insert(0, "this attempt")
         if cleared:
             self._inputs.console.print(
-                f"  [dim]Cleared the rejected [bold]{env_name}[/bold] from "
-                f"{', '.join(cleared)}.[/dim]"
+                f"  [dim]Cleared the rejected [bold]{name}[/bold] from {', '.join(cleared)}.[/dim]"
             )
         self._key_storage = "none"
         self._force_key_prompt = True

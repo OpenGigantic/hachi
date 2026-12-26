@@ -4,26 +4,65 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
+from collections.abc import Callable
 from typing import Any
 
 import typer
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.rule import Rule
+from rich.text import Text
 
+from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import (
     _apply_quick_setup_if_needed,
+    _load_usable_settings,
     _pre_flight_check,
     _run_first_launch_setup,
 )
-from hachi.cli.gateway_server import _resolve_gateway_auth_token, _start_gateway_server
+from hachi.cli.gateway_runtime import forget_late_writes
+from hachi.cli.gateway_server import (
+    _resolve_gateway_auth_token,
+    _start_gateway_server,
+    _start_log_file,
+)
+from hachi.cli.run_status import TOOLS_RAN, RunStatus, explain, run_status
+from hachi.cli.stop_signals import (
+    finish_first,
+    finish_turn_first,
+    ignore_repeats,
+    leave_with_the_terminal,
+    stop_as_with_ctrl_c,
+)
+from hachi.cli.waiting_notice import WaitingNotice
+from hachi.core.agent import (
+    TOOL_THREAD_PREFIX,
+    TurnOutcome,
+    read_ending,
+    turn_outcome,
+    unquote_markers,
+)
+from hachi.core.config import ResolvedConfig, load_effective_config, permissions_in_force
+from hachi.core.events import BUDGET_UNENFORCED
+from hachi.core.llm import find_model_mistakes
 from hachi.core.sessions import SessionStore
+from hachi.core.storage import is_damage
+from hachi.gateway.errors import explain_failed_call
 from hachi.gateway.orchestrator import AgentSession, boot_agent
+from hachi.gateway.schedule_service import ScheduleService
+from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.gateway.workspace import ensure_device_permissions, ensure_workspace
 
 console = Console()
+errors = Console(stderr=True)
+
+# How long the tools of a stopped turn may take to finish before Hachi says that it waits.
+_EXIT_GRACE_SECONDS = 0.5
 
 
 def _render_event(event_type: str, data: dict[str, Any]) -> None:
@@ -96,7 +135,7 @@ def _render_event(event_type: str, data: dict[str, Any]) -> None:
         idx = data.get("index", "?")
         total = data.get("total", "?")
         message = data.get("message", "Booting")
-        console.print(f"[dim]Boot {idx}/{total}: {message}[/dim]")
+        console.print(f"[dim]Boot {idx}/{total}: {escape(str(message))}[/dim]")
 
     elif event_type == "boot.complete":
         console.print("[green]Runtime boot complete.[/green]")
@@ -118,8 +157,10 @@ def _render_event(event_type: str, data: dict[str, Any]) -> None:
 
 def _run_repl() -> None:
     """Start the compatibility Rich REPL agent session."""
+    _start_log_file()
     ensure_workspace()
     _apply_quick_setup_if_needed()
+    stop_if_database_damaged()
 
     # Ensure device permissions exist (runs wizard on first launch)
     ensure_device_permissions(console)
@@ -129,7 +170,7 @@ def _run_repl() -> None:
     try:
         agent: AgentSession = boot_agent(on_event=_render_event)
     except Exception as e:
-        console.print(f"\n[bold red]Failed to boot agent:[/] {e}")
+        console.print(f"\n[bold red]Failed to boot agent:[/] {escape(str(e))}")
         console.print(
             "[yellow]Hint: Make sure your ANTHROPIC_API_KEY environment variable is set.[/yellow]"
         )
@@ -147,32 +188,52 @@ def _run_repl() -> None:
             border_style="magenta",
         )
     )
+    for notice in _settings_notices(load_effective_config()):
+        console.print(notice, style="yellow", markup=False)
 
+    schedules = ScheduleService(
+        boot_agent, _render_event, lambda *ended: forget_late_writes([ended])
+    )
+    schedules.start()
+    try:
+        stop_as_with_ctrl_c()
+        _talk(agent)
+    finally:
+        ignore_repeats()
+        agent.shutdown()
+        schedules.stop()
+        ProcessSharedServices.shutdown_all()
+
+
+def _talk(agent: AgentSession) -> None:
+    """Send what the user types to *agent* until they end the session."""
     while True:
         try:
             user_input = Prompt.ask("\n[bold cyan]You[/bold cyan]")
 
             if user_input.strip().lower() in ["exit", "quit"]:
                 console.print("[dim]Shutting down Hachi...[/dim]")
-                agent.shutdown()
                 break
 
             if not user_input.strip():
                 continue
 
             # The loop will emit events via _render_event as it executes
-            response = agent.chat(user_input)
+            with finish_turn_first(agent.end_turns):
+                response = agent.chat(user_input)
 
             # Render the final response
             console.print(Rule("[bold magenta]Hachi[/bold magenta]", style="magenta"))
-            console.print(Markdown(response))
+            console.print(Markdown(read_ending(response).as_one_text()))
 
         except KeyboardInterrupt:
             console.print("\n[dim]Session interrupted. Shutting down...[/dim]")
-            agent.shutdown()
+            break
+        except EOFError:  # Ctrl+D, or the end of a file that is piped in (BB-540).
+            console.print("\n[dim]Shutting down Hachi...[/dim]")
             break
         except Exception as e:
-            console.print(f"\n[bold red]Error:[/] {e}")
+            console.print(f"\n[bold red]Error:[/] {escape(explain_failed_call(e))}")
 
 
 def _resolve_resume_target(*, resume: bool, continue_latest: bool) -> str | None:
@@ -241,6 +302,7 @@ def _launch_assistant(
     _apply_quick_setup_if_needed()
     if not _pre_flight_check():
         raise typer.Exit(1)
+    stop_if_database_damaged()
     ensure_device_permissions(console)
 
     if repl:
@@ -263,8 +325,8 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
     runtime) is torn down cleanly when the cockpit exits.
 
     Args:
-        resume_session_id: When set, the first session booted by the runtime will
-            replay this prior session's transcript so context carries over.
+        resume_session_id: The saved conversation to show and carry on, if any. When the
+            gateway can't add to it, the first new session starts with its messages.
     """
     from hachi.daemon import _default_log_path, setup_rotating_log
     from hachi.tui.cockpit.app import CockpitApp
@@ -276,24 +338,53 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
         setup_rotating_log(_default_log_path())
 
     host = "127.0.0.1"
+    stop_as_with_ctrl_c()
     try:
         token = _resolve_gateway_auth_token(host)
-        server, base_url, runtime = _start_gateway_server(
-            host=host,
-            port=0,
-            attach_runtime=True,
-            resume_session_id=resume_session_id,
-        )
+        with finish_first() as stop:
+            server, base_url, runtime = _start_gateway_server(
+                host=host,
+                port=0,
+                attach_runtime=True,
+                resume_session_id=resume_session_id,
+            )
     except OSError as exc:
-        console.print(f"[bold red]Failed to start the gateway:[/] {exc}")
+        console.print(f"[bold red]Failed to start the gateway:[/] {escape(str(exc))}")
         raise typer.Exit(1) from exc
 
     try:
-        CockpitApp(base_url=base_url, token=token).run()
+        if runtime is None:
+            cockpit = CockpitApp(base_url, token, resume_session_id)
+        else:
+            leave_with_the_terminal(runtime.shutdown)
+            # Without this, a search for facts can begin while the app closes (BB-589).
+            cockpit = CockpitApp(base_url, token, resume_session_id, runtime.begin_shutdown)
+        with finish_first(cockpit.leave_when_ready):
+            if not stop.is_requested:
+                cockpit.run()
     finally:
+        ignore_repeats()  # Textual's loop took its handler for SIGTERM away.
         if runtime is not None:
             runtime.shutdown()
         server.stop()
+        _say_what_still_runs(threading.enumerate(), console.print)
+
+
+def _say_what_still_runs(
+    threads: list[threading.Thread], say: Callable[[str], None] = console.print
+) -> None:
+    """Explain the wait when a tool outlives the turn that was stopped.
+
+    Python exits when these threads have ended, so a running tool isn't cut off halfway.
+    """
+    deadline = time.monotonic() + _EXIT_GRACE_SECONDS
+    for thread in threads:
+        if not thread.name.startswith(TOOL_THREAD_PREFIX):
+            continue
+        thread.join(max(deadline - time.monotonic(), 0))
+        if thread.is_alive():
+            say("A tool is still running. Hachi closes when it has finished.")
+            return
 
 
 def _run_once(prompt: str) -> None:
@@ -301,31 +392,74 @@ def _run_once(prompt: str) -> None:
 
     Powers ``hachi run --once`` (and the bare positional ``hachi run "<task>"``):
     boots an agent, runs one :meth:`AgentSession.chat` turn, writes ONLY the reply
-    to stdout so it pipes byte-clean into scripts and CI, then exits. Diagnostics
-    and errors go through ``console`` (Rich/stderr-ish) so they never contaminate
-    the piped reply on success.
+    to stdout so it pipes byte-clean into scripts and CI, then exits with a
+    :class:`RunStatus`. What the user must know, errors included, goes to stderr, and
+    Hachi's log records go to its log file.
     """
-    try:
-        agent: AgentSession = boot_agent()
-    except Exception as exc:  # noqa: BLE001 - any boot failure is a clean exit 1
-        console.print(f"[bold red]Failed to boot agent:[/] {exc}")
-        console.print(
-            "[yellow]Hint: set your provider API key (e.g. ANTHROPIC_API_KEY) "
-            "or run `hachi setup`.[/yellow]"
-        )
-        raise typer.Exit(1) from None
-
-    try:
-        response = agent.chat(prompt)
-    except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
-        console.print(f"[bold red]Error:[/] {exc}")
-        raise typer.Exit(1) from None
-    finally:
+    _start_log_file()
+    for notice in _settings_notices(_load_usable_settings(errors)):
+        _say_notice(notice)
+    stop_if_database_damaged()
+    with WaitingNotice(_say_notice) as waiting:
+        agent = _boot_for_one_task(waiting)
         try:
-            agent.shutdown()
-        except Exception:  # noqa: BLE001 - shutdown is best-effort
-            pass
+            stop_as_with_ctrl_c()
+            with finish_turn_first(agent.end_turns):
+                response = agent.chat(prompt)
+            tools_ran = bool(agent.loop.last_tool_calls)
+        except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
+            _say_error("Error:", explain_failed_call(exc))
+            if agent.loop.last_tool_calls:
+                _say_notice(TOOLS_RAN)
+            raise typer.Exit(RunStatus.FAILED) from None
+        finally:
+            ignore_repeats()
+            try:
+                agent.shutdown()
+            except Exception:  # noqa: BLE001 - shutdown is best-effort
+                pass
+            ProcessSharedServices.shutdown_all()
+            _say_what_still_runs(threading.enumerate(), _say_notice)
 
-    # Raw echo (not console.print): keep stdout unwrapped and ANSI-free so the
-    # reply pipes cleanly into `jq`, files, and downstream commands.
-    typer.echo(response)
+    outcome = turn_outcome(response)
+    if outcome is not TurnOutcome.EMPTY:
+        # Raw echo (not console.print): keep stdout unwrapped and ANSI-free so the
+        # reply pipes cleanly into `jq`, files, and downstream commands.
+        typer.echo(unquote_markers(response))
+    if outcome is not TurnOutcome.FINISHED:
+        _say_notice(explain(read_ending(response), tools_ran=tools_ran))
+        raise typer.Exit(run_status(outcome))
+
+
+def _settings_notices(settings: ResolvedConfig) -> list[str]:
+    """Return what the user should know about their settings before a session starts."""
+    tier_notice = permissions_in_force().notice
+    return [*([tier_notice] if tier_notice else []), *find_model_mistakes(settings)]
+
+
+def _say_error(label: str, reason: str) -> None:
+    """Print a failure on stderr, with *reason* as plain text on the same line."""
+    errors.print(Text.assemble((label, "bold red"), " ", reason), soft_wrap=True)
+
+
+def _say_notice(line: str) -> None:
+    """Print *line* on stderr."""
+    errors.print(Text(line, style="yellow"), soft_wrap=True)
+
+
+def _boot_for_one_task(waiting: WaitingNotice) -> AgentSession:
+    """Boot the agent for one task, or say why it can't start and exit."""
+
+    def _on_event(event_type: str, data: dict[str, Any]) -> None:
+        if event_type == BUDGET_UNENFORCED:
+            _say_notice(data["message"])
+        waiting.on_event(event_type, data)
+
+    try:
+        return boot_agent(on_event=_on_event)
+    except Exception as exc:  # noqa: BLE001 - any boot failure is a clean exit 1
+        if is_damage(exc):
+            stop_if_database_damaged(thorough=True)
+        _say_error("Failed to boot agent:", str(exc) or type(exc).__name__)
+        _say_notice("Run `hachi doctor` to see what is wrong.")
+        raise typer.Exit(RunStatus.FAILED) from None

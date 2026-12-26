@@ -29,7 +29,6 @@ import os
 import shlex
 import subprocess
 import threading
-import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -37,7 +36,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from hachi.core.agent import ToolRegistry
 from hachi.core.config import read_env
 from hachi.core.errors import MCPError
-from hachi.core.mcp import _remote_guard, _tool_guard
+from hachi.core.mcp import _remote_guard, _tool_call, _tool_guard
+from hachi.core.mcp._offered_tools import ToolOffers, note_tool_change, note_tool_change_in
 from hachi.core.resilience import HealthRecorder, RetryPolicy, resilient_call
 
 if TYPE_CHECKING:
@@ -144,6 +144,9 @@ def _resolve_secret_refs(mapping: dict[str, str], store: Any) -> dict[str, str]:
 # Responses larger than this are truncated with a visible marker so the LLM
 # knows the output was cut and can ask for a narrower query.
 _MCP_RESPONSE_MAX_CHARS: int = 64_000
+# What a local server gets for its first answer on top of the request timeout, because
+# `npx` may have to download it first.
+_DOWNLOAD_SECONDS: float = 7.0
 # prose: off
 _MCP_TRUNCATION_MARKER: str = (
     "\n\n[TRUNCATED: MCP response exceeded {limit} characters. "
@@ -157,6 +160,13 @@ _MCP_TRUNCATION_MARKER: str = (
 # ---------------------------------------------------------------------------
 
 TransportKind = Literal["stdio", "sse", "http"]
+
+
+def _split_args(args: object) -> list[str]:
+    """Return a server's arguments, which settings and skills write as a list or as one text."""
+    if isinstance(args, list):
+        return [str(arg) for arg in args]
+    return shlex.split(str(args), posix=(os.name != "nt")) if args else []
 
 
 @dataclass
@@ -233,11 +243,7 @@ class MCPServerConfig:
             transport = _transport_raw  # type: ignore[assignment]
 
         args_raw = entry.get("args", "")
-        if isinstance(args_raw, list):
-            args = [str(a) for a in args_raw]
-        else:
-            # Legacy: space-separated string
-            args = shlex.split(str(args_raw), posix=(os.name != "nt")) if args_raw else []
+        args = _split_args(args_raw)
 
         env_raw = entry.get("env", {})
         env: dict[str, str] = (
@@ -311,6 +317,9 @@ class MCPTransport(ABC):
 
     Implementations must support the MCP initialize / tools/list handshake.
     """
+
+    # Set when the server says that its tools changed.
+    tools_changed: threading.Event
 
     @abstractmethod
     def start(self) -> bool:
@@ -389,6 +398,7 @@ class StdioTransport(MCPTransport):
         self._lock = threading.Lock()
         self._response_cv = threading.Condition(self._lock)
         self._responses: dict[Any, dict[str, Any]] = {}
+        self.tools_changed = threading.Event()
         self._reader_thread: threading.Thread | None = None
         # Sentinel set by reader when the read loop exits unexpectedly.
         self._reader_dead: bool = False
@@ -468,6 +478,7 @@ class StdioTransport(MCPTransport):
                     continue
 
                 if not isinstance(response, dict) or "id" not in response:
+                    note_tool_change(response, self.tools_changed)
                     continue
 
                 with self._response_cv:
@@ -531,23 +542,14 @@ class StdioTransport(MCPTransport):
                 name="mcp-stderr-drain",
             ).start()
 
-            # FIX 3: Poll for up to 5 s (10 x 0.5 s) rather than breaking after one iteration.
-            for _ in range(10):
-                time.sleep(0.5)
-                if self._process.poll() is not None:
-                    print(f"  [mcp] {self._name} exited during startup.")
-                    self._process = None
-                    return False
-
+            # Nothing waits here for the server to be ready (BB-417). The first request waits
+            # in the pipe until the server reads it, and fails at once if the server exits.
             self._reader_thread = threading.Thread(
                 target=self._stdout_reader,
                 name=f"mcp-reader-{self._name}",
                 daemon=True,
             )
             self._reader_thread.start()
-
-            # Extra wait for npx to finish downloading on first run
-            time.sleep(2)
             return True
 
         except FileNotFoundError:
@@ -682,6 +684,7 @@ class SseTransport(MCPTransport):
         self._lock = threading.Lock()
         self._response_cv = threading.Condition(self._lock)
         self._responses: dict[Any, dict[str, Any]] = {}
+        self.tools_changed = threading.Event()
         self._reader_dead: bool = False
         self._reader_thread: threading.Thread | None = None
         self._message_endpoint: str | None = None  # discovered from SSE handshake
@@ -726,9 +729,11 @@ class SseTransport(MCPTransport):
                             self._message_endpoint = endpoint
                             endpoint_discovered.set()
                         elif msg is not None:
-                            with self._response_cv:
-                                self._responses[msg["id"]] = msg
-                                self._response_cv.notify_all()
+                            note_tool_change(msg, self.tools_changed)
+                            if "id" in msg:
+                                with self._response_cv:
+                                    self._responses[msg["id"]] = msg
+                                    self._response_cv.notify_all()
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("[mcp/sse] %s: SSE reader error: %s", self._name, exc)
                 finally:
@@ -866,6 +871,7 @@ class HttpTransport(MCPTransport):
         # Streamable-HTTP: the server assigns a session id on initialize (returned in
         # the Mcp-Session-Id response header) that must be echoed on later requests.
         self._session_id: str | None = None
+        self.tools_changed = threading.Event()
 
     def start(self) -> bool:
         """Verify the endpoint is reachable (HEAD/GET probe).
@@ -941,24 +947,35 @@ class HttpTransport(MCPTransport):
 
         Returns:
             The parsed JSON-RPC response dict, or ``None`` on error.
+
+        Raises:
+            SessionEndedError: If the server doesn't know the session any more. The
+                transport is dead then, and needs a new session.
         """
-        if not self._client:
+        if not (client := self._client):
             return None
         try:
             _headers = {"Mcp-Session-Id": self._session_id} if self._session_id else None
             resp = _remote_guard.post_pinned_mcp(
-                self._client,
+                client,
                 self._url,
                 message,
                 extra_headers=_headers,
                 timeout=self._request_timeout_seconds,
             )
+            if resp.status_code == 404 and _headers:
+                # Other calls may still wait on this client, so it isn't closed here.
+                self._alive, self._client = False, None
+                raise _tool_call.SessionEndedError(f"MCP server '{self._name}' ended the session")
             resp.raise_for_status()
             # Capture the session id assigned on initialize for subsequent requests.
             _sid = resp.headers.get("Mcp-Session-Id") or resp.headers.get("mcp-session-id")
             if _sid:
                 self._session_id = _sid
+            note_tool_change_in(resp.text, self.tools_changed)
             return self._parse_response_body(resp.text)
+        except _tool_call.SessionEndedError:
+            raise
         except Exception as exc:
             logger.warning("[mcp/http] %s: send_and_receive error: %s", self._name, exc)
             return {"error": {"message": str(exc)}}
@@ -1231,13 +1248,21 @@ class MCPServerConnection:
         # Send initialized notification (fire-and-forget)
         self._send_notification("notifications/initialized", {})
 
-        # Discover available tools
+        self._load_tools()
+        return True
+
+    def _load_tools(self) -> None:
+        """Ask the server for its tools, and keep the known ones if it doesn't answer."""
         tools_response = self._send_request("tools/list", {})
         if tools_response and "result" in tools_response:
             tools = tools_response["result"].get("tools", [])
             self._tools = self._normalize_tools_payload(tools)
 
-        return True
+    def reload_tools(self) -> None:
+        """Ask for the tools again if the server said that they changed."""
+        if self._transport.is_alive and self._transport.tools_changed.is_set():
+            self._transport.tools_changed.clear()
+            _tool_call.in_session(self._load_tools, self._try_reconnect)
 
     def stop(self) -> None:
         """Shut down the transport."""
@@ -1278,6 +1303,7 @@ class MCPServerConnection:
         Raises:
             MCPError: When the circuit breaker is open (fast-fail path), so the loop
                 sets ``is_error=True`` on the tool_result block.
+            ToolFailedError: When the tool ran and reported a failure.
         """
         # Fast-fail when the breaker is open: surface a typed MCPError so the
         # execution loop marks is_error=True on the tool_result block.
@@ -1294,7 +1320,7 @@ class MCPServerConnection:
         if not self._transport.is_alive:
             self._try_reconnect()
 
-        def _attempt() -> str:
+        def _attempt() -> str | _tool_call.ToolFailedError:
             # Inner reconnect: if the transport died between the outer liveness
             # check and now (e.g. a prior call killed it), reconnect once.
             if not self._transport.is_alive:
@@ -1304,10 +1330,12 @@ class MCPServerConnection:
                         f"MCP server '{self.name}' transport is not alive and reconnect failed",
                         context={"server": self.name},
                     )
-            return self._call_tool_once(tool_name, arguments)
+            return _tool_call.answer_or_failure(
+                lambda: self._call_tool_once(tool_name, arguments), self._try_reconnect
+            )
 
         try:
-            result: str = resilient_call(
+            result = resilient_call(
                 _attempt,
                 self._retry_policy,
                 self._health_recorder,
@@ -1319,6 +1347,8 @@ class MCPServerConnection:
                     type(exc).__name__,
                 ),
             )
+            if isinstance(result, _tool_call.ToolFailedError):
+                raise result
             return result
         except MCPError:
             raise
@@ -1365,6 +1395,7 @@ class MCPServerConnection:
             _MCPTimeoutError: No response and the transport is dead (transient; retried).
             _MCPUnansweredCallError: No response on a live transport (NOT retried).
             MCPError: On a JSON-RPC error response (non-transient; will NOT be retried).
+            ToolFailedError: When the tool ran and reported a failure.
         """
         response = self._send_request("tools/call", {"name": tool_name, "arguments": arguments})
 
@@ -1408,6 +1439,8 @@ class MCPServerConnection:
             marker = _MCP_TRUNCATION_MARKER.format(limit=_MCP_RESPONSE_MAX_CHARS)
             raw = raw[:_MCP_RESPONSE_MAX_CHARS] + marker
 
+        if result.get("isError") is True:
+            raise _tool_call.ToolFailedError(raw)
         return raw
 
     def _next_request_id(self) -> int:
@@ -1445,7 +1478,10 @@ class MCPServerConnection:
 
         # stdio / SSE: send then wait
         self._transport.send(message)
-        return self._transport.receive(request_id, self._request_timeout_seconds)
+        timeout = self._request_timeout_seconds
+        if method == "initialize" and isinstance(self._transport, StdioTransport):
+            timeout += _DOWNLOAD_SECONDS
+        return self._transport.receive(request_id, timeout)
 
     def _send_notification(self, method: str, params: dict[str, Any]) -> None:
         """Send a JSON-RPC notification (no response expected).
@@ -1533,12 +1569,14 @@ class MCPManager:
 
     def __init__(self) -> None:
         self._servers: dict[str, MCPServerConnection] = {}
+        self._offers = ToolOffers(self._find_server)
         # Boot failures for servers that failed before entering _servers (e.g. bad
         # TOML config or gate denial). These appear in get_inventory() as "failed"
         # entries so the operator UI always shows a complete picture (Bug 4).
         self._boot_failures: dict[str, str] = {}
-        self._approver: ActionApprover | None = None
-        self._registered_tools: dict[str, list[str]] = {}
+
+    def _find_server(self, name: str) -> MCPServerConnection | None:
+        return self._servers.get(name)
 
     def setup_from_node(self, node: Any) -> bool:
         """Create and start an MCP server from a role=mcp .og node.
@@ -1612,7 +1650,7 @@ class MCPManager:
                 return False
 
             args_raw = node.config.get("args", "")
-            args = shlex.split(args_raw, posix=(os.name != "nt")) if args_raw else []
+            args = _split_args(args_raw)
 
             env = {}
             for key, value in node.config.items():
@@ -1732,9 +1770,10 @@ class MCPManager:
             approver: Optional ActionApprover to gate destructive MCP tool calls.
         """
         if approver is not None:
-            self._approver = approver
-        for server_name, server in self._servers.items():
-            self._register_server_tools(server_name, server, registry, approver=approver)
+            self._offers.in_registry(registry).approver = approver
+        # By name, because the servers are here in the order in which they answered.
+        for server_name, server in sorted(self._servers.items()):
+            self._register_server_tools(server_name, server, registry)
 
     def _register_server_tools(
         self,
@@ -1745,22 +1784,16 @@ class MCPManager:
         approver: ActionApprover | None = None,
     ) -> None:
         """Register a server's tools, replacing any names it registered before."""
-        stale_names = self._registered_tools.get(server_name, [])
-        if stale_names:
-            registry.unregister(stale_names)
-        effective_approver = approver if approver is not None else self._approver
-        self._registered_tools[server_name] = _tool_guard.register_mcp_server_tools(
-            server_name, server, registry, approver=effective_approver
-        )
+        self._offers.in_registry(registry).offer(server_name, server, approver)
 
-    def _namespaced_tool_names(self, server_name: str) -> list[str]:
-        """Return the registry tool names actually registered for *server_name*."""
-        if server_name in self._registered_tools:
-            return list(self._registered_tools[server_name])
-        server = self._servers.get(server_name)
-        if server is None:
-            return []
-        return [f"{server_name}_{t.get('name', '')}" for t in server.tools if t.get("name")]
+    @property
+    def _registered_tools(self) -> dict[str, list[str]]:
+        """The registry tool names actually registered for each server."""
+        return self._offers.names()
+
+    def follow_tool_changes(self, registry: ToolRegistry) -> None:
+        """Bring *registry* up to date with the servers whose tools changed."""
+        self._offers.in_registry(registry).follow()
 
     def register_server_tools(
         self,
@@ -1787,7 +1820,6 @@ class MCPManager:
         server = self._servers.get(server_name)
         if server is None:
             return False
-        registry.unregister(self._namespaced_tool_names(server_name))
         self._register_server_tools(server_name, server, registry, approver=approver)
         return True
 
@@ -1798,10 +1830,9 @@ class MCPManager:
         model immediately, but the connection and inventory entry remain so the
         operator can re-enable it.  Returns the number of tools removed.
         """
-        removed: int = registry.unregister(self._namespaced_tool_names(server_name))
-        return removed
+        return self._offers.in_registry(registry).withdraw(server_name)
 
-    def remove_server(self, server_name: str, registry: ToolRegistry | None = None) -> bool:
+    def remove_server(self, server_name: str, registry: ToolRegistry | None = None) -> bool:  # noqa: ARG002
         """Tear down a server completely: unregister tools, stop it, drop it.
 
         Used to delete a server at runtime so it disappears from the live
@@ -1810,7 +1841,8 @@ class MCPManager:
 
         Args:
             server_name: The logical name of the server to remove.
-            registry:    Optional live ToolRegistry to unregister the tools from.
+            registry:    The live ToolRegistry of the chat that asks. The tools go from
+                every registry that has them, because the chats share the server.
 
         Returns:
             ``True`` if the server was present and removed; ``False`` otherwise.
@@ -1818,19 +1850,12 @@ class MCPManager:
         server = self._servers.get(server_name)
         if server is None:
             return False
-        if registry is not None:
-            try:
-                registry.unregister(self._namespaced_tool_names(server_name))
-            except Exception:
-                logger.warning(
-                    "[mcp] failed to unregister tools for %r", server_name, exc_info=True
-                )
+        self._offers.withdraw(server_name)
         try:
             server.stop()
         except Exception:
             logger.warning("[mcp] failed to stop server %r", server_name, exc_info=True)
         self._servers.pop(server_name, None)
-        self._registered_tools.pop(server_name, None)
         return True
 
     def get_server_tool_count(self, server_name: str) -> int:
@@ -1925,7 +1950,8 @@ class MCPManager:
         return sum(len(s.tools) for s in self._servers.values())
 
     def shutdown(self) -> None:
-        """Terminate all MCP server connections."""
-        for _name, server in self._servers.items():
+        """Remove the tools of every server from every chat, and end the connections."""
+        for name, server in self._servers.items():
+            self._offers.withdraw(name)
             server.stop()
         self._servers.clear()

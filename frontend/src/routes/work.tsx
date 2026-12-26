@@ -29,6 +29,7 @@ import { loadOperator } from '../lib/data/domains/operator';
 import { useFocusTrap } from '../lib/hooks/useFocusTrap';
 import { Button } from '../components/ui/Button';
 import { PendingCard } from '../components/ui/PendingCard';
+import { NothingHere } from '../features/work/components/NothingHere';
 import { WorkTaskActions } from '../features/work/components/WorkTaskActions';
 import styles from '../features/work/Work.module.css';
 import { statusMeta } from '../lib/ui/status';
@@ -57,7 +58,7 @@ interface WorkItem {
   // task/run
   steps?: RunStep[];
   progress?: number;
-  budget?: number;
+  budget?: Run['budget'];
   spent?: number;
   meta?: string;
   // routine
@@ -570,7 +571,9 @@ function WorkDetail({
                         <span style={{ color: col, display: 'inline-flex' }}>
                           <Icon name={ico} size={15} label={h.ok ? 'Succeeded' : 'Failed'} />
                         </span>
-                        <span style={{ flex: 1, fontSize: '13px' }}>{h.when}</span>
+                        <span style={{ flex: 1, fontSize: '13px', overflowWrap: 'anywhere' }}>
+                          {h.problem ? `${h.when}: ${h.problem}` : h.when}
+                        </span>
                         <span
                           style={{
                             fontSize: '13px',
@@ -578,7 +581,7 @@ function WorkDetail({
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {fmtUSD(h.cost)}
+                          {h.cost === null ? EMPTY_VALUE : fmtUSD(h.cost)}
                         </span>
                       </div>
                     );
@@ -1634,6 +1637,13 @@ export function Work() {
     navigate({ to: '/' });
   };
 
+  // Hachi sets up a routine when you ask for one, so begin the message and keep a draft.
+  const goRoutine = () => {
+    const { composer, setComposer } = useStore.getState();
+    if (!composer.trim()) setComposer('Every weekday at 8:00, ');
+    goChat();
+  };
+
   // build tab definitions
   const tabsDef: { k: string; label: string }[] = [
     { k: 'active', label: 'Active' },
@@ -1671,6 +1681,7 @@ export function Work() {
           budget: r.budget,
           spent: r.spent,
           meta: r.meta,
+          result: r.problem,
         }),
       );
     }
@@ -1773,6 +1784,7 @@ export function Work() {
         return;
       }
       showToast('Run is not in a waiting state, so it cannot wake', 'blocked');
+      void loadWork();
     })();
   };
 
@@ -1986,31 +1998,7 @@ export function Work() {
             {!loadedWork ? (
               <PendingCard label="Loading work…" />
             ) : workEmpty ? (
-              <div
-                style={{
-                  textAlign: 'center',
-                  padding: '48px 0',
-                  color: 'var(--hachi-muted)',
-                  fontSize: '14px',
-                  lineHeight: '22px',
-                }}
-              >
-                Nothing here yet.{' '}
-                <button
-                  onClick={goChat}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--hachi-trust)',
-                    font: '500 14px var(--font-body)',
-                    cursor: 'pointer',
-                    padding: 0,
-                  }}
-                >
-                  Start a task
-                </button>{' '}
-                or set up a routine.
-              </div>
+              <NothingHere onStartTask={goChat} onSetUpRoutine={goRoutine} />
             ) : null}
           </div>
         )}

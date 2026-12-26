@@ -166,7 +166,7 @@ def test_ensure_workspace_heals_legacy_brain(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(ws_mod, "get_hachi_paths", lambda: mock_paths)
     monkeypatch.setattr(ws_mod, "ensure_directories", lambda p: None)
     monkeypatch.setattr(ws_mod, "write_global_config", lambda cfg, paths: None)
-    monkeypatch.setattr(ws_mod, "load_effective_config", lambda paths=None: _FakeConfig())
+    monkeypatch.setattr(ws_mod, "load_usable_config", lambda paths=None: _FakeConfig())
 
     ws_mod.ensure_workspace()
 

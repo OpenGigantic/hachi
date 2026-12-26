@@ -1,8 +1,9 @@
 // T6 / BB-82: Setup wizard key gate, Skip semantics, and openSetup step preservation.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SetupWizard } from './SetupWizard';
+import { applySetup, validateKey } from '../../lib/data/domains/setup';
 import { useStore } from '../../lib/store/store';
 
 vi.mock('../../lib/data/domains/setup', () => ({
@@ -45,6 +46,7 @@ type SetupState = {
   keyAlreadySet: boolean;
   tier: 'lightning' | 'recommended' | 'enhanced' | 'power';
   completed: boolean;
+  savedProvider?: { kind: string; model: string; needsKey: boolean } | null;
 };
 
 function setupAt(overrides: Partial<SetupState> = {}) {
@@ -120,7 +122,50 @@ describe('SetupWizard: key step gate (BB-82)', () => {
   });
 });
 
+describe('SetupWizard: a provider that is already there (BB-621)', () => {
+  const savedProvider = { kind: 'openai-compatible', model: 'mine', needsKey: false };
+  const showKeyStep = (over: Partial<SetupState>) => {
+    setupAt(over);
+    render(<SetupWizard />);
+  };
+
+  it('names the saved provider and says that it stays', () => {
+    showKeyStep({ keyAlreadySet: true, savedProvider });
+    expect(screen.getByText('openai-compatible · mine')).toBeTruthy();
+    expect(screen.queryByText('Anthropic · Claude')).toBeNull();
+    expect(screen.queryByText(/key configured/)).toBeNull();
+    expect(screen.getByText(/Hachi keeps using this provider/)).toBeTruthy();
+  });
+
+  it('says that the key of the saved provider is missing', () => {
+    showKeyStep({ keyAlreadySet: false, savedProvider: { ...savedProvider, needsKey: true } });
+    expect(screen.getByText(/The key of this provider is missing/)).toBeTruthy();
+  });
+
+  it('names Claude once the person types a key for it', () => {
+    showKeyStep({ keyAlreadySet: true, savedProvider, key: 'sk-ant-new' });
+    expect(screen.getByText('Anthropic · Claude')).toBeTruthy();
+  });
+
+  it('forgets the typed key when the setup ends, so the next one starts without it', () => {
+    setupAt({ step: 4, key: 'sk-ant-old' });
+    useStore.getState().setupNext();
+    expect(useStore.getState().setup.key).toBe('');
+  });
+});
+
 // ---- T6 / BB-82: Skip advances a step; Set up later closes ----
+
+describe('SetupWizard: safety level descriptions (BB-372)', () => {
+  it('says that the guarded level is read-only and never asks', () => {
+    setupAt({ step: 2, keyAlreadySet: true });
+    render(<SetupWizard />);
+
+    const guarded = screen.getByRole('radio', { name: /Guarded/ });
+    expect(guarded.textContent).toContain('read-only');
+    expect(guarded.textContent).not.toContain('asks before');
+  });
+});
 
 describe('SetupWizard: Skip and Set-up-later (BB-82)', () => {
   it('Skip button is hidden on KEY_STEP when keyAlreadySet=false', () => {
@@ -230,6 +275,30 @@ describe('SetupWizard: openSetup step preservation (BB-82)', () => {
     expect(useStore.getState().setup.step).toBe(0);
   });
 
+  it('openSetup starts from the safety level in force, not from standard (BB-369)', () => {
+    const { setup } = useStore.getState();
+    useStore.setState({
+      safety: 'guarded',
+      setup: { ...setup, step: 0, completed: false, safety: 'standard' },
+    });
+
+    useStore.getState().openSetup();
+
+    expect(useStore.getState().setup.safety).toBe('guarded');
+  });
+
+  it('openSetup keeps the level already picked in a setup that was left halfway (BB-369)', () => {
+    const { setup } = useStore.getState();
+    useStore.setState({
+      safety: 'open',
+      setup: { ...setup, step: 3, completed: false, safety: 'guarded' },
+    });
+
+    useStore.getState().openSetup();
+
+    expect(useStore.getState().setup.safety).toBe('guarded');
+  });
+
   it('setupNext on the final step sets completed=true', () => {
     useStore.setState({
       setup: {
@@ -249,5 +318,50 @@ describe('SetupWizard: openSetup step preservation (BB-82)', () => {
     useStore.getState().setupNext();
     expect(useStore.getState().setup.completed).toBe(true);
     expect(useStore.getState().setup.open).toBe(false);
+  });
+});
+
+describe('SetupWizard: what was checked and saved (BB-636)', () => {
+  const savedProvider = { kind: 'openai-compatible', model: 'mine', needsKey: false };
+  const button = (name: RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
+
+  /** Type a key in the key step, and check it with this result. */
+  async function check(result: Awaited<ReturnType<typeof validateKey>>, over = {}) {
+    vi.mocked(validateKey).mockResolvedValueOnce(result);
+    setupAt({ key: 'sk-ant-new', ...over });
+    render(<SetupWizard />);
+    fireEvent.click(button(/^validate$/i));
+    await screen.findByText(/^(Refused|Not checked)$/);
+  }
+
+  it('lets a person go on with a key that could not be checked', async () => {
+    await check({ status: 'network-error', message: 'Not checked' });
+    expect(button(/^next$/i).disabled).toBe(false);
+  });
+
+  it('never goes on with a refused key, also when another provider works', async () => {
+    const saved = { keyAlreadySet: true, savedProvider };
+    await check({ status: 'invalid', message: 'Refused' }, saved);
+    expect(button(/^next$/i).disabled).toBe(true);
+  });
+
+  it('forgets the typed key on Skip, which keeps the saved provider', () => {
+    setupAt({ key: 'sk-ant-new', keyAlreadySet: true, savedProvider });
+    render(<SetupWizard />);
+    fireEvent.click(button(/^skip$/i));
+    expect(useStore.getState().setup).toMatchObject({ step: 2, key: '' });
+  });
+
+  it('stays open with the answers until the setup is saved', async () => {
+    vi.mocked(applySetup).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    setupAt({ step: 4, key: 'sk-ant-new' });
+    render(<SetupWizard />);
+
+    fireEvent.click(button(/^finish$/i));
+    await waitFor(() => expect(button(/^finish$/i).disabled).toBe(false));
+    expect(useStore.getState().setup).toMatchObject({ open: true, key: 'sk-ant-new' });
+
+    fireEvent.click(button(/^finish$/i));
+    await waitFor(() => expect(useStore.getState().setup.open).toBe(false));
   });
 });

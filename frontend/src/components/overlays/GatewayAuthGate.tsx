@@ -12,31 +12,55 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import styles from './GatewayAuthGate.module.css';
 
+/** The characters that an HTTP header can carry, without spaces. */
+const TOKEN = /^[!-~]+$/;
+
+export const REFUSED_TOKEN = "Hachi doesn't accept this token. Copy the whole line from the file.";
+
 export interface GatewayAuthGateProps {
   /** Called after the token is stored; defaults to reloading the page. */
   onSignedIn?: () => void;
+  /** Checks the stored token before that, and returns the reason when it can't be used. */
+  checkToken?: () => Promise<string | undefined>;
+}
+
+/** Take the token out of what was pasted, which can be a link that ends in `#token=…`. */
+function readToken(pasted: string): string {
+  const text = pasted.trim();
+  const fragment = text.split('#')[1];
+  return (fragment && new URLSearchParams(fragment).get('token')) || text;
 }
 
 export function GatewayAuthGate({
   onSignedIn = () => window.location.reload(),
+  checkToken,
 }: GatewayAuthGateProps = {}) {
   const authRequired = useSyncExternalStore(subscribeAuthRequired, isAuthRequired);
-  const [token, setToken] = useState('');
+  const [pasted, setPasted] = useState('');
+  const [error, setError] = useState<string>();
+  const [isChecking, setIsChecking] = useState(false);
 
   if (!authRequired) return null;
 
-  const trimmed = token.trim();
+  const token = readToken(pasted);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!trimmed) return;
-    setGatewayToken(trimmed);
+    if (!token || isChecking) return;
+    if (!TOKEN.test(token)) return setError(REFUSED_TOKEN);
+    setGatewayToken(token);
+    if (checkToken) {
+      setIsChecking(true);
+      const problem = await checkToken();
+      setIsChecking(false);
+      if (problem) return setError(problem);
+    }
     onSignedIn();
   }
 
   return (
     <main className={styles.page}>
-      <form className={styles.card} onSubmit={handleSubmit}>
+      <form className={styles.card} onSubmit={(event) => void handleSubmit(event)}>
         <span className={styles.mark}>
           <HachiMark size={40} />
         </span>
@@ -50,14 +74,23 @@ export function GatewayAuthGate({
           label="Gateway token"
           type="password"
           mono
-          value={token}
-          onChange={setToken}
+          value={pasted}
+          onChange={(value) => {
+            setPasted(value);
+            setError(undefined);
+          }}
+          error={error}
+          helperText="This tab keeps it until you close the tab. Another tab asks again."
           placeholder="Paste the token"
           required
         />
-        <Button type="submit" disabled={!trimmed}>
+        <Button type="submit" disabled={!token} loading={isChecking}>
           Sign in
         </Button>
+        <p className={styles.body}>
+          <code>hachi serve</code> also prints the full path, as "Token file". If you set{' '}
+          <code>HACHI_GATEWAY_API_TOKEN</code> yourself, use that value.
+        </p>
       </form>
     </main>
   );

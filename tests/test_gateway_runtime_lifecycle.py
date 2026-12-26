@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
+from hachi.cli.gateway_runtime._requests import _Request
 from hachi.gateway.control_plane import GatewayProtocolError
 
 
@@ -212,7 +213,7 @@ def test_reload_agents_returns_promptly_and_defers_old_agent_shutdown() -> None:
     _register(runtime, "reload-A", old_agent)
     old_session_lock = runtime._chat_locks["reload-A"]
 
-    def _boot_fresh(_session_id: str) -> MagicMock:
+    def _boot_fresh(_session_id: str, _saved_id: str) -> MagicMock:
         fresh_agent_booted.set()
         return fresh_agent
 
@@ -501,3 +502,23 @@ def test_close_connection_swallows_and_logs_shutdown_failure() -> None:
 
     assert agent.shutdown.call_count == 1
     assert "shutdown-failure" not in runtime._agents
+
+
+def test_a_shutdown_stops_every_turn_before_it_waits_for_one() -> None:
+    """BB-560: a turn can take 12 seconds to end, so with some sessions the waits added up."""
+    runtime = _InProcessGatewayRuntime()
+    agents = {name: MagicMock() for name in ("chat-A", "chat-B", "request-A", "request-B")}
+    told: set[str] = set()
+    told_before_an_end: list[set[str]] = []
+    for name, agent in agents.items():
+        agent.end_turns.side_effect = lambda name=name: told.add(name)
+        agent.shutdown.side_effect = lambda: told_before_an_end.append(set(told))
+        agent._session_id = None
+        if name.startswith("chat"):
+            _register(runtime, name, agent)
+        else:
+            runtime._requests[name] = _Request(agent)
+
+    runtime.shutdown()
+
+    assert told_before_an_end == [set(agents)] * 4

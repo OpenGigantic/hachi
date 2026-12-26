@@ -12,12 +12,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.config import (
+    default_config,
     ensure_directories,
     get_hachi_paths,
-    load_effective_config,
+    load_usable_config,
+    lock_settings,
+    permissions_in_force,
+    save_permission_tier,
     write_global_config,
 )
-from hachi.core.security import generate_permissions_og, permissions_hint
+from hachi.core.security import TIER_DESCRIPTIONS, is_read_only, permissions_hint
 from hachi.core.skills import install_core_skill_packs, install_skill_pack
 
 if TYPE_CHECKING:
@@ -143,9 +147,12 @@ def ensure_workspace() -> None:
     secondary_brain = skills_dir / "brain.og"
     _heal_legacy_brand(secondary_brain, bundled_default)
 
-    # Create canonical TOML config if it doesn't exist
+    # Create canonical TOML config if it doesn't exist. Environment variables apply on
+    # every load, so the file holds only defaults, and no provider until one is chosen.
     if not paths.global_config_toml.exists():
-        write_global_config(load_effective_config(paths=paths), paths=paths)
+        with lock_settings(paths):
+            if not paths.global_config_toml.exists():  # Another program may have been first.
+                write_global_config(default_config(), paths=paths)
 
 
 # ==========================================
@@ -154,12 +161,13 @@ def ensure_workspace() -> None:
 
 
 def load_config() -> dict[str, Any]:
-    """Load the effective Hachi configuration.
+    """Load the settings for a new session, with the defaults for what no source sets.
 
-    Falls back to defaults if not found.
+    Raises:
+        SettingsFileError: If Hachi can't use the settings file.
     """
     ensure_workspace()
-    return load_effective_config().model_dump(mode="python", exclude_none=True)
+    return load_usable_config(get_hachi_paths()).model_dump(mode="python", exclude_none=True)
 
 
 def install_optional_skill_pack(pack_id: str) -> list[Path]:
@@ -255,25 +263,25 @@ TIER_INFO = {
     "sandbox": {
         "emoji": "[yellow]Sandbox[/yellow]",
         "label": "Sandbox",
-        "description": "Desktop only, no terminal commands",
+        "description": TIER_DESCRIPTIONS["sandbox"].summary,
         "audience": "trying things out safely",
     },
     "guided": {
         "emoji": "[green]Guided[/green]",
         "label": "Guided",
-        "description": "Choose folders + safe terminal commands",
+        "description": TIER_DESCRIPTIONS["guided"].summary,
         "audience": "everyday personal use",
     },
     "unrestricted": {
         "emoji": "[red]Unrestricted[/red]",
         "label": "Unrestricted",
-        "description": "Full filesystem + full terminal access",
+        "description": TIER_DESCRIPTIONS["unrestricted"].summary,
         "audience": "developers and power users",
     },
 }
 
 
-def run_permissions_wizard(console: Console) -> str:
+def run_permissions_wizard(console: Console, *, from_scratch: bool = False) -> str:
     """Interactive first-run wizard that generates device-permissions.og.
 
     Presents the user with 3 tier choices, optionally asks for custom paths
@@ -281,9 +289,15 @@ def run_permissions_wizard(console: Console) -> str:
 
     Args:
         console: A rich.console.Console instance for rendering.
+        from_scratch: Whether to drop the folders and rules of the current file. It stays
+            as it is until the new one is saved.
 
     Returns:
         The tier that was selected ('sandbox', 'guided', 'unrestricted').
+
+    Raises:
+        SettingsFileError: If settings.toml can't be read. Nothing is saved then.
+        GrantError: If the permissions file can't be changed. Nothing is saved then.
     """
     from rich.panel import Panel
     from rich.prompt import Prompt
@@ -359,13 +373,10 @@ def run_permissions_wizard(console: Console) -> str:
         if path_input.strip().lower() != "default":
             custom_paths = [p.strip() for p in path_input.split(",") if p.strip()]
 
-    # Generate and write the file
-    content = generate_permissions_og(tier, custom_paths)
     permissions_file = get_permissions_file()
-    permissions_file.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(permissions_file, "w", encoding="utf-8") as f:
-        f.write(content)
+    save_permission_tier(
+        tier, custom_paths, permissions_file=permissions_file, from_scratch=from_scratch
+    )
 
     # Confirmation
     info = TIER_INFO[tier]
@@ -408,18 +419,16 @@ def show_current_permissions(console: Console) -> None:
     from rich.panel import Panel
     from rich.table import Table
 
-    from hachi.core.security import PermissionGate
-
     permissions_file = get_permissions_file()
 
-    if not permissions_file.exists():
+    permissions = permissions_in_force(permissions_file)
+    if permissions.is_unset:
         console.print(
-            "[yellow]No device-permissions.og found. Run 'hachi run' to set up "
-            "permissions.[/yellow]"
+            "[yellow]No device-permissions.og found, so Hachi uses the sandbox tier. "
+            "Run 'hachi run' to set up permissions.[/yellow]"
         )
         return
-
-    gate = PermissionGate(permissions_file)
+    gate = permissions.gate
 
     # Build info table
     table = Table(show_header=False, box=None, padding=(0, 2))
@@ -446,7 +455,9 @@ def show_current_permissions(console: Console) -> None:
 
     # Terminal
     if gate._term.enabled:
-        if gate._term.allow_all:
+        if is_read_only(gate.tier):
+            table.add_row("Terminal", "[green]Reading commands only[/green]")
+        elif gate._term.allow_all:
             table.add_row("Terminal", "[green]Full Access[/green]")
         else:
             cmd_count = len(gate._term.allowed_commands)
@@ -457,7 +468,9 @@ def show_current_permissions(console: Console) -> None:
     # MCP
     table.add_row(
         "MCP Filesystem",
-        "[green]Enabled[/green]" if gate.is_mcp_filesystem_enabled() else "[red]Disabled[/red]",
+        "[green]Enabled[/green]"
+        if gate.is_mcp_filesystem_enabled() and not is_read_only(gate.tier)
+        else "[red]Disabled[/red]",
     )
 
     console.print()
@@ -470,3 +483,5 @@ def show_current_permissions(console: Console) -> None:
             padding=(1, 1),
         )
     )
+    if permissions.notice:
+        console.print(permissions.notice, style="yellow", markup=False)

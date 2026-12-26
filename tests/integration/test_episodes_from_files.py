@@ -23,6 +23,7 @@ class _RecordingLoop:
         self.base_system_prompt = "base"
         self.reply = reply
         self.recalled: list[str | None] = []
+        self.last_tool_calls: list[str] = []  # an answer is kept only when its tools are known
 
     def add_user_message(self, _text: str) -> None:
         return None

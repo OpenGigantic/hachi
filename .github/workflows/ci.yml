@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Fail when uv.lock doesn't match pyproject.toml, instead of resolving new versions that
+  # nobody reviewed and the dependency scan would never see.
+  UV_LOCKED: "1"
+
 jobs:
   # The full Python suite on Linux, with the coverage floor from pyproject.toml.
   # CI has no model provider key, so it catches bugs that a developer machine with a
@@ -17,6 +22,7 @@ jobs:
   # stays removed; preflight runs the benchmark as an advisory step.
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,8 +41,9 @@ jobs:
       - name: Run tests with coverage
         env:
           HACHI_QA_METRICS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '0' }}
-        run: uv run pytest -q -n auto --maxprocesses=6 --cov --cov-report=term:skip-covered
+        run: uv run pytest -q -rs -n auto --maxprocesses=6 --cov --cov-report=term:skip-covered
 
+      # qa-dashboard.yml publishes this report after the whole run passes.
       - name: Upload QA report
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
@@ -46,43 +53,65 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The sqlite memory backend loads sqlite-vec as a SQLite extension, which some Python
-  # builds don't allow (ADR-0009). The python.org build for macOS is one, so this job
-  # uses the Python that uv installs, checks that it loads extensions, and runs the
-  # backend's tests on each platform Hachi supports, including the one that downloads
-  # the embedding models and compares their vectors.
-  sqlite-vec:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # The tests that need an optional extra. The `test` job installs only `dev`, so every
+  # test of tracing, presentations, and document parsing skips there, and so does the test
+  # that drives a real browser.
+  optional-extras:
+    # The pinned Playwright can't install a browser on Ubuntu 26.04, which is ubuntu-latest.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
-      UV_PYTHON_PREFERENCE: only-managed
+      # The tests replace HOME, where Playwright looks for its browsers by default.
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
-      - name: Install Python 3.11 with uv
-        run: uv python install 3.11
+      - name: Sync dependencies with every extra
+        run: uv sync --all-extras
 
-      - name: Sync dependencies
-        run: uv sync --extra dev --python 3.11
+      # Without this check, a package missing from an extra would only skip its tests.
+      - name: Check that every extra imports
+        run: >-
+          uv run python -c "import docx, openpyxl, playwright, pptx, pypdf, tavily,
+          opentelemetry.exporter.otlp.proto.http, opentelemetry.sdk"
 
-      - name: Check that SQLite can load extensions
-        run: uv run python -c "import sqlite3; assert hasattr(sqlite3.Connection, 'enable_load_extension'), 'this Python cannot load SQLite extensions'"
+      - name: Install the browser
+        run: uv run playwright install --with-deps --only-shell chromium
+
+      - name: Run the tests that need an extra
+        run: >-
+          uv run pytest -q -rs
+          tests/test_obs_*.py
+          tests/test_tracing.py
+          tests/test_presentation_tools.py
+          tests/test_browser_tools.py
+          tests/test_file_platform.py
+          tests/test_search_platform.py
+          tests/unit/core/storage/test_document_extraction.py
+
+  # macOS runs in macos.yml, because GitHub often has no macOS machine free.
+  sqlite-vec:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Run the sqlite memory backend tests
-        env:
-          HACHI_TEST_DOWNLOADS: "1"
-        run: >-
-          uv run python -m pytest -q
-          tests/unit/core/test_memory_vectors.py
-          tests/unit/core/test_memory_provider.py
-          tests/integration/test_sqlite_memory_session.py
+        uses: ./.github/actions/sqlite-vec-tests
 
   # The first commands in a clean home must stay local, readable, and free of
   # surprise downloads. This runs the real CLI process on every supported OS.
@@ -112,6 +141,7 @@ jobs:
 
   security:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Hachi's security-audit runs two kinds of check:
     #   (a) Source checks: is the code and committed config sound? (embedded
     #       secrets, unrestricted permission tier, terminal allow-all, capability
@@ -175,10 +205,14 @@ jobs:
 
       # ---------------------------------------------------------------------------
       # Dependency CVE scan
+      # Reads every package in uv.lock: all extras and all platforms. Scanning the
+      # installed environment missed the extras this job doesn't install, and 37 pypdf
+      # advisories with them, and it can't see packages that only Windows installs.
       # On PRs this is a hard gate: no new high-severity CVEs may land.
       # On push to main it is advisory (continue-on-error), because upstream CVEs
       # in transitive deps can appear at any time and are outside our control. The
-      # finding still shows in the job log for triage.
+      # run then shows a warning, and the job log lists the findings for triage.
+      # The frontend-contract job scans the npm packages the web UI ships.
       # A known CVE that is being fixed (bump PR open) may be suppressed here with
       # --ignore-vuln <ID> and a comment saying why. Don't add an ignore without a
       # tracking issue.
@@ -187,14 +221,17 @@ jobs:
       #   cryptography 49.0.0 -> 50.0.2  (CVE-2026-69247); floor raised >=50.0.0
       #   starlette    >=1.2.3 -> >=1.3.1 (CVE-2026-54282/54283 floors)
       # ---------------------------------------------------------------------------
-      - name: Dependency CVE scan, pip-audit (advisory on main)
+      - name: List every locked dependency
         run: |
-          uv run pip-audit --skip-editable \
-            --ignore-vuln PYSEC-2026-3721 \
+          mkdir -p "$RUNNER_TEMP/audit"
+          uv export --quiet --all-extras --no-emit-project --format pylock.toml \
+            --output-file "$RUNNER_TEMP/audit/pylock.toml"
+
+      - name: Dependency CVE scan, pip-audit (advisory on main)
+        id: pip-audit
+        run: |
+          uv run pip-audit --locked "$RUNNER_TEMP/audit" \
             --ignore-vuln CVE-2026-137940
-        # PYSEC-2026-3721 is in `pip` itself: the installer in the audit venv,
-          # not a runtime dependency of hachi-og and not shipped to users.
-          # Nothing a user installs is affected; upgrading it is a CI-image chore.
         # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, moderate) is fixed upstream but
         # unreleased: Pillow 13.0.0 is the newest release on PyPI, and the fix
         # merged on 2026-11-27 after it. Drop this ignore once a fixed release
@@ -204,6 +241,10 @@ jobs:
         # path is never reached.
         continue-on-error: ${{ github.event_name != 'pull_request' }}
 
+      - name: Warn when the scan found something
+        if: steps.pip-audit.outcome == 'failure'
+        run: echo "::warning title=Dependency scan did not pass::pip-audit reported a problem with the locked Python packages. Its step in the security job lists the details."
+
       # ---------------------------------------------------------------------------
       # SAST: bandit
       # -ll means medium severity and above. Low-severity findings are noisy and
@@ -211,15 +252,20 @@ jobs:
       # Existing # noqa: BXXX and # nosec suppressions in src/ are respected.
       # Don't add bulk suppressions; fix or accept each finding on its own.
       # ---------------------------------------------------------------------------
-      - name: SAST, bandit (medium+ severity)
+      - name: SAST, bandit (medium+ severity, advisory)
         run: uv run bandit -r src -ll --exit-zero
-        # --exit-zero: the current bandit findings are all medium (0 high) and
-        # already existed in src/. The job shows the report but doesn't block until
-        # each finding is triaged. Drop --exit-zero once the medium findings in src/
+        # --exit-zero: the current bandit findings are all medium and already existed in
+        # src/. The step shows the report but doesn't block until each finding is
+        # triaged. Drop --exit-zero, and the step below, once the medium findings in src/
         # are resolved.
+
+      # src/ has no high-severity finding, so a new one blocks.
+      - name: SAST, bandit (high severity, blocking)
+        run: uv run bandit -r src -lll
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -245,19 +291,18 @@ jobs:
       # errors (483 across 64 files when this was set up: chromadb typing issues in
       # memory_vault.py, missing annotations in og_engine/engine.py, and
       # community_packs.py). Blocking on them would turn main red for unrelated debt.
-      # The scoped strict gate (mypy-strict-gate.ini) blocks on PRs and covers the
+      # The scoped strict gate (mypy-strict-gate.ini) blocks and covers the
       # files that are already clean. This full-tree check is advisory on main and
       # on PRs, and records the error count over time.
       - name: Type check, full tree (advisory)
         run: uv run mypy src --ignore-missing-imports
         continue-on-error: true
 
-      # Scoped strict gate: runs on PRs only, where it blocks.
+      # Scoped strict gate: blocks on every push and PR.
       # Covers the core/og_engine/gateway files listed in mypy-strict-gate.ini,
-      # which are already type-clean. A PR that adds an error in them fails CI.
-      - name: Type check, strict gate on clean files (blocking on PRs)
+      # which are already type-clean. A change that adds an error in them fails CI.
+      - name: Type check, strict gate on clean files (blocking)
         run: uv run python -m mypy --config-file mypy-strict-gate.ini
-        if: github.event_name == 'pull_request'
 
       # -----------------------------------------------------------------------
       # Architecture and code-health checks. Mirrors scripts/preflight.py.
@@ -305,6 +350,7 @@ jobs:
 
   skill-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -329,6 +375,7 @@ jobs:
     # LLM (deterministic, no API key needed), and fails if any case regresses. `hachi eval run` exits non-zero on any case failure, so this
     # job blocks merges that break the loop's control-flow contracts.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -349,6 +396,7 @@ jobs:
 
   frontend-contract:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -377,6 +425,17 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
 
+      # Only the packages the web UI ships. The build and test tools are left out.
+      # Blocks on PRs and warns on main, like the Python scan in the security job.
+      - name: Dependency CVE scan, npm audit (advisory on main)
+        id: npm-audit
+        run: npm audit --prefix frontend --omit=dev
+        continue-on-error: ${{ github.event_name != 'pull_request' }}
+
+      - name: Warn when the scan found something
+        if: steps.npm-audit.outcome == 'failure'
+        run: echo "::warning title=Dependency scan did not pass::npm audit reported a problem with the packages the web UI ships. Its step in the frontend-contract job lists the details."
+
       - name: Export OpenAPI schema
         run: uv run hachi gateway-openapi --output openapi/hachi-openapi.json
 
@@ -398,12 +457,32 @@ jobs:
         if: github.event_name == 'pull_request'
         run: uv run python scripts/check_standard.py --base HEAD^1 --part frontend
 
+  # Installs Hachi as a person does, with the newest dependencies that it allows. The
+  # required gate leaves it out, because another project's release can break it. Then every
+  # new installation is broken too, so fix it at once (BB-405).
+  installed-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Build the wheel
+        run: uv build --wheel
+
+      - name: Hold a conversation with the installed wheel
+        run: uv run --no-project --isolated --with dist/*.whl python scripts/smoke_installed.py
+
   docker-smoke:
     # Checks the Docker self-host recipe: the compose file must be valid and both images
     # must build. The earlier test only checked strings, and stayed green over a missing
     # frontend/Dockerfile and unwritable /root volumes. ubuntu-latest ships Docker and
     # compose v2.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -416,8 +495,20 @@ jobs:
       - name: Validate compose config
         run: docker compose config
 
+      # Docker Hub sometimes refuses the runner's sign-in (401 or 429) before the build
+      # starts. Only that error is retried; any other build error fails at once.
       - name: Build images (backend + frontend)
-        run: docker compose build
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/docker-build.log"
+          for wait in 30 90 0; do
+            if docker compose build 2>&1 | tee "$log"; then exit 0; fi
+            if ! grep -qE 'failed to (authorize|fetch oauth token)' "$log"; then exit 1; fi
+            echo "Docker Hub refused the sign-in."
+            sleep "$wait"
+          done
+          echo "::error title=Docker Hub unavailable::Docker Hub refused the sign-in three times, so the images were not built. Hachi is not the cause. Re-run this job later."
+          exit 1
 
   quality-gate:
     # Configure this stable aggregate check as the required CI status for main.
@@ -427,6 +518,7 @@ jobs:
     if: always()
     needs:
       - test
+      - optional-extras
       - sqlite-vec
       - first-run-smoke
       - security
@@ -436,11 +528,13 @@ jobs:
       - frontend-contract
       - docker-smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require every quality job to pass
         if: >-
           ${{
             needs.test.result != 'success' ||
+            needs.optional-extras.result != 'success' ||
             needs.sqlite-vec.result != 'success' ||
             needs.first-run-smoke.result != 'success' ||
             needs.security.result != 'success' ||
@@ -456,6 +550,7 @@ jobs:
         if: >-
           ${{
             needs.test.result == 'success' &&
+            needs.optional-extras.result == 'success' &&
             needs.sqlite-vec.result == 'success' &&
             needs.first-run-smoke.result == 'success' &&
             needs.security.result == 'success' &&
@@ -466,48 +561,3 @@ jobs:
             needs.docker-smoke.result == 'success'
           }}
         run: echo "All required CI jobs passed."
-
-  qa-dashboard:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs:
-      - test
-      - sqlite-vec
-      - security
-      - lint
-      - skill-lint
-      - eval
-      - frontend-contract
-      - docker-smoke
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      id-token: write
-      pages: write
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download QA report
-        uses: actions/download-artifact@v4
-        with:
-          name: qa-dashboard-report
-          path: report
-
-      - name: Build the dashboard page
-        run: python scripts/build_qa_dashboard.py --report-dir report --output-dir site
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4

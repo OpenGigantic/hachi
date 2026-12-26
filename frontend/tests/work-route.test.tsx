@@ -56,6 +56,25 @@ it('keeps an available tab selected after you turn off operator view on Activity
   expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('work-tab-active');
 });
 
+describe('Work: an empty Routines tab (BB-451)', () => {
+  function showNoRoutines(composer: string) {
+    const loaded = { ...useStore.getState().loaded, work: true };
+    useStore.setState({ workFilter: 'routines', routines: [], loaded, composer });
+    render(<Work />);
+    fireEvent.click(screen.getByRole('button', { name: 'set up a routine' }));
+  }
+
+  it('starts the message that sets up a routine, for you to finish', () => {
+    showNoRoutines('');
+    expect(useStore.getState().composer).toBe('Every weekday at 8:00, ');
+  });
+
+  it('keeps a message that you have begun', () => {
+    showNoRoutines('Half a thought');
+    expect(useStore.getState().composer).toBe('Half a thought');
+  });
+});
+
 describe('Work: Spend tab text (BB-276, BB-286)', () => {
   function showSpend() {
     useStore.setState({ workFilter: 'spend', spendTurns, spendTidies, spendModels });
@@ -94,4 +113,33 @@ describe('Work: task rows on a phone (BB-279)', () => {
       expect(title?.getAttribute('style')).toContain('var(--hachi-work-title-basis, 0%)');
     }
   });
+});
+
+it('says why a run of a routine did not complete, and what it cost if that is known (BB-410)', () => {
+  const problem = 'send_email: It sends data out.';
+  const routine = {
+    id: 1,
+    title: 'Morning briefing',
+    schedule: 'every day at 08:00',
+    next: 'in 3h',
+    cost: 0,
+    paused: false,
+    runHistory: [
+      { when: '2h ago', cost: null, ok: false, problem },
+      { when: 'Tue 08:00', cost: 0.25, ok: true },
+    ],
+  };
+  useStore.setState({
+    routines: [routine],
+    workFilter: 'routines',
+    selectedWork: null,
+    loaded: { ...useStore.getState().loaded, work: true },
+  });
+  render(<Work />);
+  fireEvent.click(screen.getByText('Morning briefing'));
+
+  expect(screen.getByText(`2h ago: ${problem}`)).toBeTruthy();
+  expect(screen.getByRole('img', { name: 'Failed' })).toBeTruthy();
+  expect(screen.getByText('Tue 08:00')).toBeTruthy();
+  expect(screen.getByText('$0.25')).toBeTruthy();
 });

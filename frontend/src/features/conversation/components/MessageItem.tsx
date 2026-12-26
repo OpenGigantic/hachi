@@ -23,7 +23,7 @@ interface MessageItemProps {
   isLast: boolean;
   isStreaming: boolean;
   operator: boolean;
-  onRetry?: () => void;
+  onRetry?: (messageId: number) => void;
   /** Set when you can edit this message; called with the edited text. */
   onEdit?: (messageId: number, text: string) => void;
 }
@@ -65,7 +65,6 @@ const ERROR_TEXTS = new Set([
 
 export const MessageItem = memo(function MessageItem({
   msg,
-  isLast,
   isStreaming,
   operator,
   onRetry,
@@ -84,7 +83,7 @@ export const MessageItem = memo(function MessageItem({
   }, [editing]);
   const isYou = msg.role === 'you';
   const isHachi = msg.role === 'hachi';
-  const showCursor = isStreaming && isHachi && isLast;
+  const showCursor = isStreaming && isHachi;
   // Structural error flag takes precedence; fall back to text match for old persisted messages.
   // Also match the wording used before the style cleanup, for chat errors saved earlier.
   const isError = isHachi && !isStreaming && (msg.error === true || ERROR_TEXTS.has(msg.text));
@@ -154,6 +153,9 @@ export const MessageItem = memo(function MessageItem({
 
   if (isHachi) {
     const hasRoutine = !!msg.routine?.title;
+    // A turn can fail after Hachi has written something, which is still an answer.
+    const reason = isError ? (msg.replyTurn?.notice ?? '') : '';
+    const answer = reason ? msg.text.slice(0, -reason.length).trimEnd() : msg.text;
 
     return (
       <div className={styles.hachiMessage}>
@@ -166,11 +168,12 @@ export const MessageItem = memo(function MessageItem({
         <div className={styles.body}>
           {/* text + blinking cursor */}
           <div
-            className={[styles.text, isError ? styles.textError : styles.textNormal]
+            className={[styles.text, isError && !reason ? styles.textError : styles.textNormal]
               .filter(Boolean)
               .join(' ')}
           >
-            <Markdown text={msg.text} isStreaming={showCursor} />
+            {(answer || !reason) && <Markdown text={answer} isStreaming={showCursor} />}
+            {reason && <p className={styles.reason}>{reason}</p>}
             {showCursor && <StreamingCursor />}
           </div>
 
@@ -193,7 +196,7 @@ export const MessageItem = memo(function MessageItem({
 
           {/* retry button on error */}
           {isError && onRetry && (
-            <button type="button" className={styles.retryButton} onClick={onRetry}>
+            <button type="button" className={styles.retryButton} onClick={() => onRetry(msg.id)}>
               <Icon name="repeat" size={13} />
               Retry
             </button>

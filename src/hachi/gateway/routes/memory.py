@@ -2,18 +2,34 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, Query, params
+from fastapi import APIRouter, Query, Request, params
 
+from hachi.core.runtime.forgetting import (
+    SourceMessage,
+    erase_forgotten,
+    find_sources,
+    open_stores,
+    read_forgotten,
+)
 from hachi.gateway.control_plane import GatewayControlPlane
-from hachi.gateway.schemas.memory import MemoryFactAddRequest
+from hachi.gateway.schemas.memory import (
+    ErasedMessages,
+    MemoryFactAddRequest,
+    SourceMessageItem,
+    SourceMessageList,
+)
+from hachi.gateway.session_view import SessionView
 
 
 def build_memory_router(
-    control_plane: GatewayControlPlane, protected_dependencies: Sequence[params.Depends]
+    control_plane: GatewayControlPlane,
+    require_auth: Callable[[Request], str | None],
+    protected_dependencies: Sequence[params.Depends],
+    check_session_ownership: Callable[[str, str | None], None],
 ) -> APIRouter:
     """Build the memory router, with its handlers bound to what create_gateway_app passes in."""
     memory_router = APIRouter(
@@ -47,13 +63,93 @@ def build_memory_router(
         )
 
     @memory_router.delete("/facts/{fact_id:path}")
-    async def delete_memory_fact(fact_id: str) -> Any:
-        """Delete a fact from long-term memory by its id.
+    async def delete_memory_fact(
+        fact_id: str, request: Request, *, erase_messages: bool = False
+    ) -> Any:
+        """Forget a fact, and stop using the messages that taught it.
 
-        Returns: ``{"ok": true}``
+        Args:
+            fact_id: The fact's id.
+            request: The request, for the caller's token.
+            erase_messages: Also erase the text of those messages and of their answers. All
+                of them must be in conversations that the caller may use.
+
+        Returns: ``{"ok": true, "kept_messages": 1}``, where the second is how many of those
+        messages still have their text.
         """
-        return await anyio.to_thread.run_sync(
-            lambda: control_plane.delete_memory_fact(fact_id=fact_id)
-        )
+        caller_hash = require_auth(request)
 
+        def _forget() -> dict[str, Any]:
+            if erase_messages:
+                with open_stores() as stores:
+                    found = find_sources(stores, fact_id)
+                for source in found:
+                    view = SessionView(control_plane, source.session_id, caller_hash)
+                    check_session_ownership(view.target(), caller_hash)
+            return dict(control_plane.delete_memory_fact(fact_id, erase_messages=erase_messages))
+
+        return await anyio.to_thread.run_sync(_forget)
+
+    _add_message_routes(memory_router, control_plane, require_auth)
     return memory_router
+
+
+def _add_message_routes(
+    memory_router: APIRouter,
+    control_plane: GatewayControlPlane,
+    require_auth: Callable[[Request], str | None],
+) -> None:
+    """Add the routes for the messages behind facts, and those that Hachi no longer uses."""
+
+    def _show(messages: list[SourceMessage], caller_hash: str | None) -> SourceMessageList:
+        items = []
+        for message in messages:
+            view = SessionView(control_plane, message.session_id, caller_hash)
+            text = message.text if view.may_read() else None
+            items.append(
+                SourceMessageItem(session_id=message.session_id, said_at=message.said_at, text=text)
+            )
+        return SourceMessageList(items=items)
+
+    @memory_router.get("/facts/{fact_id:path}/sources")
+    async def get_fact_sources(fact_id: str, request: Request) -> SourceMessageList:
+        """Return the messages that taught Hachi a fact, oldest first.
+
+        The list is empty when that isn't known, as for a fact that a person added here. The
+        text of a message in another caller's conversation is null.
+        """
+        caller_hash = require_auth(request)
+
+        def _read() -> SourceMessageList:
+            with open_stores() as stores:
+                return _show(find_sources(stores, fact_id), caller_hash)
+
+        return await anyio.to_thread.run_sync(_read)
+
+    @memory_router.get("/forgotten")
+    async def get_forgotten_messages(request: Request) -> SourceMessageList:
+        """Return the messages that Hachi no longer uses but whose text is still there."""
+        caller_hash = require_auth(request)
+
+        def _read() -> SourceMessageList:
+            with open_stores() as stores:
+                return _show(read_forgotten(stores), caller_hash)
+
+        return await anyio.to_thread.run_sync(_read)
+
+    @memory_router.delete("/forgotten")
+    async def erase_forgotten_messages(request: Request) -> ErasedMessages:
+        """Erase the text of those messages and of the answers to them, for good.
+
+        Messages in another caller's conversations stay.
+        """
+        caller_hash = require_auth(request)
+
+        def _may_erase_in(session_id: str) -> bool:
+            return SessionView(control_plane, session_id, caller_hash).may_read()
+
+        def _erase() -> ErasedMessages:
+            with open_stores() as stores:
+                return ErasedMessages(erased=erase_forgotten(stores, _may_erase_in))
+
+        return await anyio.to_thread.run_sync(_erase)

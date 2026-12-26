@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
+from rich.markup import escape
+
+if TYPE_CHECKING:
+    from hachi.og_engine.engine import SkillEngine
 
 console = Console()
 
@@ -111,13 +116,17 @@ def skill_import(
     )
 
 
+def load_library() -> SkillEngine:
+    """Load the skills that a session has, which include the bundled ones."""
+    from hachi.gateway.skill_library import load_skill_library
+    from hachi.gateway.workspace import get_skills_dir
+
+    return load_skill_library(get_skills_dir())
+
+
 def skill_list() -> None:
     """List all loaded .og skills (name, role, keywords)."""
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
-
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine = load_library()
     skills = engine.list_all_skills()
     if not skills:
         console.print("[dim]No skills loaded.[/dim]")
@@ -125,7 +134,8 @@ def skill_list() -> None:
     for item in sorted(skills, key=lambda s: s["name"]):
         keywords = item.get("keywords", "")
         console.print(
-            f"[bold]{item['name']}[/bold] [dim][{item.get('role', 'skill')}][/dim]  {keywords}"
+            f"[bold]{item['name']}[/bold] "
+            f"[dim]{escape('[' + item.get('role', 'skill') + ']')}[/dim]  {keywords}"
         )
     console.print(f"\n[bold]{len(skills)} skill(s) loaded.[/bold]")
 
@@ -135,11 +145,7 @@ def skill_export(
     output: str | None = typer.Option(None, "--output", "-o", help="Write to a file vs stdout."),
 ) -> None:
     """Export a loaded skill back to .og text."""
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
-
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine = load_library()
     text = engine.export_skill(name)
     if text is None:
         console.print(f"[red]Skill not found:[/red] {name} [dim](see `hachi skill list`)[/dim]")
@@ -156,11 +162,7 @@ def skill_deps(
     as_json: bool = typer.Option(False, "--json", help="Emit the dependency report as JSON."),
 ) -> None:
     """Resolve a skill's transitive `requires` dependency chain (load these first)."""
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
-
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine = load_library()
     result = engine.get_dependency_chain(name)
     if result is None:
         console.print(f"[red]Skill not found:[/red] {name} [dim](see `hachi skill list`)[/dim]")
@@ -189,11 +191,7 @@ def skill_show(
     their token cost (the .og 3-pass model), which is why selective loading saves
     tokens.
     """
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
-
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine = load_library()
 
     node = engine.get_node(name)
     if node is None:
@@ -251,11 +249,7 @@ def skill_search(
     This is the agent's first step, before peek and load, and shows the .og index
     doing O(1) routing.
     """
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
-
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine = load_library()
     matches = sorted(engine.search(query), key=lambda m: m["name"])
 
     if as_json:
@@ -283,11 +277,7 @@ def skill_changelog(
     This is the .og delta load: check what changed (a few tokens) without
     re-reading the heavy content.
     """
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
-
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine = load_library()
     result = engine.get_node_changelog(name)
     if result is None:
         console.print(f"[red]Skill not found:[/red] {name} [dim](see `hachi skill list`)[/dim]")

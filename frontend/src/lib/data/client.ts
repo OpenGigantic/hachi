@@ -36,6 +36,10 @@ export const USE_MOCKS: boolean = String(env.VITE_HACHI_USE_MOCKS).toLowerCase()
 /** Optional bearer token for direct (non-proxied) mode. Dev proxy injects its own. */
 const DIRECT_TOKEN: string | undefined = env.VITE_HACHI_TOKEN || undefined;
 
+const HEALTH_PATH = '/health';
+/** The routes that the UI calls without needing a token. */
+const PUBLIC_PATHS = [HEALTH_PATH, '/status'];
+
 /** sessionStorage key for the token `hachi serve` handed to the page. */
 const TOKEN_STORAGE_KEY = 'hachi.gatewayToken';
 
@@ -90,8 +94,26 @@ export function watchTokenFromUrlHash(): () => void {
   return () => window.removeEventListener('hashchange', captureTokenFromUrlHash);
 }
 
-/** True once the gateway has rejected this tab's bearer token. */
-let _authRequired = false;
+/**
+ * Check this tab's token with the gateway, and forget it unless the gateway accepts it.
+ *
+ * Throws the ApiError of the answer when it doesn't, and another error when the browser
+ * keeps no token for the page.
+ */
+export async function checkGatewayToken(): Promise<void> {
+  if (!storedToken()) throw new Error('The browser stores nothing for this page.');
+  try {
+    await request('GET', '/capabilities');
+  } catch (err) {
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    throw err;
+  }
+}
+
+/** Whether the gateway lets this tab in. It is `unknown` until the gateway has answered once. */
+export type GatewayAccess = 'unknown' | 'open' | 'signed-out';
+
+let _access: GatewayAccess = 'unknown';
 const _authListeners = new Set<() => void>();
 
 /** Subscribe to gateway sign-in changes; returns an unsubscribe function. */
@@ -102,14 +124,20 @@ export function subscribeAuthRequired(listener: () => void): () => void {
   };
 }
 
-/** Whether the gateway has rejected this tab's bearer token. */
-export function isAuthRequired(): boolean {
-  return _authRequired;
+/** What the gateway's answers so far say about this tab. */
+export function getGatewayAccess(): GatewayAccess {
+  return _access;
 }
 
-function markAuthRequired(): void {
-  if (_authRequired) return;
-  _authRequired = true;
+/** Whether the gateway has rejected this tab's bearer token. */
+export function isAuthRequired(): boolean {
+  return _access === 'signed-out';
+}
+
+function reportAccess(access: GatewayAccess): void {
+  // Only a new page load ends `signed-out`, so an answer that comes late can't hide the form.
+  if (_access === access || _access === 'signed-out') return;
+  _access = access;
   for (const listener of _authListeners) listener();
 }
 
@@ -162,6 +190,14 @@ export function isNetworkError(err: unknown): boolean {
 /** True for the statuses a proxy answers with when the gateway behind it is unreachable. */
 function isGatewayDownStatus(status: number): boolean {
   return status === 502 || status === 503 || status === 504;
+}
+
+/**
+ * True when the gateway answered that the page has no valid token. A model provider that
+ * refuses an API key also ends in a 401, with another code.
+ */
+function isSignedOut(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && err.code === 'unauthorized';
 }
 
 function buildUrl(path: string, params?: Record<string, unknown>): string {
@@ -243,18 +279,21 @@ async function request<T>(
     // fetch() rejected: the server is unreachable (connection refused,
     // DNS failure, offline, CORS preflight rejection). Signal reconnecting.
     _setReconnecting?.(true);
+    reportAccess('open'); // The app says that the gateway is away.
     const msg = fetchErr instanceof Error ? fetchErr.message : 'Network error';
     throw new ApiError(msg, 0, 'network_error');
   }
 
   if (!res.ok) {
     const err = await parseError(res, method, path);
-    if (err.status === 401 && err.code === 'unauthorized') markAuthRequired();
     // The gateway answered unless a proxy in front of it reported it unreachable (BB-263).
     _setReconnecting?.(isNetworkError(err));
+    reportAccess(isSignedOut(err) ? 'signed-out' : 'open');
     throw err;
   }
   _setReconnecting?.(false);
+  // Anyone gets an answer from these, so it says nothing about the token.
+  if (!PUBLIC_PATHS.includes(path)) reportAccess('open');
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -275,4 +314,14 @@ export function apiSend<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   return request<T>(method, path, { body, signal });
+}
+
+/** Ask the gateway whether it is there, and return the answer. It also sets the reconnecting flag. */
+export async function checkGateway(): Promise<boolean> {
+  try {
+    await request('GET', HEALTH_PATH);
+    return true;
+  } catch (err) {
+    return !isNetworkError(err);
+  }
 }

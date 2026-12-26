@@ -1,0 +1,42 @@
+"""The checks that compare the answer of a question with the one that it probably wants.
+
+Each gets the database with the tables, an empty one, the question, and what limits its time. It
+returns what to change in the question, or an empty text.
+"""
+
+from __future__ import annotations
+
+from hachi.tools._clock_questions import find_misread_clocks, find_misread_lengths
+from hachi.tools._cut_dates import find_cut_dates
+from hachi.tools._date_questions import find_misread_dates
+from hachi.tools._dates_for_sqlite import find_unread_dates
+from hachi.tools._dropped_rests import find_dropped_rests
+from hachi.tools._empty_cells_first import find_empty_cells_first
+from hachi.tools._last_days import find_early_ends
+from hachi.tools._lost_orders import find_lost_orders
+from hachi.tools._other_spellings import find_other_spellings
+from hachi.tools._second_answer import find_lost_values
+from hachi.tools._split_spellings import find_split_spellings
+from hachi.tools._total_rows import find_total_rows
+from hachi.tools._truth_values import find_hidden_truth_value
+from hachi.tools._words_among_dates import find_words_among_dates
+from hachi.tools._words_for_no_value import find_words_for_no_value
+
+CHECKS = (
+    find_misread_clocks,
+    find_misread_lengths,
+    find_lost_orders,
+    find_lost_values,
+    find_misread_dates,
+    find_cut_dates,
+    find_unread_dates,
+    find_words_among_dates,
+    find_empty_cells_first,
+    find_words_for_no_value,
+    find_early_ends,
+    find_dropped_rests,
+    find_other_spellings,
+    find_split_spellings,
+    find_total_rows,
+    find_hidden_truth_value,
+)

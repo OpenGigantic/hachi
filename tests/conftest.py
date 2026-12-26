@@ -17,13 +17,22 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import signal
 import tempfile
+import warnings
+from collections.abc import Iterator
 from pathlib import Path
 
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
+
+from tests.network import no_outside_connections, stay_on_this_computer
+
+# Test hermeticity: no test may call a real server. One of them sent a message to a model
+# provider, and Hachi's own handling of the refusal let it pass (BB-645).
+stay_on_this_computer()
 
 # Test hermeticity: hachi.cli.main merges <cwd>/.env and the config-dir .env into
 # os.environ at IMPORT time. During a full pytest run that pulls the developer's
@@ -42,6 +51,11 @@ os.environ.setdefault("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", "1")
 # the default so a developer who exported it does not change which store the suite
 # exercises; a test that wants the .env backend sets it with monkeypatch.setenv.
 os.environ["HACHI_SECRET_STORE"] = ""
+
+# Test hermeticity: Rich reads COLUMNS when a module creates its console, and then ignores
+# the width that a test sets. The parallel workers in CI start with COLUMNS=80.
+for _name in ("COLUMNS", "LINES"):
+    os.environ.pop(_name, None)
 
 
 class _MemoryKeyring(KeyringBackend):
@@ -103,6 +117,15 @@ _HACHI_HOME_WINDOWS_ENV_DIRS: tuple[tuple[str, str | None], ...] = (
 )
 
 
+def pytest_warning_recorded(warning_message: warnings.WarningMessage) -> None:
+    """Let go of the object that a warning is about (BB-985).
+
+    pytest keeps every warning until the end. One about a database that nobody closed would keep
+    that database too, so its files would stay open during all later tests.
+    """
+    warning_message.source = None
+
+
 def _hachi_home_env_pairs(home: str) -> list[tuple[str, str]]:
     """Map a home directory onto the same env vars the suite hermetic home uses."""
     dirs = _HACHI_HOME_ENV_DIRS
@@ -115,9 +138,19 @@ def _hachi_home_env_pairs(home: str) -> list[tuple[str, str]]:
     return pairs
 
 
+def _hermetic_home_parent() -> str | None:
+    """Return where to create the suite's home, or None for the default temp folder.
+
+    Nobody's home is inside /tmp, but on Linux the default temp folder is /tmp. A command
+    on /tmp would then also reach the home's blocked folders, and be refused for that.
+    """
+    in_tmp = Path(tempfile.gettempdir()).resolve().is_relative_to(Path("/tmp").resolve())
+    return "/var/tmp" if in_tmp and os.access("/var/tmp", os.W_OK) else None
+
+
 _REAL_HOME = str(Path.home())
 if os.environ.get("HACHI_PYTEST_REAL_HOME") != "1":
-    _HERMETIC_HOME = tempfile.mkdtemp(prefix="hachi-pytest-home-")
+    _HERMETIC_HOME = tempfile.mkdtemp(prefix="hachi-pytest-home-", dir=_hermetic_home_parent())
     for _var, _target in _hachi_home_env_pairs(_HERMETIC_HOME):
         os.makedirs(_target, exist_ok=True)
         os.environ[_var] = _target
@@ -169,20 +202,29 @@ def anthropic_test_key(monkeypatch) -> str:
 
 @pytest.fixture(autouse=True)
 def _reset_process_shared_services() -> None:  # type: ignore[return]
-    """Clear the ProcessSharedServices singleton cache before each test.
+    """Clear the shared services and the active gateway of an earlier test before each test.
 
     Runs before the test body (setup phase). Each test that boots a runtime shuts
     it down in its own teardown (runtime.shutdown() + server.stop()).
     """
     try:
+        from hachi.cli.gateway_runtime import set_active_runtime
         from hachi.gateway.shared_services import ProcessSharedServices
 
         ProcessSharedServices.clear()
+        set_active_runtime(None)  # A gateway that is still open would carry on this test's tasks.
     except ImportError:
         # Package not yet importable (e.g. missing dependency in partial CI env).
         pass
     yield  # run the test
     # No post-test cleanup here: _flush_shared_services_at_session_end handles WAL flush.
+
+
+@pytest.fixture(autouse=True)
+def _no_outside_connections() -> Iterator[None]:
+    """Fail a test that tries to reach another computer."""
+    with no_outside_connections():
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -212,6 +254,21 @@ def _restore_os_environ():  # type: ignore[no-untyped-def]
     for key, value in snapshot.items():
         if os.environ.get(key) != value:
             os.environ[key] = value
+
+
+@pytest.fixture(autouse=True)
+def _restore_stop_signals() -> Iterator[None]:
+    """Give Ctrl+C and the other stop signals back to pytest after each test.
+
+    A command that a test runs in this process takes them over (BB-551). Without this, Ctrl+C
+    would end the test run at once, without a summary.
+    """
+    numbers = [getattr(signal, name, None) for name in ("SIGINT", "SIGTERM", "SIGHUP")]
+    before = {number: signal.getsignal(number) for number in numbers if number is not None}
+    yield
+    for number, handler in before.items():
+        if handler is not None and signal.getsignal(number) is not handler:
+            signal.signal(number, handler)
 
 
 @pytest.fixture(autouse=True, scope="session")

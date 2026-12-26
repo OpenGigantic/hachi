@@ -13,6 +13,7 @@ vi.mock('../../lib/data/sse', () => ({ streamSSE: net.streamSSE }));
 
 import { ApiError } from '../../lib/data/client';
 import { getLiveSessionId } from '../../lib/data/domains/chat';
+import { awaitTurn, stopTurns } from '../../lib/data/domains/chatTranscript';
 import type { ChatMessage } from '../../lib/data/types';
 import { useStore } from '../../lib/store/store';
 import { editMessage } from './data';
@@ -102,6 +103,17 @@ describe('editMessage', () => {
     editMessage(3, 'q2 edited');
 
     expect(useStore.getState().messages).toBe(conversation);
+    expect(net.apiSend).not.toHaveBeenCalled();
+  });
+
+  it('does nothing while a stopped turn can still say something', () => {
+    const waiting = awaitTurn([...conversation.slice(0, 5), hachi(6, '')], 6, 'key', []);
+    const stopped = stopTurns(waiting);
+    useStore.setState({ messages: stopped });
+
+    editMessage(3, 'q2 edited');
+
+    expect(useStore.getState().messages).toBe(stopped);
     expect(net.apiSend).not.toHaveBeenCalled();
   });
 

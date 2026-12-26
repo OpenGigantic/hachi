@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from hachi.core.llm._pictures import find_url
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+# prose: off
+_SHOWN = "The picture from the tool result above:"
+# prose: on
 
 
 def model_supports_vision(model_id: str) -> bool:
@@ -19,72 +27,52 @@ def model_supports_vision(model_id: str) -> bool:
     )
 
 
-def _anthropic_image_to_openai(block: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Convert an Anthropic base64 image block into an OpenAI ``image_url`` part."""
-    source = block.get("source")
-    if not isinstance(source, Mapping):
-        return None
-    if source.get("type") == "base64":
-        media_type = str(source.get("media_type") or "image/png")
-        data = str(source.get("data") or "")
-        if data:
-            return {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{data}"}}
-    if source.get("type") == "url":
-        url = str(source.get("url") or "")
-        if url:
-            return {"type": "image_url", "image_url": {"url": url}}
-    return None
-
-
-def _adapt_tool_result(block: Mapping[str, Any]) -> dict[str, Any]:
-    """Convert one Anthropic ``tool_result`` block into an OpenAI ``role='tool'`` message."""
-    rc = block.get("content", "")
-    if isinstance(rc, list):
-        rc = "\n".join(b.get("text", "") for b in rc if b.get("type") == "text")
-    return {
-        "role": "tool",
-        "tool_call_id": block["tool_use_id"],
-        "content": str(rc),
-    }
-
-
-def _adapt_image_part(block: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Convert an ``image`` or ``image_url`` block into an OpenAI ``image_url`` part."""
-    btype = block.get("type", "")
-    if btype == "image_url":
-        image_url = block.get("image_url")
-        if isinstance(image_url, Mapping) and image_url.get("url"):
-            return {"type": "image_url", "image_url": dict(image_url)}
-        return None
-    if btype == "image":
-        return _anthropic_image_to_openai(block)
-    return None
-
-
-def adapt_user_blocks(content: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def adapt_user_blocks(content: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Adapt Anthropic-style user content blocks to OpenAI chat/completions messages.
 
-    Tool results become ``role="tool"`` messages. When image blocks (``image`` or
-    ``image_url``) are present alongside text, emits a multipart ``role="user"``
-    message so images are preserved instead of dropped (BB-365).
+    Tool results become ``role="tool"`` messages. These can hold only text, so the pictures
+    of tools follow in the user message, after the results of all calls of the step (BB-774).
+    A message with pictures has several parts, in the order of its blocks (BB-365).
     """
     adapted: list[dict[str, Any]] = []
+    texts: list[str] = []
     parts: list[dict[str, Any]] = []
-    has_image = False
-
+    from_tools: list[dict[str, Any]] = []
     for block in content:
-        btype = block.get("type", "")
-        if btype == "tool_result":
-            adapted.append(_adapt_tool_result(block))
-        elif btype == "text":
-            parts.append({"type": "text", "text": str(block.get("text", ""))})
-        else:
-            img_part = _adapt_image_part(block)
-            if img_part is not None:
-                parts.append(img_part)
-                has_image = True
-
-    if parts:
-        user_content: Any = parts if has_image else " ".join(p["text"] for p in parts)
-        adapted.append({"role": "user", "content": user_content})
+        if block.get("type") == "tool_result":
+            text, pictures = _split(block.get("content", ""))
+            adapted.append({"role": "tool", "tool_call_id": block["tool_use_id"], "content": text})
+            from_tools += pictures
+        elif picture := _picture_part(block):
+            parts.append(picture)
+        elif block.get("type") == "text":
+            texts.append(str(block.get("text", "")))
+            parts.append(_text_part(texts[-1]))
+    if from_tools:
+        parts += [_text_part(_SHOWN), *from_tools]
+    if len(parts) > len(texts):
+        adapted.append({"role": "user", "content": parts})
+    elif texts:
+        adapted.append({"role": "user", "content": " ".join(texts)})
     return adapted
+
+
+def _split(content: str | list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """Return the text of a tool result, and a part of a message for each of its pictures."""
+    if not isinstance(content, list):
+        return str(content), []
+    texts = [block.get("text", "") for block in content if block.get("type") == "text"]
+    pictures = [part for block in content if (part := _picture_part(block))]
+    return "\n".join(texts), pictures
+
+
+def _text_part(text: str) -> dict[str, Any]:
+    return {"type": "text", "text": text}
+
+
+def _picture_part(block: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a picture in either format as OpenAI's part of a message, or None for text."""
+    url = find_url(block)
+    if not url:
+        return None
+    return {"type": "image_url", "image_url": {**block.get("image_url", {}), "url": url}}

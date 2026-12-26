@@ -30,6 +30,9 @@ class _FakeMcpServer:
         self.calls.append((tool_name, dict(args)))
         return self._result
 
+    def reload_tools(self) -> None:
+        """Keep the tools, which never change."""
+
 
 class TestSseEndpointDiscovery:
     """SseTransport must discover the POST endpoint from SSE event: endpoint without stalling."""

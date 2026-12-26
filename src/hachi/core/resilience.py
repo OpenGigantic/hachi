@@ -3,7 +3,7 @@
 Closes debt D6 (600s Anthropic default; no retry/breaker). Design doc 13 §5.
 
 ``ResilientClient`` decorates any ``BaseLLMClient`` with:
-  - per-call timeout (default 60s, down from 600s)
+  - a limit on the wait for a server to start answering (default 60s)
   - bounded exponential-backoff retry for transient errors (429, 5xx, timeout)
   - circuit-breaker with half-open hysteresis so a flapping provider can't
     oscillate the model mid-task (amendment A12)
@@ -19,97 +19,40 @@ import math
 import random
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict
+from hachi.core._retry_policy import RetryPolicy
+from hachi.core._retry_policy import is_transient as _is_transient
+from hachi.core.llm import (
+    BaseLLMClient,
+    LLMResponse,
+    Message,
+    ModelCallStoppedError,
+    ModelRequest,
+    PictureRefusedError,
+    is_limited_for_a_time,
+    leave_waits_to_caller,
+    limit_first_answer,
+    pause,
+    pictures_are_required,
+    require_pictures,
+    worth_waiting_for,
+)
 
-from hachi.core.llm import BaseLLMClient, LLMResponse, Message
+__all__ = [
+    "HealthRecorder",
+    "ProviderHealth",
+    "ResilientClient",
+    "RetryPolicy",
+    "resilient_call",
+]
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-
-# HTTP status codes / exception patterns that indicate a transient error worth retrying.
-_TRANSIENT_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504, 529})
-
-# Exception type names that are transient (matched by class name substring).
-_TRANSIENT_EXCEPTION_NAMES: tuple[str, ...] = (
-    "timeout",
-    "Timeout",
-    "RateLimitError",
-    "APIConnectionError",
-    "ConnectError",
-    "ReadTimeout",
-    "WriteTimeout",
-    "PoolTimeout",
-    "RemoteProtocolError",
-    "InternalServerError",
-    "OverloadedError",
-    "ServiceUnavailable",
-)
-
-
-def _is_transient(exc: BaseException) -> bool:
-    """Return ``True`` when *exc* is likely a transient error worth retrying."""
-    # BB-120: an exception may explicitly opt in/out of retry (e.g. a request that
-    # reached the server but was unanswered must not be re-sent).
-    flag = getattr(exc, "transient", None)
-    if isinstance(flag, bool):
-        return flag
-    cls_name = type(exc).__name__
-    for name in _TRANSIENT_EXCEPTION_NAMES:
-        if name in cls_name:
-            return True
-    # httpx / anthropic SDK may embed the status code as an attribute.
-    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
-    if isinstance(status, int) and status in _TRANSIENT_STATUS_CODES:
-        return True
-    return False
-
-
-# ---------------------------------------------------------------------------
-# RetryPolicy
-# ---------------------------------------------------------------------------
-
-
-class RetryPolicy(BaseModel):
-    """Configures retry and circuit-breaker behavior.
-
-    Args:
-        max_attempts: Total number of attempts (1 = no retry).
-        backoff_base_s: Base wait in seconds before the first retry; doubles each attempt.
-        timeout_s: Per-call timeout in seconds.  Default 60s (down from the 600s SDK default).
-        breaker_threshold: Consecutive failures before the breaker opens.
-        breaker_cooldown_s: Seconds the breaker stays open before entering half-open.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    max_attempts: int = 3
-    backoff_base_s: float = 0.5
-    timeout_s: float = 60.0
-    breaker_threshold: int = 5
-    breaker_cooldown_s: float = 30.0
-
-    @classmethod
-    def from_config(cls, config: Any) -> RetryPolicy:
-        """Extract ``[routing.resilience]`` from a :class:`~hachi.core.config.ResolvedConfig`.
-
-        Falls back to defaults when the section is absent.
-        """
-        try:
-            routing = getattr(config, "routing", None)
-            if routing is not None:
-                res = getattr(routing, "resilience", None)
-                if res is not None:
-                    if isinstance(res, RetryPolicy):
-                        return res
-                    return cls.model_validate(res if isinstance(res, dict) else res.model_dump())
-        except Exception:
-            pass
-        return cls()
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +70,8 @@ class ProviderHealth:
         recent_error_rate: Fraction of recent calls that failed (0.0–1.0).
         p50_latency_ms: Median latency of successful calls in milliseconds.
         consecutive_failures: Number of failures without a success in between.
-        breaker: Current breaker state.
+        breaker: Breaker state when the snapshot was taken.
+        retry_at: When an open breaker lets a call through again, on the monotonic clock.
     """
 
     provider: str
@@ -136,10 +80,16 @@ class ProviderHealth:
     p50_latency_ms: float = 0.0
     consecutive_failures: int = 0
     breaker: Literal["closed", "open", "half_open"] = "closed"
+    retry_at: float = math.inf
 
     def is_usable(self) -> bool:
-        """Return ``True`` when the provider may be tried."""
-        return self.available and self.breaker != "open"
+        """Return ``True`` when the provider may be tried.
+
+        The router keeps a snapshot until the next call, and no call goes to a provider whose
+        breaker is open. So the snapshot itself knows when the cooldown is over (BB-593).
+        """
+        is_open = self.breaker == "open" and time.monotonic() < self.retry_at
+        return self.available and not is_open
 
 
 # ---------------------------------------------------------------------------
@@ -171,6 +121,9 @@ class HealthRecorder:
         self._consecutive_failures = 0
         self._breaker: Literal["closed", "open", "half_open"] = "closed"
         self._breaker_opened_at: float = 0.0
+        #: The last failure, if it was a limit that a wait ends. It stays while the breaker
+        #: keeps the provider from being asked.
+        self.limit: Exception | None = None
         # H7: optional sink invoked after every outcome so a caller (the model
         # router) can wire real call results into its own provider-health view
         # instead of that view staying permanently at its boot-time default.
@@ -190,13 +143,18 @@ class HealthRecorder:
             if len(self._latencies_ms) > self._WINDOW:
                 self._latencies_ms.pop(0)
             self._consecutive_failures = 0
+            self.limit = None
             # Close breaker on success (even from half-open).
             self._breaker = "closed"
         self._notify()
 
-    def record_failure(self) -> None:
+    def record_failure(self, error: Exception | None = None) -> None:
         """Record a failed call and potentially open the circuit breaker."""
+        if isinstance(error, PictureRefusedError):
+            return  # The provider works, and may answer any call without a picture.
         with self._lock:
+            self.limit = error if error and is_limited_for_a_time(error) else None
+            self._end_cooldown()
             self._outcomes.append(False)
             if len(self._outcomes) > self._WINDOW:
                 self._outcomes.pop(0)
@@ -228,14 +186,7 @@ class HealthRecorder:
     def snapshot(self) -> ProviderHealth:
         """Return the current health snapshot (thread-safe)."""
         with self._lock:
-            # Transition open → half-open after cooldown.
-            if (
-                self._breaker == "open"
-                and time.monotonic() - self._breaker_opened_at >= self._policy.breaker_cooldown_s
-            ):
-                self._breaker = "half_open"
-                logger.info("HealthRecorder[%s]: circuit breaker → HALF-OPEN", self._provider)
-
+            self._end_cooldown()
             n = len(self._outcomes)
             error_rate = sum(1 for ok in self._outcomes if not ok) / n if n > 0 else 0.0
             lats = sorted(self._latencies_ms)
@@ -251,7 +202,15 @@ class HealthRecorder:
                 p50_latency_ms=p50,
                 consecutive_failures=self._consecutive_failures,
                 breaker=self._breaker,
+                retry_at=self._breaker_opened_at + self._policy.breaker_cooldown_s,
             )
+
+    def _end_cooldown(self) -> None:
+        """Let one call through again when the breaker has been open for its cooldown."""
+        waited = time.monotonic() - self._breaker_opened_at
+        if self._breaker == "open" and waited >= self._policy.breaker_cooldown_s:
+            self._breaker = "half_open"
+            logger.info("HealthRecorder[%s]: circuit breaker → HALF-OPEN", self._provider)
 
 
 # ---------------------------------------------------------------------------
@@ -294,9 +253,11 @@ def resilient_call(
             latency_ms = (time.monotonic() - t0) * 1000
             recorder.record_success(latency_ms)
             return result
+        except ModelCallStoppedError:
+            raise  # A Stop says nothing about the provider's health.
         except Exception as exc:
             last_exc = exc
-            recorder.record_failure()
+            recorder.record_failure(exc)
             if not _is_transient(exc) or attempt >= policy.max_attempts:
                 raise
             base_wait = policy.backoff_base_s * (2 ** (attempt - 1))
@@ -310,7 +271,7 @@ def resilient_call(
             )
             if on_failover is not None:
                 on_failover(attempt, exc)
-            time.sleep(wait)
+            pause(wait)
 
     if last_exc is not None:
         raise last_exc
@@ -350,6 +311,8 @@ class ResilientClient(BaseLLMClient):
         self._policy = policy
         self._recorder = recorder
         self._fallbacks: list[tuple[BaseLLMClient, HealthRecorder]] = fallbacks or []
+        for client in (inner, *(fallback for fallback, _recorder in self._fallbacks)):
+            limit_first_answer(client, policy.timeout_s)
         # Expose `model` attribute from inner for cost tracking / introspection.
         self.model: str = getattr(inner, "model", "unknown")
         self._active_client: BaseLLMClient = inner
@@ -359,8 +322,12 @@ class ResilientClient(BaseLLMClient):
         fn_builder: Callable[[BaseLLMClient], Callable[[], LLMResponse]],
         *,
         include_primary: bool = True,
+        earlier: Exception | None = None,
     ) -> LLMResponse:
         """Drive the fallback chain for a given operation.
+
+        A model that refuses a picture answers without it only after all others had the
+        chance to look at it, and never inside ``require_pictures`` (BB-808).
 
         Args:
             fn_builder: Given a client, returns the zero-arg callable to try.
@@ -369,36 +336,47 @@ class ResilientClient(BaseLLMClient):
                 ``generate_stream`` must not re-invoke the same primary that just
                 failed; that risks a double-print/double-bill of a stream that
                 already emitted partial output before it broke.
+            earlier: Why the primary failed, when it was tried before this call. After a
+                refused picture, the others only look, because the primary goes on without it.
+
+        Raises:
+            Exception: If no client answers: *earlier*, if the primary refused a picture, or
+                else the error of one that is limited for a time, or else the last one.
         """
         chain = [(self._inner, self._recorder)] + self._fallbacks
         if not include_primary:
             chain = chain[1:]
-        last_exc: BaseException | None = None
+        errors: list[Exception] = [earlier] if earlier else []
+        is_free = not pictures_are_required()
+        refusal = earlier if is_free and isinstance(earlier, PictureRefusedError) else None
+        may_be_blind = is_free and refusal is None
+        waiting = deque((*model, True) for model in chain)
 
-        for idx, (client, recorder) in enumerate(chain):
-            if idx > 0:
-                logger.warning(
-                    "ResilientClient: failing over to fallback[%d] (model=%s)",
-                    idx,
-                    getattr(client, "model", "unknown"),
-                )
-
-            fn = fn_builder(client)
+        while waiting:
+            client, recorder, looks_first = waiting.popleft()
+            name = getattr(client, "model", "unknown")
+            if errors:
+                logger.warning("ResilientClient: failing over to model=%s", name)
             try:
-                response = resilient_call(fn, self._policy, recorder)
-                self._active_client = client
-                self.model = getattr(client, "model", self.model)
+                with require_pictures(required=looks_first):
+                    response = resilient_call(fn_builder(client), self._policy, recorder)
+                if client is not self._inner:
+                    response.model = str(getattr(client, "model", ""))
+                self._note_answer_of(client)
                 return response
+            except ModelCallStoppedError:
+                raise
+            except PictureRefusedError as exc:
+                errors.append(exc)
+                if may_be_blind:
+                    waiting.append((client, recorder, False))
             except Exception as exc:
-                last_exc = exc
-                logger.error(
-                    "ResilientClient: fallback[%d] (model=%s) failed: %s",
-                    idx,
-                    getattr(client, "model", "unknown"),
-                    exc,
-                )
+                errors.append(recorder.limit or exc)
+                logger.error("ResilientClient: model=%s failed: %s", name, exc)
 
-        raise last_exc or RuntimeError("ResilientClient: all fallbacks exhausted")
+        # Why a model refused the picture says the most, unless it was asked again without it.
+        errors.sort(key=lambda exc: isinstance(exc, PictureRefusedError) and not may_be_blind)
+        raise refusal or worth_waiting_for(errors)
 
     # ------------------------------------------------------------------
     # BaseLLMClient interface
@@ -412,39 +390,18 @@ class ResilientClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         """Generate a response via the chain with retry and circuit-breaker."""
-
-        def _build(client: BaseLLMClient) -> Callable[[], LLMResponse]:
-            def _call() -> LLMResponse:
-                return client.generate(
-                    messages=messages,
-                    system_prompt=system_prompt,
-                    tools=tools,
-                    dynamic_system=dynamic_system,
-                )
-
-            return _call
-
-        return self._call_with_chain(_build)
+        request = ModelRequest(messages, system_prompt, tools, dynamic_system)
+        return self._call_with_chain(request.ask)
 
     def _fallback_stream_generate(
-        self,
-        messages: list[Message],
-        system_prompt: str | None,
-        tools: list[dict[str, Any]] | None,
-        dynamic_system: str | None,
+        self, request: ModelRequest, earlier: Exception
     ) -> Generator[str, None, LLMResponse]:
-        """Run non-streaming generate across fallbacks and yield its text once."""
-        response = self._call_with_chain(
-            lambda c: (
-                lambda: c.generate(  # noqa: E731
-                    messages=messages,
-                    system_prompt=system_prompt,
-                    tools=tools,
-                    dynamic_system=dynamic_system,
-                )
-            ),
-            include_primary=False,
-        )
+        """Run non-streaming generate across fallbacks and yield its text once.
+
+        The loop repeats this call, so no fallback waits by itself (BB-787).
+        """
+        with leave_waits_to_caller():
+            response = self._call_with_chain(request.ask, include_primary=False, earlier=earlier)
         if response.content:
             yield response.content
         return response
@@ -457,19 +414,49 @@ class ResilientClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> Generator[str, None, LLMResponse]:
         """Stream text deltas via the primary client (fallback uses generate)."""
+        request = ModelRequest(messages, system_prompt, tools, dynamic_system)
         if not self._recorder.snapshot().is_usable():
-            if self._fallbacks:
-                logger.warning(
-                    "ResilientClient.generate_stream: primary circuit breaker open; "
-                    "failing over to fallback chain"
-                )
-                return (
-                    yield from self._fallback_stream_generate(
-                        messages, system_prompt, tools, dynamic_system
-                    )
-                )
-            raise RuntimeError(f"Provider {self._recorder._provider} circuit breaker is open")
+            return (yield from self._stream_past_breaker(request))
+        others_look = not pictures_are_required() and self._fallbacks_take(messages)
+        try:
+            return (yield from self._stream(request, others_look=others_look))
+        except PictureRefusedError:
+            if not others_look:
+                raise
+        return (yield from self._stream(request, others_look=False))
 
+    def _stream_past_breaker(self, request: ModelRequest) -> Generator[str, None, LLMResponse]:
+        """Stream one answer while the breaker keeps the primary from being asked first.
+
+        If no other client answers, a primary that was only limited for a time is asked in spite
+        of the breaker, because the caller has waited for the limit to end (BB-811).
+        """
+        limit = self._recorder.limit
+        error = limit or RuntimeError(
+            f"Provider {self._recorder._provider} circuit breaker is open"
+        )
+        if self._fallbacks:
+            logger.warning(
+                "ResilientClient.generate_stream: primary circuit breaker open; "
+                "failing over to fallback chain"
+            )
+            try:
+                return (yield from self._fallback_stream_generate(request, error))
+            except ModelCallStoppedError:
+                raise
+            except Exception as exc:
+                error = exc
+        if limit is None:
+            raise error
+        return (yield from self._stream(request, others_look=False, others_error=error))
+
+    def _stream(
+        self, request: ModelRequest, *, others_look: bool, others_error: Exception | None = None
+    ) -> Generator[str, None, LLMResponse]:
+        """Stream one answer, or raise the refusal of a picture that *others_look* at too.
+
+        *others_error* says why the other clients didn't answer, if they were asked before.
+        """
         # Streaming complicates the retry/fallback story; we use the primary directly
         # for streaming and fall back to generate() on failure.
         t0 = time.monotonic()
@@ -482,15 +469,11 @@ class ResilientClient(BaseLLMClient):
             # was yielded, while still capturing StopIteration.value; dropping it makes
             # this generator return None, so callers that read the streamed
             # response (loop.run -> response.usage) crash on a successful stream.
-            inner_gen = self._inner.generate_stream(
-                messages=messages,
-                system_prompt=system_prompt,
-                tools=tools,
-                dynamic_system=dynamic_system,
-            )
+            inner_gen = request.stream(self._inner)
             while True:
                 try:
-                    chunk = next(inner_gen)
+                    with require_pictures(required=others_look):
+                        chunk = next(inner_gen)
                 except StopIteration as stop:
                     response: LLMResponse = stop.value
                     break
@@ -504,25 +487,42 @@ class ResilientClient(BaseLLMClient):
                     raise
             latency_ms = (time.monotonic() - t0) * 1000
             self._recorder.record_success(latency_ms)
-            self._active_client = self._inner
-            self.model = getattr(self._inner, "model", self.model)
+            self._note_answer_of(self._inner)
             return response
+        except ModelCallStoppedError:
+            raise
         except Exception as exc:
-            self._recorder.record_failure()
+            self._recorder.record_failure(exc)
             if emitted or not self._fallbacks:
                 # BB-118: mid-stream failure; never retry/fail over (matches
                 # ExecutionLoop._stream_generate).
                 raise
+            if others_error:
+                raise worth_waiting_for([others_error, exc]) from exc
             logger.warning(
                 "ResilientClient.generate_stream: primary failed (%s); "
                 "falling back to generate() via chain",
                 type(exc).__name__,
             )
-            return (
-                yield from self._fallback_stream_generate(
-                    messages, system_prompt, tools, dynamic_system
-                )
-            )
+            return (yield from self._fallback_stream_generate(request, exc))
+
+    def _note_answer_of(self, client: BaseLLMClient) -> None:
+        self._active_client = client
+        self.model = getattr(client, "model", self.model)
+
+    def _fallbacks_take(self, messages: list[Message]) -> bool:
+        """Return whether a fallback that can be asked may look at the pictures of a chat."""
+        return any(
+            recorder.snapshot().is_usable() and client.pictures.takes(messages)
+            for client, recorder in self._fallbacks
+        )
+
+    def close(self) -> None:
+        """Close the connections of each client in the chain that holds any."""
+        for client in (self._inner, *(client for client, _recorder in self._fallbacks)):
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
 
     def list_models(self) -> list[str]:
         """Delegate to the inner client (no retry needed for model listing)."""
@@ -539,6 +539,25 @@ class ResilientClient(BaseLLMClient):
         need not unwrap the resilience layer and failover updates the answer.
         """
         return bool(getattr(self._active_client, "supports_vision", False))
+
+    @property
+    def max_tokens(self) -> int:
+        """Return the most output tokens one call can use, on the primary or a fallback.
+
+        It is 0 when no client in the chain says how many it may generate.
+        """
+        clients = [self._inner, *(client for client, _recorder in self._fallbacks)]
+        return max(int(getattr(client, "max_tokens", 0) or 0) for client in clients)
+
+    @property
+    def first_model(self) -> str:
+        """Return the model that the next call asks first, also after a fallback answered."""
+        return str(getattr(self._inner, "model", "unknown"))
+
+    @property
+    def base_url(self) -> str:
+        """Return the primary client's server address, or an empty string if it has none."""
+        return str(getattr(self._inner, "base_url", ""))
 
     @property
     def _health(self) -> ProviderHealth:

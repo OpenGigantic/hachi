@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import datetime
 
+from hachi.core.config import resolve_tzinfo
+
 
 def _build_time_header() -> str:
     """Generate the dynamic time block (changes every turn, so NOT cached)."""
-    local_dt = datetime.datetime.now().astimezone()
+    local_dt = datetime.datetime.now(resolve_tzinfo())
     current_time = local_dt.strftime("%A, %Y-%m-%d %H:%M:%S")
     tz_offset = local_dt.strftime("%z")
     tz_fmt = f"{tz_offset[:3]}:{tz_offset[3:]}" if len(tz_offset) == 5 else tz_offset

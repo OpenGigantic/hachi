@@ -104,6 +104,14 @@ def test_a_stopped_turn_is_not_reported_as_answered(event: str, reply: str, line
     assert _lines(buf) == ["› Message received", line]
 
 
+def test_a_cost_cap_that_cannot_work_gets_a_line() -> None:
+    """BB-1348: a dollar cap did nothing for an unpriced model, and nothing said so."""
+    buf = StringIO()
+    ActivityLog(Console(file=buf, width=80)).on_event("budget.unenforced", {"message": "long"})
+
+    assert _lines(buf) == ["! This model has no known price: set a token cap, not a cost cap"]
+
+
 def test_a_server_the_user_turned_off_is_not_a_failure() -> None:
     buf = StringIO()
     log = ActivityLog(Console(file=buf, width=100))
@@ -122,3 +130,16 @@ def test_a_key_in_an_error_is_not_printed() -> None:
 
     assert "Rejected" in buf.getvalue()
     assert key not in buf.getvalue()
+
+
+def test_a_wait_for_a_rate_limit_says_how_long() -> None:
+    buf = StringIO()
+    log = ActivityLog(Console(file=buf, width=100))
+
+    log.on_event("llm.retry", {"attempt": 1, "rate_limited": False, "wait_seconds": 1.0})
+    log.on_event("llm.retry", {"attempt": 1, "rate_limited": True, "wait_seconds": 15.0})
+
+    assert _lines(buf) == [
+        "! The model did not answer, trying again",
+        "! The model provider gets too many requests from you, trying again in 15 seconds",
+    ]

@@ -9,13 +9,20 @@ meant to give the user live feedback on spend, not billing-grade accuracy.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import logging
 import threading
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from hachi.core.llm._client import TokenUsage
+from hachi.core.llm._saved_prices import SavedPrices
+from hachi.core.llm._spend_scope import SpendScope
+from hachi.core.llm._usage_cost import prompt_tokens, read_rates, usage_cost
+
+if TYPE_CHECKING:
+    from hachi.core.llm._routing.descriptor import Pricing
 
 logger = logging.getLogger(__name__)
 
@@ -33,17 +40,16 @@ class _PricingProvider(Protocol):
 # Prices come from src/hachi/data/model-registry.json, so add models there,
 # not here. This dict is a computed shim so call-sites that key into MODEL_PRICING
 # by exact id continue to work.
-def _build_model_pricing() -> dict[str, tuple[float, float]]:
+def _load_bundled_prices() -> dict[str, Pricing]:
     from hachi.core.llm._routing.registry_data import load_model_registry_json
 
-    result: dict[str, tuple[float, float]] = {}
-    for desc in load_model_registry_json():
-        if desc.pricing is not None:
-            result[desc.id] = (desc.pricing.input_per_mtok, desc.pricing.output_per_mtok)
-    return result
+    return {d.id: d.pricing for d in load_model_registry_json() if d.pricing is not None}
 
 
-MODEL_PRICING: dict[str, tuple[float, float]] = _build_model_pricing()
+_BUNDLED_PRICES = _load_bundled_prices()
+MODEL_PRICING: dict[str, tuple[float, float]] = {
+    model: (price.input_per_mtok, price.output_per_mtok) for model, price in _BUNDLED_PRICES.items()
+}
 # BB-56: an unrecognized model id (e.g. an Ollama-served local model, or any
 # other id with no entry in MODEL_PRICING/the registry) prices at $0 rather than
 # a fictional nonzero guess. A nonzero default makes up a real-looking bill for
@@ -64,14 +70,15 @@ _DEFAULT_PRICING = (0.0, 0.0)
 #
 # Sources (best-effort estimates, not billing-grade):
 #   whisper-1:          $0.006 / min   (OpenAI Whisper)
+#   gpt-transcribe:     $0.0045 / min  (OpenAI)
 #   tts-1:              $0.015 / 1k chars
 #   tts-1-hd:           $0.030 / 1k chars
 #   eleven_turbo_v2_5:  $0.30  / 1k chars  (ElevenLabs Turbo, ~0.3 USD/1k)
 #   eleven_multilingual_v2: $0.30 / 1k chars
 VOICE_PRICING: dict[str, dict[str, float]] = {
     # STT models, keyed by model id prefix, value = { "per_minute": <float> }
-    "whisper-1": {"per_minute": 0.006},
     "whisper": {"per_minute": 0.006},
+    "gpt-transcribe": {"per_minute": 0.0045},
     # TTS models, keyed by model id prefix, value = { "per_1k_chars": <float> }
     "tts-1-hd": {"per_1k_chars": 0.030},
     "tts-1": {"per_1k_chars": 0.015},
@@ -159,6 +166,11 @@ def clamp_nonnegative_cost_delta(delta_usd: float, *, context: str) -> float:
 
 
 def _voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> float:
+    """Return what a voice operation costs, or 0.0 when its model has no known price."""
+    return known_voice_cost(modality, model, units) or 0.0
+
+
+def known_voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> float | None:
     """Compute the USD cost for a voice operation without side-effects.
 
     Args:
@@ -167,7 +179,7 @@ def _voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> fl
         units: Quantity: minutes for STT, character count for TTS.
 
     Returns:
-        Estimated cost in USD (0.0 on pricing miss).
+        Estimated cost in USD, or ``None`` when the model has no known price.
     """
     model_lower = (model or "").lower()
     best_entry: dict[str, float] | None = None
@@ -177,20 +189,19 @@ def _voice_cost(modality: Literal["stt", "tts"], model: str, units: float) -> fl
             best_entry, best_len = entry, len(prefix)
 
     if best_entry is None:
-        return 0.0
-
-    if modality == "stt":
-        rate = best_entry.get("per_minute", 0.0)
-        return units * rate
-    else:  # tts
-        rate = best_entry.get("per_1k_chars", 0.0)
-        return units * rate / 1_000.0
+        return None
+    rate = best_entry.get("per_minute" if modality == "stt" else "per_1k_chars")
+    if rate is None:
+        return None
+    return units * rate if modality == "stt" else units * rate / 1_000.0
 
 
 def record_voice_usage(
     modality: Literal["stt", "tts"],
     model: str,
     units: float,
+    *,
+    tracker: CostTracker | None = None,
 ) -> float:
     """Record a voice operation into the daily spend ledger and return its cost.
 
@@ -204,6 +215,8 @@ def record_voice_usage(
                ``"eleven_turbo_v2_5"``).  Prefix-matched against
                :data:`VOICE_PRICING`.
         units: Quantity for the billing unit (minutes or chars; see *modality*).
+        tracker: The tracker of the session that pays, if one does. It adds the cost to the
+            day's total, so only the voice breakdown gets it here.
 
     Returns:
         Estimated cost in USD.  Returns ``0.0`` on pricing miss or any error;
@@ -211,6 +224,8 @@ def record_voice_usage(
     """
     try:
         cost = _voice_cost(modality, model, units)
+        if tracker is not None:
+            tracker.record_voice(cost)
         if cost > 0:
             # Record into the same daily ledger used by LLM turns.
             # Import lazily to avoid a circular import at module load time.
@@ -223,7 +238,8 @@ def record_voice_usage(
             # which is atomic (INSERT OR IGNORE + UPDATE).
             shared_store = _get_shared_session_store()
             if shared_store is not None:
-                shared_store.record_daily_cost(date_str, cost)
+                if tracker is None:
+                    shared_store.record_daily_cost(date_str, cost)
                 _rec = getattr(shared_store, "record_daily_modality_cost", None)
                 if callable(_rec):
                     _rec(date_str, "voice", cost)
@@ -235,7 +251,8 @@ def record_voice_usage(
                 # that only implement record_daily_cost still work.
                 fallback_store = SessionStore()
                 try:
-                    fallback_store.record_daily_cost(date_str, cost)
+                    if tracker is None:
+                        fallback_store.record_daily_cost(date_str, cost)
                     _rec = getattr(fallback_store, "record_daily_modality_cost", None)
                     if callable(_rec):
                         _rec(date_str, "voice", cost)
@@ -266,6 +283,7 @@ def record_background_usage(
     *,
     store: Any = None,
     feature: str | None = None,
+    registry: _PricingProvider | None = None,
 ) -> float:
     """Record a background LLM call's spend in the durable daily ledger and return its cost.
 
@@ -275,7 +293,7 @@ def record_background_usage(
     :func:`record_voice_usage`: best-effort, never raises.
 
     Args:
-        model:   Model id the background call used (priced via :func:`pricing_for`).
+        model:   Model id the background call used (priced via :func:`known_pricing`).
         usage:   Token usage from the call's ``LLMResponse``.
         store:   Optional :class:`~hachi.core.sessions.SessionStore` (mainly for
             tests). When ``None`` the shared gateway store is used, else a short-lived
@@ -284,30 +302,22 @@ def record_background_usage(
             e.g. ``"extraction"``, ``"titling"``, ``"compaction"``.  Ignored today
             (background calls go to the daily ledger, not a per-session tracker)
             but accepted so call sites can be annotated consistently.
+        registry: What the caps priced the call with. Defaults to the saved prices, with
+            the user's own ones (BB-671).
 
     Returns:
         Estimated USD cost recorded (``0.0`` on a pricing miss or any error).
     """
     try:
-        in_price, out_price = pricing_for(model)
-        cost: float = (
-            usage.input_tokens * in_price
-            + usage.cache_read_tokens * in_price * _CACHE_READ_MULTIPLIER
-            + usage.cache_creation_tokens * in_price * _CACHE_WRITE_MULTIPLIER
-            + usage.output_tokens * out_price
-        ) / 1_000_000
+        prices = registry or SavedPrices()
+        cost = usage_cost(usage, known_pricing(model, prices, prompt_tokens(usage)))
         if cost <= 0:
             return 0.0
 
         # BB-56: key the daily ledger on UTC, not the host's local date.
-        date_str = today_utc_str()
-        if store is not None:
-            store.record_daily_cost(date_str, cost)
-            return cost
-
-        shared = _get_shared_session_store()
+        shared = store if store is not None else _get_shared_session_store()
         if shared is not None:
-            shared.record_daily_cost(date_str, cost)
+            shared.record_daily_cost(today_utc_str(), cost)
         else:
             from hachi.core.sessions import SessionStore
 
@@ -316,7 +326,7 @@ def record_background_usage(
             # rest of the process lifetime.
             fallback_store = SessionStore()
             try:
-                fallback_store.record_daily_cost(date_str, cost)
+                fallback_store.record_daily_cost(today_utc_str(), cost)
             finally:
                 _shutdown = getattr(fallback_store, "shutdown", None)
                 if callable(_shutdown):
@@ -329,13 +339,30 @@ def record_background_usage(
 
 def pricing_for(model: str) -> tuple[float, float]:
     """Return (input, output) USD-per-Mtoken for a model id (longest prefix wins)."""
-    model = (model or "").lower()
-    best: tuple[float, float] | None = None
-    best_len = -1
-    for prefix, price in MODEL_PRICING.items():
-        if model.startswith(prefix) and len(prefix) > best_len:
-            best, best_len = price, len(prefix)
-    return best if best is not None else _DEFAULT_PRICING
+    pricing = known_pricing(model)
+    return _DEFAULT_PRICING if pricing is None else pricing[:2]
+
+
+def known_pricing(
+    model: str, registry: _PricingProvider | None = None, prompt_tokens: int = 0
+) -> tuple[float, float, float, float] | None:
+    """Return (input, output, cache_read_mult, cache_write_mult), or ``None`` if unpriced.
+
+    The registry's price wins over the bundled table's. ``None`` means nobody has priced
+    the model, which :func:`pricing_for` and :class:`CostTracker` count as $0 (BB-56).
+    A model can cost more when *prompt_tokens*, cached ones included, is large (BB-1367).
+    """
+    price: object | None = None
+    if registry is not None:
+        with contextlib.suppress(Exception):
+            price = registry.pricing_for_model(model)
+    if price is None:
+        model = (model or "").lower()
+        prefixes = [prefix for prefix in _BUNDLED_PRICES if model.startswith(prefix.lower())]
+        if not prefixes:
+            return None
+        price = _BUNDLED_PRICES[max(prefixes, key=len)]
+    return read_rates(price, prompt_tokens, (_CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER))
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,7 +465,10 @@ class CostTracker:
         self._cache_creation = 0
         self._cost = 0.0
         self._calls = 0
+        self._carried_tokens = 0  # Used before this process resumed the session.
         self._registry = registry
+        # What this session's loop shares with its sub-agents' loops about its caps.
+        self.spend_scope = SpendScope(registry)
         self._provider_map: dict[str, str] = dict(provider_map) if provider_map else {}
         # Per-model accumulators: model_id → [input, output, cache_read, cache_creation, cost, n]
         self._by_model: dict[str, list[float]] = {}
@@ -446,7 +476,7 @@ class CostTracker:
         # Unlabelled calls are bucketed under "unattributed".
         self._by_feature: dict[str, list[float]] = {}
 
-    def _resolve_pricing(self, model: str) -> tuple[float, float, float, float]:
+    def _resolve_pricing(self, model: str, usage: TokenUsage) -> tuple[float, float, float, float]:
         """Return (input, output, cache_read_mult, cache_write_mult), registry-backed.
 
         The cache multipliers are per-model because providers differ: Anthropic
@@ -455,20 +485,8 @@ class CostTracker:
         instead of assuming Anthropic economics for every model. Falls back to the
         module constants when no registry/descriptor pricing is available.
         """
-        if self._registry is not None:
-            try:
-                result = self._registry.pricing_for_model(model)
-                if result is not None:
-                    return (
-                        float(getattr(result, "input_per_mtok", 0.0)),
-                        float(getattr(result, "output_per_mtok", 0.0)),
-                        float(getattr(result, "cache_read_mult", _CACHE_READ_MULTIPLIER)),
-                        float(getattr(result, "cache_write_mult", _CACHE_WRITE_MULTIPLIER)),
-                    )
-            except Exception:
-                pass
-        in_price, out_price = pricing_for(model)
-        return (in_price, out_price, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
+        unpriced = (*_DEFAULT_PRICING, _CACHE_READ_MULTIPLIER, _CACHE_WRITE_MULTIPLIER)
+        return known_pricing(model, self._registry, prompt_tokens(usage)) or unpriced
 
     def _provider_for_model(self, model: str) -> str:
         """Return the provider name for *model*, or ``""`` when unknown."""
@@ -494,20 +512,7 @@ class CostTracker:
                      e.g. ``"chat"``, ``"titling"``, ``"extraction"``, ``"compaction"``.
                      Unlabelled calls are bucketed under ``"unattributed"``.
         """
-        in_price, out_price, cache_read_mult, cache_write_mult = self._resolve_pricing(model)
-        # input_tokens, cache_read and cache_creation are SEPARATE, mutually-exclusive
-        # counters (input_tokens is the fresh, non-cached portion), so they are additive:
-        # price fresh input at the base rate, cache reads cheaper, cache writes pricier.
-        # The multipliers are per-model (Anthropic ~0.1x read / 1.25x write; OpenAI ~0.5x
-        # read) so each provider's cache economics are honored, not assumed.
-        cost = (
-            usage.input_tokens * in_price
-            + usage.cache_read_tokens * in_price * cache_read_mult
-            + usage.cache_creation_tokens * in_price * cache_write_mult
-            + usage.output_tokens * out_price
-        ) / 1_000_000
-
-        _feature = feature or "unattributed"
+        cost = usage_cost(usage, self._resolve_pricing(model, usage))
 
         with self._lock:
             self._input += usage.input_tokens
@@ -527,13 +532,39 @@ class CostTracker:
             acc[5] += 1
 
             # Per-feature attribution (R10): same layout as per-model.
-            facc = self._by_feature.setdefault(_feature, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            facc = self._by_feature.setdefault(feature or "unattributed", [0.0] * 6)
             facc[0] += usage.input_tokens
             facc[1] += usage.output_tokens
             facc[2] += usage.cache_read_tokens
             facc[3] += usage.cache_creation_tokens
             facc[4] += cost
             facc[5] += 1
+        self.spend_scope.save_call()
+
+    def carry_over(self, total_tokens: int, cost_usd: float) -> None:
+        """Count what a saved session used before, so its caps don't start again at zero.
+
+        Args:
+            total_tokens: The tokens it used. Their split by kind wasn't saved.
+            cost_usd: What they cost.
+        """
+        with self._lock:
+            self._carried_tokens += total_tokens
+            self._cost += cost_usd
+            self.spend_scope.recorded_usd += cost_usd  # The daily ledger holds it already.
+
+    def record_voice(self, cost_usd: float) -> None:
+        """Add a voice operation, which has a cost but no tokens.
+
+        It isn't listed per model, because ``/spend`` shows those models as text.
+        """
+        with self._lock:
+            self._cost += cost_usd
+            self._calls += 1
+            voice = self._by_feature.setdefault("voice", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            voice[4] += cost_usd
+            voice[5] += 1
+        self.spend_scope.save_call()
 
     def cache_metrics(self, model: str, usage: TokenUsage) -> dict[str, float | int | str]:
         """Return one call's cache hit rate and cost breakdown, for observability.
@@ -547,7 +578,7 @@ class CostTracker:
         """
         from hachi.core.llm._cache_observability import cache_call_metrics
 
-        in_price, out_price, cache_read_mult, cache_write_mult = self._resolve_pricing(model)
+        in_price, out_price, cache_read_mult, cache_write_mult = self._resolve_pricing(model, usage)
         metrics: dict[str, float | int | str] = cache_call_metrics(
             model=model,
             usage=usage,
@@ -560,12 +591,13 @@ class CostTracker:
 
     def snapshot(self) -> CostSnapshot:
         with self._lock:
+            new_tokens = self._input + self._output + self._cache_read + self._cache_creation
             return CostSnapshot(
                 input_tokens=self._input,
                 output_tokens=self._output,
                 cache_read_tokens=self._cache_read,
                 cache_creation_tokens=self._cache_creation,
-                total_tokens=self._input + self._output + self._cache_read + self._cache_creation,
+                total_tokens=self._carried_tokens + new_tokens,
                 estimated_cost_usd=self._cost,
                 call_count=self._calls,
             )

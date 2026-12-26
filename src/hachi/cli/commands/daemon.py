@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import typer
 from rich.console import Console
 
+if TYPE_CHECKING:
+    from hachi.core.config import ResolvedConfig
+
 console = Console()
+errors = Console(stderr=True)
 
 daemon_app = typer.Typer(
     help="Manage the Hachi always-on background gateway daemon.",
@@ -17,6 +23,48 @@ def _make_installer(host: str, port: int):  # type: ignore[no-untyped-def]
     from hachi.daemon import DaemonConfig, DaemonInstaller
 
     return DaemonInstaller(DaemonConfig(host=host, port=port))
+
+
+def _missing_key_notice(settings: ResolvedConfig) -> str | None:
+    """Say how to save the provider's key if the service needs one and can't find it."""
+    from hachi.core.config import (
+        default_api_key_env_for,
+        get_hachi_paths,
+        is_own_server,
+        provider_requires_api_key,
+    )
+    from hachi.core.security import create_default_secret_store, read_dotenv_value
+
+    provider = settings.provider
+    vendor_name = default_api_key_env_for(provider.kind)
+    name = provider.api_key_env or vendor_name
+    if not provider_requires_api_key(
+        provider.kind, base_url=provider.base_url, api_key_env=provider.api_key_env
+    ):
+        return None
+
+    env_file = get_hachi_paths().config_dir / ".env"
+    store = create_default_secret_store()
+    # Only the vendor's own server gets a key from the store by the variable's name (BB-334).
+    is_vendor = name == vendor_name and (
+        not provider.base_url or is_own_server(provider.kind, provider.base_url)
+    )
+    if (
+        read_dotenv_value(env_file, name)
+        or (provider.api_key_ref and store.get(provider.api_key_ref))
+        or (is_vendor and store.get(name))
+    ):
+        return None
+    save = (
+        f"Save the key: hachi secrets --set {name}=<your-key>"
+        if is_vendor
+        else f"Add the line {name}=<your-key> to {env_file}"
+    )
+    return (
+        f"Hachi can't find a saved copy of {name}. The service doesn't see what is set only in "
+        f"your terminal, and it can't answer without the key.\n{save}\n"
+        "Then start the service: hachi daemon start"
+    )
 
 
 @daemon_app.command("install")
@@ -31,6 +79,9 @@ def daemon_install(
 
     Supports macOS (launchd), Linux (systemd --user), and Windows (Task Scheduler).
     """
+    from hachi.cli.first_run import _load_usable_settings
+
+    notice = _missing_key_notice(_load_usable_settings(errors))
     if dry_run:
         from hachi.daemon import (
             DaemonConfig,
@@ -50,8 +101,9 @@ def daemon_install(
             unit = build_systemd_unit(argv)
         else:
             unit = "\n".join(argv)
-        console.print(f"[dim]# dry-run (platform: {platform})[/dim]")
-        console.print(unit)
+        errors.print(f"[dim]# dry-run (platform: {platform})[/dim]")
+        typer.echo(unit)
+        _show(notice)
         return
 
     try:
@@ -60,6 +112,12 @@ def daemon_install(
     except Exception as exc:
         console.print(f"[red]daemon install failed:[/red] {exc}")
         raise typer.Exit(1) from exc
+    _show(notice)
+
+
+def _show(notice: str | None) -> None:
+    if notice:
+        errors.print(notice, style="yellow", markup=False, soft_wrap=True)
 
 
 @daemon_app.command("uninstall")

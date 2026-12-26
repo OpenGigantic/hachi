@@ -9,10 +9,11 @@ import anyio
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile, params
 from fastapi.responses import FileResponse
 
+from hachi.core.runtime.job_handlers import extract_now
+from hachi.core.storage import FileMeta, FileMetaStore, FilePipeline, resolve_media_type
+
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from hachi.core.storage import FileMeta
 
 
 # Max upload size guard: read from [files] settings, fallback 50 MB.
@@ -44,15 +45,10 @@ def _files_scan_hook() -> str:
         return "noop"
 
 
-def _get_file_pipeline() -> Any:
+def _get_file_pipeline() -> FilePipeline:
     """Build a FilePipeline from paths (one per request; lightweight)."""
     from hachi.core.config import get_hachi_paths
-    from hachi.core.storage import (
-        FileMetaStore,
-        FilePipeline,
-        LocalStorageProvider,
-        resolve_scanner,
-    )
+    from hachi.core.storage import LocalStorageProvider, resolve_scanner
 
     paths = get_hachi_paths()
     meta_store = FileMetaStore(paths.files_db, defer_init=True)
@@ -68,7 +64,6 @@ def _get_file_pipeline() -> Any:
 
 def _get_file_meta_store() -> Any:
     from hachi.core.config import get_hachi_paths
-    from hachi.core.storage import FileMetaStore
 
     return FileMetaStore(get_hachi_paths().files_db, defer_init=True)
 
@@ -79,27 +74,8 @@ def _reject_path_traversal(file_id: str) -> None:
         raise HTTPException(status_code=400, detail="Invalid file_id")
 
 
-def _trigger_extraction_inline(file_id: str, name: str, media_type: str) -> None:
-    """Best-effort inline extraction when the durable path is unavailable."""
-    try:
-        from hachi.core.runtime.job_handlers import handle_auto_extract
-
-        handle_auto_extract(
-            event_name="file.uploaded",
-            event_payload={
-                "file_id": file_id,
-                "name": name,
-                "media_type": media_type,
-            },
-        )
-    except Exception:
-        pass  # Non-fatal; file stays at 'stored' until a job worker picks it up.
-
-
 def _fetch_file_with_access(file_id: str, caller_hash: str | None) -> tuple[FileMeta | None, bool]:
     """Fetch a file's metadata and ownership in one query (worker-thread helper)."""
-    from hachi.core.storage import FileMetaStore
-
     store = _get_file_meta_store()
     if isinstance(store, FileMetaStore):
         return store.get_with_access(file_id, caller_hash)
@@ -109,10 +85,10 @@ def _fetch_file_with_access(file_id: str, caller_hash: str | None) -> tuple[File
     return meta, bool(store.is_accessible(file_id, caller_hash))
 
 
-def _list_accessible_files(caller_hash: str | None) -> list[dict[str, object]]:
+def _list_accessible_files(caller_hash: str | None) -> list[FileMeta]:
     """List caller-accessible file metadata records (worker-thread helper)."""
-    store = _get_file_meta_store()
-    return [m.model_dump() for m in store.list_all(owner_token_hash=caller_hash)]
+    files: list[FileMeta] = _get_file_meta_store().list_all(owner_token_hash=caller_hash)
+    return files
 
 
 def _resolve_file_content(
@@ -147,17 +123,15 @@ def _ingest_uploaded_stream(
     data: IO[bytes],
     caller_hash: str | None,
 ) -> FileMeta:
-    """Run streaming file ingest and best-effort inline extraction off the event loop."""
+    """Store the file and read its text, which takes seconds for a long document."""
     pipeline = _get_file_pipeline()
-    meta: FileMeta = pipeline.ingest(
+    meta = pipeline.ingest(
         name=name,
         media_type=media_type,
         data=data,
         owner_token_hash=caller_hash,
     )
-    if meta.status != "quarantined":
-        _trigger_extraction_inline(meta.file_id, meta.name, meta.media_type)
-    return meta
+    return extract_now(meta)
 
 
 def build_files_router(
@@ -188,20 +162,19 @@ def _add_upload_routes(
     async def upload_file(
         request: Request,
         file: UploadFile = File(...),  # noqa: B008
-        media_type_override: str | None = Query(default=None, alias="media_type"),
-    ) -> Any:
-        """Ingest a multipart file upload into the managed attachment store.
+        claimed_type: str | None = Query(default=None, alias="media_type"),
+    ) -> FileMeta:
+        """Store an uploaded file and read its text.
 
-        Validates type and size BEFORE storage.  Returns :class:`FileMeta` JSON.
-        A ``file.uploaded`` event is emitted after storage so the reactive
-        extract-and-index pipeline fires asynchronously via the JobRegistry.
+        Its name decides its type. The ``media_type`` parameter and the type of the form
+        field count only when the name doesn't tell. If Hachi can't read the file's text,
+        ``problem`` says why and what to do about it.
         """
         if file.filename is None:
             raise HTTPException(status_code=400, detail="Filename is required")
 
         caller_hash = _require_auth(request)
-        # Infer MIME type: explicit override → content_type header → extension.
-        effective_type = media_type_override or file.content_type or "application/octet-stream"
+        media_type = resolve_media_type(file.filename, claimed_type or file.content_type or "")
 
         # Fast-path size check when Starlette already knows the spooled upload size.
         max_bytes = _files_max_bytes()
@@ -219,10 +192,10 @@ def _add_upload_routes(
 
         try:
             await file.seek(0)
-            meta = await anyio.to_thread.run_sync(
+            return await anyio.to_thread.run_sync(
                 _ingest_uploaded_stream,
                 file.filename,
-                effective_type,
+                media_type,
                 file.file,
                 caller_hash,
             )
@@ -235,8 +208,6 @@ def _add_upload_routes(
         finally:
             await file.close()
 
-        return meta.model_dump()
-
 
 def _add_read_routes(
     files_router: APIRouter,
@@ -245,13 +216,13 @@ def _add_read_routes(
     """Add the routes that list files and read one's metadata or content."""
 
     @files_router.get("", summary="List all file attachments")
-    async def list_files(request: Request) -> Any:
+    async def list_files(request: Request) -> list[FileMeta]:
         """Return stored file metadata records accessible to the caller, newest first."""
         caller_hash = _require_auth(request)
         return await anyio.to_thread.run_sync(_list_accessible_files, caller_hash)
 
     @files_router.get("/{file_id}", summary="Get file metadata")
-    async def get_file_meta(file_id: str, request: Request) -> Any:
+    async def get_file_meta(file_id: str, request: Request) -> FileMeta:
         """Return the :class:`FileMeta` record for a single *file_id*."""
         _reject_path_traversal(file_id)
         caller_hash = _require_auth(request)
@@ -265,7 +236,7 @@ def _add_read_routes(
                 status_code=403,
                 detail="access denied: file is owned by another caller",
             )
-        return meta.model_dump()
+        return meta
 
     @files_router.get("/{file_id}/content", summary="Stream raw file content")
     async def get_file_content(file_id: str, request: Request) -> Any:

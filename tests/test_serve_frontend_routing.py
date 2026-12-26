@@ -69,7 +69,7 @@ UNCOLLIDED_SPA_ROUTES = (
     "/authoring",
 )
 
-#: SPA routes that DO collide: the gateway owns the same path, so the API wins.
+#: SPA routes that DO collide: the gateway owns the same path, so API clients get the API.
 COLLIDED_SPA_ROUTES = ("/memory", "/skills", "/approvals", "/integrations")
 
 
@@ -82,17 +82,12 @@ def test_deep_links_fall_back_to_index_html(client) -> None:
 
 
 def test_known_spa_route_collisions(client) -> None:
-    """Document that four frontend routes are shadowed by gateway API routes.
+    """A plain request to a URL that a page and an API route share gets the API's answer.
 
     ``/memory``, ``/skills``, ``/approvals`` and ``/integrations`` are each both a
-    frontend page and a REST endpoint. Routing resolves to the API, so opening
-    those pages directly (or refreshing them) returns JSON (or 503), never the
-    app. API routes must win (registered first, deliberately), so the fix belongs
-    on the frontend side: move these pages under a distinct prefix such as
-    ``/app/*``, or move the REST surface under ``/api/*``.
-
-    Asserted rather than merely described, so whoever fixes it has a test to flip
-    and the collision cannot be mistaken for a fallback failure.
+    frontend page and a REST endpoint. API routes are registered first, so API clients
+    keep their answers. A browser's page load gets the web UI instead (BB-1351), which
+    ``tests/integration/test_serve_page_navigation.py`` covers.
     """
     for route in COLLIDED_SPA_ROUTES:
         resp = client.get(route)

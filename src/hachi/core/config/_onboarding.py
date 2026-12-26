@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlparse
@@ -13,21 +14,25 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from hachi.core import security
+from hachi.core.config._cost_caps import parse_cost_cap
+from hachi.core.config._first_start import has_chosen_provider
 from hachi.core.config._loader import (
     load_effective_config,
     read_env,
     set_env,
     unset_env,
-    write_global_config,
 )
+from hachi.core.config._model_change import follow_provider
 from hachi.core.config._paths import (
     HachiPaths,
     ensure_directories,
     get_hachi_paths,
 )
+from hachi.core.config._permission_tier import read_folder_answer, save_permission_tier
 from hachi.core.config._provider_answers import apply_connection_answers
-from hachi.core.config._settings import PermissionTier, ProviderKind
-from hachi.core.security import generate_permissions_og
+from hachi.core.config._provider_keys import locate_server, sendable_key_variable
+from hachi.core.config._saved_settings import edit_saved_settings, use_provider_in_force
+from hachi.core.config._settings import DEFAULT_MODEL, PermissionTier, ProviderKind
 from hachi.core.storage import atomic_write_json, quarantine_corrupt_file
 from hachi.gateway.workspace import install_optional_skill_pack
 
@@ -91,13 +96,13 @@ def provider_requires_api_key(
     A self-hosted OpenAI-compatible endpoint is normally unauthenticated: the user
     points Hachi at a server on their own machine and configures no key reference.
     Demanding a key for that shape would bounce them back into setup on every boot
-    even though the endpoint answers fine.
+    even though the endpoint answers fine. The vendor's own server always needs one.
     """
     kind_n = (kind or "").strip().lower()
     if kind_n in _KEYLESS_PROVIDERS:
         return False
     if (base_url or "").strip() and not (api_key_env or "").strip():
-        return False
+        return is_own_server(kind_n, base_url)
     return True
 
 
@@ -105,17 +110,17 @@ def provider_requires_api_key(
 # Used by the conversational quickstart so non-technical users don't have to know
 # model identifiers.
 _PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
-    "anthropic": {"model": "claude-haiku-4-5", "api_key_env": "ANTHROPIC_API_KEY"},
-    "openai-compatible": {"model": "gpt-4o-mini", "api_key_env": "OPENAI_API_KEY"},
-    "openrouter": {"model": "openai/gpt-4o-mini", "api_key_env": "OPENROUTER_API_KEY"},
-    "groq": {"model": "llama-3.3-70b-versatile", "api_key_env": "GROQ_API_KEY"},
+    "anthropic": {"model": DEFAULT_MODEL, "api_key_env": "ANTHROPIC_API_KEY"},
+    "openai-compatible": {"model": "gpt-6-luna", "api_key_env": "OPENAI_API_KEY"},
+    "openrouter": {"model": "openai/gpt-6-luna", "api_key_env": "OPENROUTER_API_KEY"},
+    "groq": {"model": "openai/gpt-oss-120b", "api_key_env": "GROQ_API_KEY"},
     "together": {
-        "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "model": "meta-models/Muse-Glimmer-30B",
         "api_key_env": "TOGETHER_API_KEY",
     },
-    "deepseek": {"model": "deepseek-chat", "api_key_env": "DEEPSEEK_API_KEY"},
+    "deepseek": {"model": "deepseek-flash", "api_key_env": "DEEPSEEK_API_KEY"},
     "ollama": {"model": "llama3.1", "api_key_env": ""},
-    "gemini": {"model": "gemini-2.0-flash", "api_key_env": "GEMINI_API_KEY"},
+    "gemini": {"model": "gemini-3.5-flash-lite", "api_key_env": "GEMINI_API_KEY"},
     "chatgpt-web": {"model": "gpt-4o", "api_key_env": "CHATGPT_SESSION_TOKEN"},
 }
 
@@ -159,6 +164,15 @@ class ProviderProbeResult:
     latency_ms: int | None = None
     models: list[str] = field(default_factory=list)
 
+    def lists_model(self, model: str) -> bool:
+        """Return whether the provider has *model*, or names no models at all.
+
+        A list can hold only the dated name of a model, such as ``claude-haiku-4-5-20251001``.
+        """
+        return not self.models or any(
+            name == model or name.startswith(f"{model}-20") for name in self.models
+        )
+
 
 # Key portal URLs displayed inline during guided setup when a user needs a key.
 PROVIDER_KEY_URLS: dict[str, str] = {
@@ -181,6 +195,29 @@ _PROVIDER_PROBE_BASE_URLS: dict[str, str] = {
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
     "ollama": "http://127.0.0.1:11434/v1",
 }
+
+
+def is_own_server(kind: str, base_url: str | None) -> bool:
+    """Return whether *base_url* is the address of the provider that *kind* names."""
+    own = _PROVIDER_PROBE_BASE_URLS.get(kind, "https://api.openai.com/v1")
+    return locate_server(kind, base_url, own)[1]
+
+
+def key_variable_for(kind: str, base_url: str | None) -> str:
+    """Return the variable that a key is saved under when the user types it for a provider.
+
+    Each address besides the vendor's has a name of its own, so that no key replaces another
+    one or goes to the wrong server. The server's name in it can be the same for two addresses,
+    so a checksum of the address follows. It is empty for a provider without a key.
+    """
+    vendor = default_api_key_env_for(kind)
+    if not vendor or not base_url or is_own_server(kind, base_url):
+        return vendor
+    address = urlparse(base_url.strip().rstrip("/"))
+    host = address.netloc.rpartition("@")[2].lower()
+    checksum = sha256(address._replace(netloc=host).geturl().encode()).hexdigest()[:8]
+    server = re.sub(r"[^a-z0-9]+", "_", host).strip("_")
+    return "_".join(filter(None, ("HACHI_SERVER", server, checksum, "API_KEY"))).upper()
 
 
 def _persist_to_dotenv(paths: HachiPaths, env_name: str, key: str) -> KeyPersistResult:
@@ -269,8 +306,8 @@ def forget_provider_api_key(
     Clears, best effort, in this order:
 
     1. ``os.environ[env_name]`` for the running process;
-    2. the OS secret store (keyring), verified by read-back;
-    3. the ``0600`` ``config_dir/.env`` fallback written on headless machines.
+    2. the ``0600`` ``config_dir/.env`` fallback written on headless machines;
+    3. the OS keyring and the encrypted file, verified by read-back.
 
     Returns a short human-readable list of the places a key was actually
     removed from, so the caller can tell the user what changed. An empty list
@@ -286,6 +323,15 @@ def forget_provider_api_key(
     if unset_env(env_name):
         cleared.append("this session's environment")
 
+    # Before the stores, because they refuse a key that is still in this file.
+    env_file = resolved_paths.config_dir / ".env"
+    try:
+        removed = security.remove_dotenv_value(env_file, env_name)
+    except OSError:
+        removed = False
+    if removed:
+        cleared.append(str(env_file))
+
     try:
         store = secret_store
         if store is None:
@@ -295,21 +341,16 @@ def forget_provider_api_key(
         # Only report the keyring when a key was actually there and is now gone;
         # "get() is None" alone is also true when nothing was ever stored.
         had_key = store.get(env_name) is not None
-        store.delete(env_name)
+        try:
+            store.delete(env_name)
+        except security.KeyStoreError as exc:  # The stores that Hachi can open are clear.
+            logger.warning("A copy of the rejected %s may be left: %s", env_name, exc.detail)
         if had_key and store.get(env_name) is None:
             cleared.append("the OS secret store")
     except Exception:
         # A keyring that cannot delete is reported as "not cleared"; the caller
         # still forces the prompt, so a new key overwrites it either way.
         pass
-
-    env_file = resolved_paths.config_dir / ".env"
-    try:
-        removed = security.remove_dotenv_value(env_file, env_name)
-    except OSError:
-        removed = False
-    if removed:
-        cleared.append(str(env_file))
 
     return cleared
 
@@ -389,7 +430,7 @@ def probe_provider_connection(
                 ),
             )
 
-    client_kwargs: dict[str, Any] = {"timeout": timeout_s, "follow_redirects": True}
+    client_kwargs: dict[str, Any] = {"timeout": timeout_s, "follow_redirects": False}
     if transport is not None:
         client_kwargs["transport"] = transport
 
@@ -459,10 +500,14 @@ def probe_provider_connection(
         )
 
     # Cloud / OpenAI-compatible / Anthropic providers require a key.
-    env_name = (api_key_env or default_api_key_env_for(kind_n)).strip()
+    own = _PROVIDER_PROBE_BASE_URLS.get(kind_n, "https://api.openai.com/v1")
+    address, is_own = locate_server(kind_n, base_url, own)
+    env_name = sendable_key_variable(
+        default_api_key_env_for(kind_n), api_key_env, is_own_address=is_own
+    ).strip()
     env_val = read_env(env_name, "").strip() if env_name else ""
     resolved_key = (api_key or "").strip() or env_val
-    if not resolved_key and env_name:
+    if not resolved_key and env_name and is_own:
         try:
             from hachi.core.security import create_default_secret_store
 
@@ -472,7 +517,7 @@ def probe_provider_connection(
         except Exception:
             pass
 
-    if not resolved_key and not explicit_endpoint:
+    if not resolved_key and is_own and not explicit_endpoint:
         portal = PROVIDER_KEY_URLS.get(kind_n, "")
         hint = f" Get one at {portal}" if portal else ""
         return ProviderProbeResult(
@@ -481,16 +526,12 @@ def probe_provider_connection(
         )
 
     if kind_n == "anthropic":
-        root = (base_url or _PROVIDER_PROBE_BASE_URLS["anthropic"]).rstrip("/")
-        url = f"{root}/v1/models"
+        url = f"{address}/v1/models"
         headers: dict[str, str] = {"anthropic-version": "2023-06-01"}
         if resolved_key:
             headers["x-api-key"] = resolved_key
     else:
-        resolved_base = (
-            base_url or _PROVIDER_PROBE_BASE_URLS.get(kind_n, "https://api.openai.com/v1")
-        ).rstrip("/")
-        url = f"{resolved_base}/models"
+        url = f"{address}/models"
         # A user-supplied endpoint may be an unauthenticated local server: send no
         # Authorization header rather than an empty bearer token.
         headers = {"Authorization": f"Bearer {resolved_key}"} if resolved_key else {}
@@ -565,19 +606,6 @@ def probe_provider_connection(
         latency_ms=latency_ms,
         message=f"{kind_n} returned unexpected HTTP {resp.status_code} from {url}.",
     )
-
-
-def _headers_answer(answers: dict[str, Any], current: dict[str, str]) -> dict[str, str]:
-    """Return the provider headers a plan asks for.
-
-    A plan without ``headers`` keeps *current*, and an empty mapping clears them.
-    """
-    if "headers" not in answers:
-        return current
-    raw = answers["headers"]
-    if not isinstance(raw, dict):
-        raise ValueError("provider.headers must be a mapping of header names to values")
-    return {str(name): str(value) for name, value in raw.items()}
 
 
 def resolve_provider_model(
@@ -760,7 +788,6 @@ class OnboardingService:
         api_key_env: str | None = None,
         permission_tier: str = "guided",
         enable_memory: bool = True,
-        project_dir: Path | None = None,
     ) -> SetupPlan:
         """One-call conversational setup: pick provider + safety, persist, done.
 
@@ -784,23 +811,21 @@ class OnboardingService:
         }
         tier = "recommended" if enable_memory else "lightning"
         plan_payload = self.build_tier_plan(tier, answers)
-        return self.apply_setup(plan_payload, project_dir=project_dir)
+        return self.apply_setup(plan_payload)
 
     def needs_setup(self, project_dir: Path | None = None) -> bool:
-        config = load_effective_config(project_dir=project_dir, paths=self.paths)
+        """Whether setup still has to pick a provider, which is never so once a user chose one."""
         state = self.resume_state()
+        if has_chosen_provider(
+            self.paths, project_dir, setup_tier=state.selected_tier, steps=state.completed_steps
+        ):
+            return False
+        is_marked_done = {"provider", "safety"}.issubset(state.completed_steps)
+        return not is_marked_done or self.needs_provider_key(project_dir)
 
-        provider_ready = bool(config.provider.kind and config.provider.model)
-        tier_ready = bool(config.permissions.tier)
-        completed = set(state.completed_steps)
-        is_marked_done = {"provider", "safety"}.issubset(completed)
-
-        if not (provider_ready and tier_ready and is_marked_done):
-            return True
-
-        # Even when setup is marked done, verify the provider key is actually
-        # resolvable so we route the user back to Setup instead of booting into
-        # a crash.  Keyless providers (Ollama) skip this check.
+    def needs_provider_key(self, project_dir: Path | None = None) -> bool:
+        """Whether the configured provider needs an API key that can't be found."""
+        config = load_effective_config(project_dir=project_dir, paths=self.paths)
         kind = str(config.provider.kind).strip().lower()
         if provider_requires_api_key(
             kind,
@@ -843,165 +868,150 @@ class OnboardingService:
             show_advanced=normalized_tier == "power",
         ).model_dump(mode="python")
 
-    def apply_setup(
-        self, plan_payload: dict[str, Any], project_dir: Path | None = None
-    ) -> SetupPlan:
+    def apply_setup(self, plan_payload: dict[str, Any]) -> SetupPlan:
         plan = SetupPlan.model_validate(plan_payload)
-        config = load_effective_config(project_dir=project_dir, paths=self.paths)
-        current_provider_kind = str(config.provider.kind).strip()
-        current_provider_model = str(config.provider.model).strip()
+        custom_paths = read_folder_answer(plan.answers.get("allowed_paths"))
+        with edit_saved_settings(self.paths) as config:
+            # A plan without a provider keeps the saved one.
+            provider = plan.answers.get("provider")
+            if provider and isinstance(provider, dict):
+                use_provider_in_force(config)
+                current_provider_kind = str(config.provider.kind).strip()
+                current_provider_model = str(config.provider.model).strip()
+                kind = provider.get("kind")
+                model = provider.get("model")
+                api_key_ref = provider.get("api_key_ref")
 
-        provider = plan.answers.get("provider", {})
-        if isinstance(provider, dict):
-            kind = provider.get("kind")
-            model = provider.get("model")
-            api_key = provider.get("api_key")
-            api_key_ref = provider.get("api_key_ref")
-
-            if kind is not None:
-                normalized_kind = str(kind).strip()
-                if normalized_kind not in _PROVIDER_KINDS:
-                    raise ValueError(
-                        "provider.kind must be one of: anthropic, openai-compatible, ollama"
-                    )
-                config.provider.kind = cast(ProviderKind, normalized_kind)
-            else:
-                normalized_kind = current_provider_kind
-
-            if model is not None:
-                normalized_model = str(model).strip()
-                if not normalized_model:
-                    raise ValueError("provider.model cannot be empty")
-                config.provider.model = resolve_provider_model(
-                    normalized_kind,
-                    normalized_model,
-                    previous_kind=current_provider_kind,
-                    previous_model=current_provider_model,
-                )
-            elif normalized_kind != current_provider_kind:
-                config.provider.model = resolve_provider_model(
-                    normalized_kind,
-                    None,
-                    previous_kind=current_provider_kind,
-                    previous_model=current_provider_model,
-                )
-            config.provider.headers = _headers_answer(provider, config.provider.headers)
-
-            # API key handling. The web wizard sends the raw key as `api_key`;
-            # older clients sent it as `api_key_ref`. A raw secret must never land
-            # in the config file: persist it to the secret store + process env
-            # and record only the env-var NAME.
-            raw_api_key = api_key
-            if not raw_api_key and api_key_ref and not looks_like_env_var_name(str(api_key_ref)):
-                raw_api_key = api_key_ref
-                provider = {**provider, "api_key_ref": None}
-
-            apply_connection_answers(
-                config.provider, provider, kind_changed=normalized_kind != current_provider_kind
-            )
-
-            if raw_api_key:
-                env_name = persist_provider_api_key(
-                    normalized_kind,
-                    str(raw_api_key),
-                    api_key_env=config.provider.api_key_env,
-                    paths=self.paths,
-                )
-                if env_name:
-                    config.provider.api_key_ref = env_name
-                    config.provider.api_key_env = env_name
-
-        safety_tier = plan.answers.get("permission_tier")
-        previous_tier = str(config.permissions.tier).strip()
-        allowed_paths_raw = plan.answers.get("allowed_paths")
-        custom_paths: list[str] | None = None
-        if isinstance(allowed_paths_raw, list):
-            cleaned_paths = [str(p).strip() for p in allowed_paths_raw if str(p).strip()]
-            custom_paths = cleaned_paths or None
-
-        if safety_tier is not None:
-            normalized_tier = str(safety_tier).strip()
-            if normalized_tier not in _PERMISSION_TIERS:
-                raise ValueError("permission_tier must be one of: sandbox, guided, unrestricted")
-            config.permissions.tier = cast(PermissionTier, normalized_tier)
-
-        limits_answers = plan.answers.get("limits")
-        if isinstance(limits_answers, dict):
-            for limit_field in (
-                "max_daily_cost_usd",
-                "max_session_cost_usd",
-                "max_turn_cost_usd",
-            ):
-                if limit_field in limits_answers:
-                    raw_val = limits_answers[limit_field]
-                    if raw_val is None:
-                        setattr(config.limits, limit_field, None)
-                    elif isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
-                        if float(raw_val) <= 0:
-                            raise ValueError(f"limits.{limit_field} must be positive")
-                        setattr(config.limits, limit_field, float(raw_val))
-                    else:
-                        raise ValueError(f"limits.{limit_field} must be a positive number")
-
-        memory_answers = plan.answers.get("memory", {})
-        if isinstance(memory_answers, dict):
-            if "enable_session_history" in memory_answers:
-                value = memory_answers["enable_session_history"]
-                if not isinstance(value, bool):
-                    raise ValueError("memory.enable_session_history must be a boolean")
-                config.memory.enable_session_history = value
-            if "enable_semantic_memory" in memory_answers:
-                value = memory_answers["enable_semantic_memory"]
-                if not isinstance(value, bool):
-                    raise ValueError("memory.enable_semantic_memory must be a boolean")
-                config.memory.enable_semantic_memory = value
-        elif plan.enable_memory:
-            config.memory.enable_session_history = True
-            config.memory.enable_semantic_memory = True
-
-        integrations = plan.answers.get("integrations", {})
-        if isinstance(integrations, dict):
-            for cap_id, cap_answer in integrations.items():
-                if cap_id not in config.capabilities:
-                    continue
-
-                cap_state = config.capabilities[cap_id]
-                if isinstance(cap_answer, dict):
-                    if "enabled" in cap_answer:
-                        enabled = cap_answer["enabled"]
-                        if not isinstance(enabled, bool):
-                            raise ValueError(f"integrations.{cap_id}.enabled must be a boolean")
-                        cap_state.enabled = enabled
-                    if "configured" in cap_answer:
-                        configured = cap_answer["configured"]
-                        if not isinstance(configured, bool):
-                            raise ValueError(f"integrations.{cap_id}.configured must be a boolean")
-                        cap_state.configured = configured
+                if kind is not None:
+                    normalized_kind = str(kind).strip()
+                    if normalized_kind not in _PROVIDER_KINDS:
+                        raise ValueError(
+                            "provider.kind must be one of: anthropic, openai-compatible, ollama"
+                        )
+                    config.provider.kind = cast(ProviderKind, normalized_kind)
                 else:
-                    if not isinstance(cap_answer, bool):
-                        raise ValueError(f"integrations.{cap_id} must be a boolean")
-                    cap_state.enabled = cap_answer
+                    normalized_kind = current_provider_kind
 
-                if cap_state.enabled:
-                    install_optional_skill_pack(cap_id)
+                if model is not None:
+                    normalized_model = str(model).strip()
+                    if not normalized_model:
+                        raise ValueError("provider.model cannot be empty")
+                    config.provider.model = resolve_provider_model(
+                        normalized_kind,
+                        normalized_model,
+                        previous_kind=current_provider_kind,
+                        previous_model=current_provider_model,
+                    )
+                elif normalized_kind != current_provider_kind:
+                    config.provider.model = resolve_provider_model(
+                        normalized_kind,
+                        None,
+                        previous_kind=current_provider_kind,
+                        previous_model=current_provider_model,
+                    )
+                follow_provider(config, current_provider_kind, current_provider_model)
 
-        write_global_config(config, paths=self.paths)
+                # API key handling. The web wizard sends the raw key as `api_key`;
+                # older clients sent it as `api_key_ref`. A raw secret must never land
+                # in the config file: persist it to the secret store + process env
+                # and record only the env-var NAME.
+                raw_key = provider.get("api_key")
+                if not raw_key and api_key_ref and not looks_like_env_var_name(str(api_key_ref)):
+                    raw_key = api_key_ref
+                    provider = {**provider, "api_key_ref": None}
 
-        # Ensure device-permissions.og stays in sync with settings.toml so the first
-        # `hachi run` never pops up a second redundant permissions wizard. Preserve any
-        # pre-existing hand-edited file when neither tier nor allowed_paths changed.
-        perm_file = self.paths.permissions_file
-        should_write_perms = (
-            not perm_file.exists()
-            or custom_paths is not None
-            or (safety_tier is not None and config.permissions.tier != previous_tier)
-        )
-        if should_write_perms:
-            perm_file.parent.mkdir(parents=True, exist_ok=True)
-            perm_file.write_text(
-                generate_permissions_og(config.permissions.tier, custom_paths),
-                encoding="utf-8",
-            )
+                apply_connection_answers(
+                    config.provider, provider, kind_changed=normalized_kind != current_provider_kind
+                )
+
+                if raw_key:
+                    env_name = persist_provider_api_key(
+                        normalized_kind,
+                        str(raw_key),
+                        api_key_env=config.provider.api_key_env
+                        or key_variable_for(normalized_kind, config.provider.base_url),
+                        paths=self.paths,
+                    )
+                    if env_name:
+                        config.provider.api_key_ref = env_name
+                        config.provider.api_key_env = env_name
+
+            safety_tier = plan.answers.get("permission_tier")
+            if safety_tier is not None:
+                normalized_tier = str(safety_tier).strip()
+                if normalized_tier not in _PERMISSION_TIERS:
+                    raise ValueError(
+                        "permission_tier must be one of: sandbox, guided, unrestricted"
+                    )
+                config.permissions.tier = cast(PermissionTier, normalized_tier)
+
+            limits_answers = plan.answers.get("limits")
+            if isinstance(limits_answers, dict):
+                for limit_field in (
+                    "max_daily_cost_usd",
+                    "max_session_cost_usd",
+                    "max_turn_cost_usd",
+                ):
+                    if limit_field in limits_answers:
+                        raw_val = limits_answers[limit_field]
+                        if raw_val is None:
+                            setattr(config.limits, limit_field, None)
+                        elif isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+                            cap = parse_cost_cap(raw_val, f"limits.{limit_field}")
+                            if cap <= 0:
+                                raise ValueError(f"limits.{limit_field} must be positive")
+                            setattr(config.limits, limit_field, cap)
+                        else:
+                            raise ValueError(f"limits.{limit_field} must be a positive number")
+
+            memory_answers = plan.answers.get("memory", {})
+            if isinstance(memory_answers, dict):
+                if "enable_session_history" in memory_answers:
+                    value = memory_answers["enable_session_history"]
+                    if not isinstance(value, bool):
+                        raise ValueError("memory.enable_session_history must be a boolean")
+                    config.memory.enable_session_history = value
+                if "enable_semantic_memory" in memory_answers:
+                    value = memory_answers["enable_semantic_memory"]
+                    if not isinstance(value, bool):
+                        raise ValueError("memory.enable_semantic_memory must be a boolean")
+                    config.memory.enable_semantic_memory = value
+            elif plan.enable_memory:
+                config.memory.enable_session_history = True
+                config.memory.enable_semantic_memory = True
+
+            integrations = plan.answers.get("integrations", {})
+            if isinstance(integrations, dict):
+                for cap_id in sorted(integrations.keys() & config.capabilities.keys()):
+                    cap_answer = integrations[cap_id]
+                    cap_state = config.capabilities[cap_id]
+                    if isinstance(cap_answer, dict):
+                        if "enabled" in cap_answer:
+                            enabled = cap_answer["enabled"]
+                            if not isinstance(enabled, bool):
+                                raise ValueError(f"integrations.{cap_id}.enabled must be a boolean")
+                            cap_state.enabled = enabled
+                        if "configured" in cap_answer:
+                            configured = cap_answer["configured"]
+                            if not isinstance(configured, bool):
+                                raise ValueError(
+                                    f"integrations.{cap_id}.configured must be a boolean"
+                                )
+                            cap_state.configured = configured
+                    else:
+                        if not isinstance(cap_answer, bool):
+                            raise ValueError(f"integrations.{cap_id} must be a boolean")
+                        cap_state.enabled = cap_answer
+
+        for cap_id in integrations if isinstance(integrations, dict) else ():
+            if cap_id in config.capabilities and config.capabilities[cap_id].enabled:
+                install_optional_skill_pack(cap_id)
+
+        # Setup leaves the permissions file alone unless the user chose something in it, but
+        # the first `hachi run` needs one, or it asks the user again.
+        has_permissions = self.paths.permissions_file.exists()
+        if safety_tier is not None or custom_paths is not None or not has_permissions:
+            save_permission_tier(config.permissions.tier, custom_paths, paths=self.paths)
 
         state = self.resume_state()
         state.selected_tier = plan.tier

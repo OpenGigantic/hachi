@@ -1,8 +1,7 @@
 """CockpitFooter: bottom key-hints band for the Hachi Cockpit.
 
-Left side: hint string  ``<view>  ·  :cmd  ?help  ·  ⌃O altitude``
-Right side: per-view key hints from nav.footer_keys(view_id) as
-            ``key  label`` pairs (key in BRAND, label in dim).
+Shows the keys of the view, from nav.footer_keys(view_id), and then the ones that work in
+every view, as ``key label`` pairs (key in BRAND, label in dim). They fit 80 columns.
 
 Re-renders via ``set_view(view_id)``, which the screen calls on every view switch.
 """
@@ -12,7 +11,7 @@ from __future__ import annotations
 from rich.text import Text
 from textual.widgets import Static
 
-from hachi.tui.cockpit.nav import footer_keys
+from hachi.tui.cockpit.nav import common_keys, footer_keys
 from hachi.tui.theme import BORDER_MUTED, BRAND, SURFACE
 
 _DIM = "#6E6A74"
@@ -31,7 +30,7 @@ class CockpitFooter(Static):
 
     DEFAULT_CSS = f"""
     CockpitFooter {{
-        height: 1;
+        height: 2;
         width: 1fr;
         background: {SURFACE};
         border-top: tall {BORDER_MUTED};
@@ -59,22 +58,12 @@ class CockpitFooter(Static):
 
     def _render_footer(self) -> None:
         """Build and apply the footer Rich Text renderable."""
-        view_id = self._view_id
-        t = Text(no_wrap=True)
-
-        # Left hint
-        t.append(f"{view_id}", style=_DIM)
-        t.append("  ·  :cmd  ?help  ·  ⌃O altitude", style=_DIM)
-
-        # Spacer (terminal: use spaces)
-        t.append("  " * 6)
-
-        # Per-view key hints
-        keys = footer_keys(view_id)
-        for i, fk in enumerate(keys):
-            t.append(fk.key, style=f"bold {BRAND}")
-            t.append(f" {fk.label}", style=_DIM)
-            if i < len(keys) - 1:
-                t.append("  ", style="")
-
+        t = Text(no_wrap=True, overflow="ellipsis")
+        for index, keys in enumerate((footer_keys(self._view_id), common_keys(self._view_id))):
+            if index:
+                t.append(" · ", style=_DIM)
+            for position, hint in enumerate(keys):
+                t.append("  " if position else "")
+                t.append(hint.key, style=f"bold {BRAND}")
+                t.append(f" {hint.label}", style=_DIM)
         self.update(t)

@@ -357,3 +357,10 @@ def test_recent_failures_empty_for_no_down_turns() -> None:
     rows = [_row(id="r1", rating="up"), _row(id="r2", rating=None)]
     r = build_failure_report(rows)
     assert r.recent_failures == []
+
+
+def test_a_declined_turn_counts_as_errored() -> None:
+    """BB-650: it has no answer, as an empty reply hasn't."""
+    rows = [{"agent_output": "[DECLINED] It could enable harm."}, {"agent_output": "Done."}]
+
+    assert build_failure_report(rows).errored_turns == 1

@@ -17,6 +17,8 @@ from hachi.core.llm._routing.capability import Capability
 from hachi.core.llm._routing.descriptor import ModelDescriptor, Pricing
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
     from hachi.core.providers.registry import ProviderRegistry
 
 logger = logging.getLogger(__name__)
@@ -75,35 +77,37 @@ class ModelRegistry:
         Returns ``None`` when no registered descriptor has a matching prefix and
         no exact match is found; the caller decides whether to fall back.
         """
-        model_lower = (model_id or "").lower()
+        priced = [found for found in self._by_id.values() if found.pricing is not None]
+        found = _closest_to(model_id, priced)
+        return found.pricing if found is not None else None
 
-        # Exact match first.
-        if model_lower in self._by_id and self._by_id[model_lower].pricing is not None:
-            return self._by_id[model_lower].pricing
+    def context_window_of(self, model_id: str) -> int | None:
+        """Return how many tokens a model accepts, or None when the registry doesn't know it.
 
-        # Longest prefix match.
-        best: Pricing | None = None
-        best_len = -1
-        for mid, desc in self._by_id.items():
-            if desc.pricing is None:
-                continue
-            if model_lower.startswith(mid.lower()) and len(mid) > best_len:
-                best, best_len = desc.pricing, len(mid)
-
-        return best
+        Args:
+            model_id: The model's id, which can end in a date that the registry leaves out.
+        """
+        found = _closest_to(model_id, self._by_id.values())
+        return found.context_window if found is not None else None
 
     # ------------------------------------------------------------------
     # Factory
     # ------------------------------------------------------------------
 
     @classmethod
-    def build(cls, config: object, providers: ProviderRegistry | None) -> ModelRegistry:
+    def build(
+        cls,
+        config: object,
+        providers: ProviderRegistry | None,
+        warn: Callable[[str], None] = logger.warning,
+    ) -> ModelRegistry:
         """Seed a registry from bundled defaults, provider discovery, and config overrides.
 
         Args:
             config: A :class:`~hachi.core.config.ResolvedConfig`-compatible object.
                     Only ``config.routing.model_overrides`` is consumed.
             providers: A :class:`~hachi.core.providers.registry.ProviderRegistry`.
+            warn: Takes one line for each mistake in what the user says about models.
 
         Returns:
             A populated :class:`ModelRegistry`.
@@ -112,13 +116,14 @@ class ModelRegistry:
 
         # 1. Bundled defaults + user config_dir/model-registry.json (lowest precedence).
         from hachi.core.config import get_hachi_paths
+        from hachi.core.llm._routing.overrides import read_overrides
         from hachi.core.llm._routing.registry_data import load_model_registry_json
 
         try:
             override_path = get_hachi_paths().config_dir / "model-registry.json"
         except Exception:
             override_path = None
-        for descriptor in load_model_registry_json(override_path=override_path):
+        for descriptor in load_model_registry_json(override_path, warn):
             reg.register(descriptor)
 
         # 2. Provider-advertised models (override bundled).
@@ -139,12 +144,27 @@ class ModelRegistry:
                 )
 
         # 3. Config overrides (highest precedence).
-        try:
-            routing = getattr(config, "routing", None)
-            overrides = getattr(routing, "model_overrides", []) if routing is not None else []
-            for override in overrides:
-                reg.register(override)
-        except Exception:
-            logger.debug("ModelRegistry.build: failed to apply config overrides", exc_info=True)
+        routing = getattr(config, "routing", None)
+        entries = getattr(routing, "model_overrides", [])
+        for descriptor in read_overrides(entries, reg.get, warn):
+            reg.register(descriptor)
 
         return reg
+
+
+def find_model_mistakes(config: object) -> tuple[str, ...]:
+    """Return what Hachi can't use of what the user says about models, a line for each mistake.
+
+    Args:
+        config: The settings, as for :meth:`ModelRegistry.build`.
+    """
+    mistakes: list[str] = []
+    ModelRegistry.build(config, None, mistakes.append)
+    return tuple(mistakes)
+
+
+def _closest_to(model_id: str, models: Iterable[ModelDescriptor]) -> ModelDescriptor | None:
+    """Return the model whose id is the longest start of *model_id*, which can be all of it."""
+    wanted = (model_id or "").lower()
+    matches = [found for found in models if wanted.startswith(found.id.lower())]
+    return max(matches, key=lambda found: len(found.id), default=None)

@@ -9,6 +9,7 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 
+from hachi.cli.commands.skill._library import load_library
 from hachi.core.display import EMPTY_VALUE
 
 console = Console()
@@ -31,11 +32,7 @@ def skill_traverse(
     - entry: preferred sub-node to load first when this is a subgraph root
     - depth: how many requires edges to follow automatically
     """
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
-
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine = load_library()
     result = engine.get_traverse_hints(name)
     if result is None:
         console.print(f"[red]Skill not found:[/red] {name} [dim](see `hachi skill list`)[/dim]")
@@ -69,8 +66,6 @@ def skill_assert(
     works as a CI gate. Supply inputs with --param k=v (repeatable).
     """
     from hachi.core.skills import evaluate_assertions
-    from hachi.gateway.workspace import get_skills_dir
-    from hachi.og_engine.engine import SkillEngine
 
     params: dict[str, str] = {}
     for item in param or []:
@@ -80,9 +75,7 @@ def skill_assert(
         key, value = item.split("=", 1)
         params[key.strip()] = value.strip()
 
-    engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
-    node = engine.get_node(name)
+    node = load_library().get_node(name)
     if node is None:
         console.print(f"[red]Skill not found:[/red] {name} [dim](see `hachi skill list`)[/dim]")
         raise typer.Exit(1)

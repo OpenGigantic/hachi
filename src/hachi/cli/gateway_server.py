@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -13,29 +14,37 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 
+from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, resident_worker, set_active_runtime
+from hachi.cli.open_files import allow_open_files
+from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import (
     default_api_key_env_for,
     get_hachi_paths,
-    load_effective_config,
+    load_usable_config,
     read_env,
     set_env_default,
 )
 from hachi.core.security import create_default_secret_store
 from hachi.gateway.control_plane import GatewayControlPlane, GatewayHTTPServer
+from hachi.gateway.run_wakes import queue_missing_wakes
 from hachi.gateway.workspace import ensure_workspace
 
 if TYPE_CHECKING:
     from hachi.jobs.queue import JobQueue, ResidentWorkerThread
 
 console = Console()
+logger = logging.getLogger(__name__)
 
 #: How long one readiness request may take before the probe retries, in seconds.
 _READINESS_REQUEST_TIMEOUT_SECONDS = 2.0
 
 #: How long to wait between readiness requests, in seconds.
 _READINESS_POLL_INTERVAL_SECONDS = 0.05
+
+#: The longest that a running service takes to notice a stop signal, in seconds.
+_LONGEST_SLEEP_SECONDS = 1.0
 
 
 def _gateway_readiness_probe() -> tuple[bool, list[str], dict[str, str]]:
@@ -82,7 +91,7 @@ def _gateway_readiness_probe() -> tuple[bool, list[str], dict[str, str]]:
     try:
         from hachi.core.config import provider_requires_api_key
 
-        cfg = load_effective_config()
+        cfg = load_usable_config()
         kind = (getattr(cfg.provider, "kind", None) or "anthropic").strip().lower()
         api_key_env = getattr(cfg.provider, "api_key_env", None)
         base_url = getattr(cfg.provider, "base_url", None)
@@ -139,12 +148,15 @@ def _gateway_readiness_probe() -> tuple[bool, list[str], dict[str, str]]:
 
 
 def _wait_until_interrupted() -> None:
-    """Keep the process alive until Ctrl+C.
+    """Keep the process alive until Ctrl+C, or a signal that asks it to stop.
 
     On Windows, Ctrl+C interrupts ``time.sleep`` but not a wait on a lock or an event (BB-332).
+    On Linux, another thread can get the signal. Then nothing interrupts the sleep, and Python
+    raises here once it is over, so each one is short (BB-1131).
     """
+    stop_as_with_ctrl_c()
     while True:
-        time.sleep(60.0)
+        time.sleep(_LONGEST_SLEEP_SECONDS)
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -301,18 +313,37 @@ def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None
     _apply_quick_setup_if_needed()
     if not _pre_flight_check():
         raise typer.Exit(1)
+    stop_if_database_damaged()
     server: GatewayHTTPServer | None = None
     runtime: _InProcessGatewayRuntime | None = None
+    stop_as_with_ctrl_c()
     try:
-        server, base_url, runtime = _start_gateway_server(
-            host=host,
-            port=port,
-            attach_runtime=attach_runtime,
-        )
+        with finish_first() as stop:
+            server, base_url, runtime = _start_gateway_server(
+                host=host,
+                port=port,
+                attach_runtime=attach_runtime,
+            )
     except OSError as exc:
         console.print(f"[bold red]Failed to start gateway server:[/] {exc}")
         raise typer.Exit(1) from exc
 
+    try:
+        if not stop.is_requested:
+            _print_gateway_summary(base_url, attach_runtime=attach_runtime)
+            _wait_until_interrupted()
+    except KeyboardInterrupt:
+        console.print("[dim]Stopping gateway server...[/dim]")
+    finally:
+        ignore_repeats()
+        if runtime is not None:
+            runtime.shutdown()
+        if server is not None:
+            server.stop()
+
+
+def _print_gateway_summary(base_url: str, *, attach_runtime: bool) -> None:
+    """Print where the gateway is running, and how to sign in."""
     runtime_lines = ""
     if attach_runtime:
         runtime_lines = (
@@ -347,16 +378,6 @@ def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None
         )
     )
 
-    try:
-        _wait_until_interrupted()
-    except KeyboardInterrupt:
-        console.print("[dim]Stopping gateway server...[/dim]")
-    finally:
-        if runtime is not None:
-            runtime.shutdown()
-        if server is not None:
-            server.stop()
-
 
 def _start_gateway_server(
     host: str = "127.0.0.1",
@@ -385,6 +406,7 @@ def _start_gateway_server(
     # _resolve_gateway_auth_token already raises OSError for non-loopback without a token,
     # but we call it here unconditionally so the error is clear and happens pre-server-start.
     auth_token = _resolve_gateway_auth_token(host)
+    allow_open_files()
     runtime = _InProcessGatewayRuntime() if attach_runtime else None
     # When resuming, capture the session id so the first on_connect call replays it.
     if runtime is not None and resume_session_id is not None:
@@ -394,8 +416,9 @@ def _start_gateway_server(
     if runtime is not None:
         set_active_runtime(runtime)
 
+    plane = _build_gateway_control_plane(runtime=runtime, support=support)
     server = GatewayHTTPServer(
-        _build_gateway_control_plane(runtime=runtime, support=support),
+        plane,
         host=host,
         port=port,
         auth_token=auth_token,
@@ -406,29 +429,46 @@ def _start_gateway_server(
     except OSError as exc:
         console.print(f"[bold red]Failed to start gateway server:[/] {exc}")
         raise
+    if runtime is not None:
+        runtime.start_schedules()
+        _start_wake_worker(plane)
 
     return server, f"http://{host}:{bound_port}", runtime
 
 
-def _bind_runtime_wake_queue(cp: GatewayControlPlane) -> None:
-    """Wire a lazy wake JobQueue + resident worker onto *cp* until a session boots."""
+def _start_wake_worker(plane: GatewayControlPlane) -> None:
+    """Start the wake queue's worker, because no chat may be open when a task's time comes."""
+    try:
+        queue = plane.resolve_wake_queue()
+        if queue is not None:
+            queue_missing_wakes(queue)
+    except (sqlite3.Error, OSError):  # Hachi starts without it.
+        logger.warning("Could not start the worker for tasks that wait", exc_info=True)
+
+
+def _bind_runtime_wake_queue(cp: GatewayControlPlane, runtime: _InProcessGatewayRuntime) -> None:
+    """Wire a lazy wake JobQueue + resident worker onto *cp* for while no session is live.
+
+    The worker takes no job any more once *runtime* begins to stop.
+    """
     holder: list[tuple[JobQueue, ResidentWorkerThread]] = []
     holder_lock = threading.Lock()
 
     def _get_queue() -> JobQueue:
-        from hachi.core.runtime.job_handlers import handle_resume_run
+        from hachi.gateway.job_registry import build_job_registry
         from hachi.gateway.shared_services import ProcessSharedServices
-        from hachi.jobs.queue import JobRegistry, JobWorker, ResidentWorkerThread, SQLiteJobQueue
+        from hachi.jobs.queue import JobWorker, ResidentWorkerThread, SQLiteJobQueue
 
         shared = ProcessSharedServices.instance()
-        if shared is not None:
+        worker = resident_worker()
+        if shared is not None and worker is not None and worker.is_running:
             return shared.ensure_job_queue()
         with holder_lock:
             if not holder:
                 queue = SQLiteJobQueue()
-                registry = JobRegistry()
-                registry.register("resume_run", handle_resume_run)
-                worker = ResidentWorkerThread(JobWorker(queue, registry=registry))
+                jobs = JobWorker(queue, runtime.note_job, build_job_registry())
+                worker = ResidentWorkerThread(jobs)
+                runtime.gate.when_closed(worker.request_stop)
                 worker.start()
                 holder.append((queue, worker))
             return holder[0][0]
@@ -542,7 +582,10 @@ def _build_gateway_control_plane(
     )
     if runtime is not None:
         from hachi.gateway._session_ownership import OwnerAccess
+        from hachi.gateway.saved_sessions import SavedSessions
 
+        cp.saved_sessions = SavedSessions(cp, runtime)
+        runtime.open_for_task = cp.saved_sessions.open_for_task
         cp.set_owner_access(
             OwnerAccess(
                 writer=runtime.set_session_owner,
@@ -550,5 +593,5 @@ def _build_gateway_control_plane(
                 bulk_reader=runtime.get_all_session_owners,
             )
         )
-        _bind_runtime_wake_queue(cp)
+        _bind_runtime_wake_queue(cp, support)
     return cp

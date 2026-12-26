@@ -3,11 +3,81 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING, Any
+
+import tomlkit
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.core.storage import deleting
+from hachi.gateway.control_plane import GatewayProtocolError
+from hachi.gateway.mcp_boot import ServerStart, start_side_by_side
+from hachi.gateway.skill_library import find_tool_server
+from hachi.tools.config_tools import _invalidate_skill_engine_cache
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from hachi.core.mcp import MCPServerConfig
+    from hachi.gateway.orchestrator import AgentSession
 
 _logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveServer:
+    """What came of connecting a new server in the open chats."""
+
+    status: str  # "ready", "failed", or "pending_restart"
+    tool_count: int
+    message: str
+
+
+def _connect_live(agents: Mapping[str, AgentSession], cfg: MCPServerConfig) -> _LiveServer:
+    """Connect the server, and offer its tools in every open chat.
+
+    The chats share the connection (BB-363). The first one that asks for it makes it.
+    """
+    if not agents:
+        message = "Restart gateway to activate (no active agent session)."
+        return _LiveServer("pending_restart", 0, message)
+    for agent in agents.values():
+        agent.mcp_manager.remove_server(cfg.name)  # A server that is added again starts anew.
+    counts: dict[str, int] = {}
+    reasons: dict[str, str] = {}
+
+    def _connect(session_id: str, agent: AgentSession) -> bool:
+        try:
+            result = agent.add_mcp_server_live(cfg, agent.loop.registry)
+        except Exception as exc:  # noqa: BLE001 - one chat's failure is reported, not raised
+            _logger.warning("MCP server %r: a chat can't connect", cfg.name, exc_info=True)
+            reasons[session_id] = str(exc)
+            return False
+        if result.get("ok"):
+            counts[session_id] = int(result.get("tool_count", 0))
+            return True
+        reasons[session_id] = str(result.get("error", "startup failed"))
+        return False
+
+    starts = [ServerStart(sid, partial(_connect, sid, agent)) for sid, agent in agents.items()]
+    connected = dict(start_side_by_side(starts)).values()
+    tool_count = max(counts.values(), default=0)
+    if all(connected):
+        message = f"Connected live: {tool_count} tool(s) available immediately."
+        return _LiveServer("ready", tool_count, message)
+    retry = "server will be retried on next gateway restart."
+    if not any(connected):
+        message = f"Live connect failed ({'; '.join(sorted(set(reasons.values())))}); {retry}"
+        return _LiveServer("failed", 0, message)
+    failed = "; ".join(f"{session_id}: {reason}" for session_id, reason in sorted(reasons.items()))
+    chats = f"Connected in {sum(connected)} of {len(agents)} open chats."
+    return _LiveServer("failed", tool_count, f"{chats} Not in {failed}; {retry}")
+
+
+def _is_tombstone(entry: Mapping[str, Any]) -> bool:
+    """Whether a settings table only turns a server off, and doesn't say how to start it."""
+    return entry.get("enabled") is False and not entry.get("command") and not entry.get("url")
 
 
 class _MCPMixin(_RuntimeBase):
@@ -42,26 +112,13 @@ class _MCPMixin(_RuntimeBase):
         Returns:
             Dict with name, transport, message, and live_status.
         """
-        import tomlkit as _tomlkit
-
-        from hachi.core.config import get_hachi_paths as _get_paths
+        from hachi.core.config import edit_settings_document, get_hachi_paths
         from hachi.core.mcp import MCPServerConfig as _MCPServerConfig
 
         env_vars = env_vars or {}
         headers = headers or {}
 
         # --- 1. Persist to settings.toml ---
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
-
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        if "mcp_servers" not in doc:
-            doc.add("mcp_servers", _tomlkit.table())
-
         cfg = _MCPServerConfig(
             name=name,
             # transport comes from the request unchecked; the config stores it as given.
@@ -74,68 +131,36 @@ class _MCPMixin(_RuntimeBase):
         )
         server_entry = cfg.to_toml_entry()
 
-        # Edit ONLY the targeted server's sub-table, preserving lifecycle fields we
-        # don't model in MCPServerConfig (notably `enabled`, written by
-        # set_mcp_enabled). A blind ``mcp_section[name] = server_entry`` would rewrite
-        # the whole entry from the in-memory config and silently drop `enabled` on every
-        # re-registration (BB-19). On re-register: overwrite the keys this config owns,
-        # prune stale managed keys (e.g. a stdio `command` after switching to http), and
-        # leave every other key untouched.
-        mcp_section = doc["mcp_servers"]
-        existing = mcp_section.get(name)
-        if existing is None:
-            mcp_section[name] = server_entry
-        else:
-            managed = _MCPServerConfig.TOML_MANAGED_KEYS
-            for stale in [k for k in existing if k in managed and k not in server_entry]:
-                del existing[stale]
-            for key, value in server_entry.items():
-                existing[key] = value
+        with edit_settings_document(get_hachi_paths()) as doc:
+            # Edit ONLY the targeted server's sub-table, preserving lifecycle fields we
+            # don't model in MCPServerConfig (notably `enabled`, written by
+            # set_mcp_enabled). A blind ``mcp_section[name] = server_entry`` would rewrite
+            # the whole entry from the in-memory config and silently drop `enabled` on every
+            # re-registration (BB-19). On re-register: overwrite the keys this config owns,
+            # prune stale managed keys (e.g. a stdio `command` after switching to http), and
+            # leave every other key untouched.
+            mcp_section = doc.setdefault("mcp_servers", tomlkit.table())
+            existing = mcp_section.get(name)
+            if existing is None:
+                mcp_section[name] = server_entry
+            else:
+                managed = _MCPServerConfig.TOML_MANAGED_KEYS
+                for stale in [k for k in existing if k in managed and k not in server_entry]:
+                    del existing[stale]
+                for key, value in server_entry.items():
+                    existing[key] = value
 
-        import os as _os
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
-
-        # --- 2. Hot-reload: connect the server live in the running agent ---
-        live_status = "pending_restart"
-        live_tool_count = 0
-        live_error: str | None = None
-
+        # --- 2. Hot-reload: connect the server live in every open chat ---
         with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-
-        if agent is not None:
-            try:
-                result = agent.add_mcp_server_live(cfg, agent.loop.registry)
-                if result.get("ok"):
-                    live_status = "ready"
-                    live_tool_count = int(result.get("tool_count", 0))
-                else:
-                    live_status = "failed"
-                    live_error = str(result.get("error", "startup failed"))
-            except Exception as exc:
-                live_status = "failed"
-                live_error = str(exc)
-
-        base_msg = f"MCP server '{name}' registered (transport={transport})."
-        if live_status == "ready":
-            msg = f"{base_msg} Connected live: {live_tool_count} tool(s) available immediately."
-        elif live_status == "failed":
-            msg = (
-                f"{base_msg} Live connect failed ({live_error}); "
-                "server will be retried on next gateway restart."
-            )
-        else:
-            msg = f"{base_msg} Restart gateway to activate (no active agent session)."
-
+            self.settings_number += 1  # A chat that starts now can't have the server yet (BB-736).
+            agents = dict(self._agents)
+        live = _connect_live(agents, cfg)
         return {
             "name": name,
             "transport": transport,
-            "message": msg,
-            "live_status": live_status,
-            "tool_count": live_tool_count,
+            "message": f"MCP server '{name}' registered (transport={transport}). {live.message}",
+            "live_status": live.status,
+            "tool_count": live.tool_count,
         }
 
     def _mcp_live_server_names(self) -> set[str]:
@@ -181,47 +206,27 @@ class _MCPMixin(_RuntimeBase):
         Returns:
             Dict with ``ok``, ``name``, ``enabled``, and ``applied_live``.
         """
-        import os as _os
-
-        import tomlkit as _tomlkit
         from fastapi import HTTPException as _HTTPException
 
-        from hachi.core.config import get_hachi_paths as _get_paths
+        from hachi.core.config import edit_settings_document, get_hachi_paths
 
-        config_toml = _get_paths().global_config_toml
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-        if "mcp_servers" not in doc:
-            doc.add("mcp_servers", _tomlkit.table())
-        mcp_section = doc["mcp_servers"]
+        # Read before the settings are locked, because a session that starts holds the lock
+        # of the agents while it saves settings.
+        declared = self._mcp_live_server_names() | self._mcp_node_names()
+        with edit_settings_document(get_hachi_paths()) as doc:
+            mcp_section = doc.setdefault("mcp_servers", tomlkit.table())
+            if name not in mcp_section and name not in declared:
+                raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
 
-        known = (
-            name in mcp_section
-            or name in self._mcp_live_server_names()
-            or name in self._mcp_node_names()
-        )
-        if not known:
-            raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
-
-        # Persist the flag (create a minimal entry for .og-only servers so boot
-        # can honor it).
-        if name in mcp_section:
-            mcp_section[name]["enabled"] = enabled
-        else:
-            entry = _tomlkit.table()
-            entry["enabled"] = enabled
-            mcp_section[name] = entry
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
+            # Persist the flag (create a minimal entry for .og-only servers so boot
+            # can honor it).
+            mcp_section.setdefault(name, tomlkit.table())["enabled"] = enabled
 
         # Apply live to every agent (tools appear/disappear without a restart).
         applied_live = False
         with self._agents_lock:
-            agents = list(self._agents.values())
+            self.settings_number += 1  # A chat that starts now can still have it (BB-736).
+            agents = self._every_agent()
         for agent in agents:
             if hasattr(agent, "set_mcp_tools_active"):
                 try:
@@ -241,8 +246,8 @@ class _MCPMixin(_RuntimeBase):
         ``{"ok": True, "already_absent": True}`` (HTTP 200) rather than 404, so a
         repeated delete from the UI never surfaces an error.
 
-        Removes the live connection + its tools, the ``[mcp_servers.NAME]``
-        settings.toml entry, and a user-authored ``mcp-<name>.og`` file.  For a
+        Removes the ``[mcp_servers.NAME]`` settings.toml entry, a user-authored
+        ``mcp-<name>.og`` file, and the live connection + its tools.  For a
         bundled / non-deletable .og server, writes an ``enabled = false``
         tombstone so it does not return on the next boot.
 
@@ -251,17 +256,49 @@ class _MCPMixin(_RuntimeBase):
 
         Returns:
             Dict describing what was removed.
+
+        Raises:
+            SettingsFileError: If settings.toml can't be changed. Nothing is removed then.
+            GatewayProtocolError: If a file can't be changed. Nothing is removed then.
         """
-        import os as _os
+        from hachi.core.config import edit_settings_document, get_hachi_paths
+        from hachi.gateway.workspace import get_skills_dir
 
-        import tomlkit as _tomlkit
+        # Looking for the skills folder can save settings, so it comes before their lock.
+        skills_dir = get_skills_dir()
+        own_file = skills_dir / f"mcp-{name}.og"
+        is_shared = any(file != own_file for file in find_tool_server(skills_dir, name))
+        is_live = name in self._mcp_live_server_names()
 
-        from hachi.core.config import get_hachi_paths as _get_paths
+        # 1. Remove what is saved. The live server goes last, because this can be refused.
+        try:
+            with (
+                deleting(own_file) as removed_og,
+                edit_settings_document(get_hachi_paths()) as doc,
+            ):
+                servers = doc.get("mcp_servers", {})
+                was_tombstone = not removed_og and _is_tombstone(servers.get(name, {}))
+                # Without its file, a switch would only keep a new server of this name off (BB-638).
+                removed_toml = name in servers and not was_tombstone
+                if removed_toml:
+                    del servers[name]
+                # A file with other skills stays, so only a switch keeps its server away.
+                was_only_live = is_live and not (removed_og or removed_toml)
+                tombstoned = not was_tombstone and (is_shared or was_only_live)
+                if tombstoned:
+                    doc.setdefault("mcp_servers", tomlkit.table())[name] = {"enabled": False}
+        except OSError as exc:
+            raise GatewayProtocolError(
+                f"Hachi can't remove {name!r}, so nothing was removed: {exc}"
+            ) from exc
+        if removed_og:
+            _invalidate_skill_engine_cache(skills_dir)
 
-        # 1. Tear down the live connection + tools so the inventory drops it now.
+        # 2. Tear down the live connection + tools so the inventory drops it now.
         removed_live = False
         with self._agents_lock:
-            agents = list(self._agents.values())
+            self.settings_number += 1  # A chat that starts now can still have it (BB-736).
+            agents = self._every_agent()
         for agent in agents:
             if hasattr(agent, "remove_mcp_server_live"):
                 try:
@@ -271,57 +308,6 @@ class _MCPMixin(_RuntimeBase):
                     _logger.warning(
                         "delete_mcp_server: live teardown failed for %r", name, exc_info=True
                     )
-
-        # 2. Remove the settings.toml entry (unless it is already a tombstone).
-        config_toml = _get_paths().global_config_toml
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-        mcp_section = doc.get("mcp_servers", {})
-        removed_toml = False
-        was_tombstone = False
-        if name in mcp_section:
-            entry = mcp_section[name]
-            is_tombstone = (
-                entry.get("enabled") is False and not entry.get("command") and not entry.get("url")
-            )
-            if is_tombstone:
-                was_tombstone = True  # already deleted earlier; keep the tombstone
-            else:
-                del mcp_section[name]
-                removed_toml = True
-
-        # 3. Remove a user-authored mcp-<name>.og file (created via add_mcp_server).
-        removed_og = False
-        try:
-            from hachi.gateway.workspace import get_skills_dir
-
-            skills_dir = get_skills_dir()
-            og_file = skills_dir / f"mcp-{name}.og"
-            if og_file.exists():
-                og_file.unlink()
-                removed_og = True
-                from hachi.tools.config_tools import _invalidate_skill_engine_cache
-
-                _invalidate_skill_engine_cache(skills_dir)
-        except Exception:
-            _logger.warning("delete_mcp_server: failed to remove mcp-%s.og", name, exc_info=True)
-
-        # 4. Bundled / non-deletable .og server → tombstone so it stays gone.
-        tombstoned = False
-        if removed_live and not removed_toml and not removed_og and not was_tombstone:
-            if "mcp_servers" not in doc:
-                doc.add("mcp_servers", _tomlkit.table())
-            tombstone = _tomlkit.table()
-            tombstone["enabled"] = False
-            doc["mcp_servers"][name] = tombstone
-            tombstoned = True
-
-        if removed_toml or tombstoned:
-            tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-            tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-            _os.replace(tmp, config_toml)
 
         found = removed_live or removed_toml or removed_og or was_tombstone or tombstoned
         return {

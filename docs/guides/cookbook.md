@@ -8,6 +8,7 @@ Each recipe shows the exact commands to run and what you will see.
 - [First-time setup](#first-time-setup)
 - [Chat with the agent (TUI)](#chat-with-the-agent-tui)
 - [Run a one-shot task from the CLI](#run-a-one-shot-task-from-the-cli)
+- [Work with files and tables](#work-with-files-and-tables)
 - [Switch model providers](#switch-model-providers)
 - [Google Workspace integration](#google-workspace-integration)
 - [Generate a PowerPoint presentation](#generate-a-powerpoint-presentation)
@@ -48,16 +49,25 @@ hachi run          # starts immediately
 hachi run
 ```
 
-The Textual TUI opens.
+The terminal UI opens.
 Type your message and press **Enter**.
 
-| Shortcut | Action |
-|----------|--------|
-| `Ctrl+C` | Quit |
-| `Ctrl+L` | Clear screen |
-| `/help`  | List slash commands |
-| `/tools` | Show loaded tool groups |
-| `/skills`| List available .og skills |
+| Key | Action |
+|-----|--------|
+| `Ctrl+J` | Start a new line in your message |
+| `Page Up`, `Page Down`, `Home`, `End` | Scroll the conversation |
+| `Esc` | Stop the running task, or turn the single-key shortcuts on |
+| `Ctrl+C` | Stop the running task, or clear your message; press it twice to quit |
+| `Ctrl+K` | Open the list of commands |
+| `Ctrl+O` | Switch between the chat and the cockpit, which shows tasks, approvals, memory, and spend |
+| `Ctrl+Q` | Quit |
+
+The bottom line shows the keys that work in the view you're in.
+Outside the chat, `?` shows all of them.
+In the chat, press `Esc` first.
+
+When you quit during a task, Hachi stops the task first, and a command that is running for it.
+`Esc`, the Stop button, and `Ctrl+C` in `hachi run` end a running command too.
 
 Resume a previous session:
 
@@ -72,6 +82,8 @@ hachi run --continue
 hachi session list
 ```
 
+The conversation opens with its last 50 questions and answers, and your next message continues it.
+
 ## Run a one-shot task from the CLI
 
 ```bash
@@ -85,6 +97,60 @@ hachi run --once "What files changed in the last git commit?"
 `--once` runs a single turn, prints the response, and exits, with no TUI.
 It's useful in shell scripts and CI.
 
+Only the reply goes to stdout.
+Errors and the next step to take go to stderr.
+Hachi's log records go to `gateway.log` in the state folder, which `hachi config --paths` shows.
+When a reply is cut off or breaks off, stdout has the part that arrived, with a note at the end that says so.
+When the model declines the task, stdout has only `[DECLINED]`, with the reason if the provider gives one.
+The exit status says whether the task was finished:
+
+| Exit status | Meaning |
+|:--|:--|
+| 0 | The task is finished. |
+| 1 | The task failed: Hachi couldn't start, the model sent an error, a web page, or an empty reply, the model declined the task, or the reply broke off. |
+| 2 | The command was used the wrong way, for example without a prompt. |
+| 3 | Hachi stopped before the task was finished: at a spending, step, or time limit, or at a limit of the model for its output or its context window. |
+| 130 | You pressed Ctrl+C, or another program stopped Hachi. The conversation keeps the part that arrived. |
+
+```bash
+if ! hachi run --once "Update the changelog" > reply.txt; then
+  echo "The task isn't finished" >&2
+fi
+```
+
+## Work with files and tables
+
+Ask in your own words, in a chat or with `hachi run --once`, and name the file or its folder:
+
+```text
+Which files in ~/Documents mention the insurance?
+In ~/notes/plan.md, change the meeting from Tuesday to Wednesday.
+What did each customer spend in total? The orders are in ~/sales/2026.csv.
+Which names in ~/lists/old.txt are missing in ~/lists/new.txt?
+Sort ~/shop/items.csv by price and save it as ~/shop/sorted.csv.
+```
+
+Hachi calculates over CSV, TSV, Excel, and text files with SQL, and not in the model's head, so long files work too.
+A saved table keeps every value that you didn't ask to change as it was.
+
+Amounts can be written as people write them, such as `1,200.50 €`, `1.200,50`, `Rs.12,500`, or `(300)` for money that was paid.
+Hachi sorts, compares, and adds them up by their value.
+
+- Weights, distances, file sizes, and durations such as `1:30` and `1h 30min` work too.
+  Hachi converts them where a column has several, such as `2 kg` and `500 g`.
+  It doesn't convert cups, stone, or degrees.
+- Dates can be written as `28.02.2026`, `2/28/2026`, or `28 Feb 2026`.
+  If all days in a file are below 13, say whether `3/4/2026` is in March or in April.
+- If a file doesn't tell whether `1.200` is 1200 or 1.2, say which one it is.
+- If a column has several currencies, ask for one total for each of them, because Hachi doesn't convert them there.
+
+Word, Excel, and PDF files can be read with the [`files` extra](configuration.md#optional-features-extras).
+Hachi doesn't write them: it saves a web page that Word opens, or a CSV file that Excel opens.
+
+Hachi keeps a copy of each file before its file tools change it, so you can ask it to undo the change.
+A terminal command that changes a file, such as `cp` or `sed -i`, leaves no copy.
+What it may read and change depends on your [permission tier](#permissions--security-tiers).
+
 ## Switch model providers
 
 Edit `~/.config/hachi/settings.toml`:
@@ -92,7 +158,7 @@ Edit `~/.config/hachi/settings.toml`:
 ```toml
 [provider]
 kind  = "anthropic"
-model = "claude-opus-4-8"
+model = "claude-opus-5-6"
 ```
 
 OpenAI:
@@ -100,29 +166,35 @@ OpenAI:
 ```toml
 [provider]
 kind  = "openai-compatible"
-model = "gpt-4o"
+model = "gpt-6-luna"
 # set OPENAI_API_KEY in your environment
 ```
 
 Local Ollama:
 
 ```bash
-ollama pull llama3
+ollama pull llama3.1
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # or set the context length in the Ollama app
 ```
 
 ```toml
 [provider]
 kind  = "ollama"
-model = "llama3"
+model = "llama3.1"
 # OLLAMA_HOST defaults to http://127.0.0.1:11434/v1
 ```
+
+Hachi's instructions and tools alone take about 6,000 tokens.
+On many computers, Ollama gives a model only 4,096 and cuts the rest, so Hachi doesn't send a request that is longer.
+16,384 tokens are enough for short tasks.
+More takes more memory.
 
 OpenRouter (200+ models, one key):
 
 ```toml
 [provider]
 kind  = "openrouter"
-model = "anthropic/claude-opus-4"
+model = "openai/gpt-6-luna"
 # set OPENROUTER_API_KEY in your environment
 ```
 
@@ -183,7 +255,7 @@ The agent can build `.pptx` files directly; no PowerPoint is required.
 ```bash
 uv tool install "hachi-og[presentations]"
 # or inside the dev repo:
-uv sync --extra presentations
+uv sync --inexact --extra presentations
 ```
 
 ### Example prompts
@@ -341,8 +413,15 @@ Sub-agents run in isolation with their own tool registry and a specialized brain
   and caches responses for 60 seconds
 ```
 
-Results come back to the main session via `delegation_log`.
-The main context stays clean: the sub-agent's tool calls don't pollute your history.
+The main agent gets the sub-agent's answer, and the sub-agent's tool calls stay out of your history.
+An answer can have about 1,000 words (6,000 characters).
+If it is longer, the main agent sees how many characters are missing, and can delegate a narrower task to get them.
+
+The main agent can also delegate up to ten tasks at once, of which three run at the same time.
+Their answers share about 8,000 characters, so ask for short answers when you delegate many tasks.
+Each task gets 300 seconds unless the main agent sets another limit, and all of them have to end before the turn does.
+When a task takes too long, the others still return their results, and the sub-agent stops at its next step.
+What it did until then stays, such as the files that it wrote.
 
 Available built-in roles (add more by creating `brain-<role>.og` skills):
 
@@ -358,18 +437,26 @@ Available built-in roles (add more by creating `brain-<role>.og` skills):
 > Run the test suite every hour and notify me if it fails
 ```
 
-Schedules are persisted in `~/.local/share/hachi/schedules.db` and survive restarts.
+Schedules are saved in `schedules.json` in Hachi's state folder and survive restarts.
+`hachi doctor` prints where that folder is.
 
 CLI management:
 
 ```bash
+hachi schedule add briefing "Send me a morning briefing" --cron "0 8 * * 1-5"
 hachi schedule list
-hachi schedule remove <schedule-id>
+hachi schedule show briefing          # its last runs, and why one didn't complete
+hachi schedule pause briefing
+hachi schedule remove briefing
 ```
+
+A schedule goes by its name, its id, or the start of its id.
+`--cron` times are in UTC, and `add` also shows the next run in your time zone.
+A time that you give in a chat is in your time zone.
 
 ## Run the agent as an always-on background daemon
 
-By default, scheduled tasks only fire when you manually run `hachi schedule run-due`.
+Scheduled tasks fire while Hachi runs, and stop when you close it.
 Install the daemon so they fire automatically 24/7, even when no terminal is open.
 
 ```bash
@@ -395,7 +482,7 @@ hachi daemon install --host 0.0.0.0 --port 8888
 ```
 
 Logs go to `{state_dir}/gateway.log`.
-Find the path with `hachi doctor --json | jq -r '.state_dir'`.
+Find the path with `hachi config --paths`.
 
 Platforms: macOS (launchd) · Linux (systemd --user) · Windows (Task Scheduler).
 
@@ -442,6 +529,19 @@ Do not use `--allow-unsigned` on a public host.
 hachi channel whatsapp --allow "+447911123456,+14155238886"
 ```
 
+You can write the numbers with or without the plus sign.
+
+### What to expect in the chat
+
+This is the same for `hachi channel telegram`.
+
+- Hachi answers up to four people at the same time, and the messages of one person in order.
+- A long answer arrives as several messages.
+- Hachi reads only text.
+  It answers a photo, a voice message, or an edited message with a note that says so.
+- If Hachi stops while it works on a message, it doesn't run that message again.
+  At the next start it tells the sender that the request was interrupted, and that part of it may be done.
+
 ## Voice: transcribe and speak
 
 ### Transcribe audio
@@ -456,8 +556,7 @@ Requires an OpenAI-compatible API key with Whisper access:
 
 ```toml
 [voice]
-stt_provider = "openai"
-# set OPENAI_API_KEY in your environment
+stt_api_key_env = "OPENAI_API_KEY"   # the variable that holds your key
 ```
 
 ### Text to speech
@@ -469,8 +568,9 @@ stt_provider = "openai"
 
 ```toml
 [voice]
-tts_provider = "openai"
-tts_voice    = "nova"   # alloy | echo | fable | onyx | nova | shimmer
+tts_provider    = "openai"
+tts_api_key_env = "OPENAI_API_KEY"
+tts_voice       = "nova"   # alloy | echo | fable | onyx | nova | shimmer
 ```
 
 ## Permissions & security tiers
@@ -479,16 +579,31 @@ Hachi ships three tiers that gate what the agent can do:
 
 | Tier | What's allowed |
 |------|---------------|
-| `sandbox` | Read files only; no shell, no network, no writes |
-| `standard` | Read + write within `allowed_paths`; shell commands from allowlist |
-| `lightning` | Full access: trusted environment (dev box, local only) |
+| `sandbox` | Read files in the allowed folders, search and read the web, and read connected accounts. No changes to files, no messages, no MCP tools, and no approvals that allow them. |
+| `guided` | Also change files in the allowed folders and run the allowed commands that are known to be safe. Hachi asks before other folders and commands, deleting a file, sending an email, and what `[permissions.ask_before]` covers. |
+| `unrestricted` | Everything except blocked folders and commands. Hachi asks only before what `[permissions.ask_before]` covers: sending data out and deleting files, unless you turn them off. Use it only on a computer you trust Hachi with. |
 
-Set the tier in `settings.toml`:
+The `sandbox` tier isn't offline.
+A web address can carry data out, so text that Hachi read in a file can leave your computer in a search or in the address of a page it opens.
+Keep files that must stay private out of the allowed folders in every tier.
+
+Choose the tier with a command:
+
+```bash
+hachi permissions --tier guided
+```
+
+Or set it in `settings.toml`, and to the same value in `device-permissions.og`, because Hachi uses the stricter of the two:
 
 ```toml
 [permissions]
-tier = "standard"
-allowed_paths = ["~/projects", "~/Downloads"]
+tier = "guided"
+```
+
+The allowed folders are in `device-permissions.og`:
+
+```bash
+hachi permissions --allow ~/projects
 ```
 
 Audit what the agent can access:
@@ -515,7 +630,7 @@ Common issues:
 |---------|-----|
 | `ANTHROPIC_API_KEY not set` | Export the key or run `hachi setup` |
 | `hachi doctor` shows `memory_backend` as `fts5_only` | `uv sync --extra memory` |
-| `python-pptx not found` | `uv sync --extra presentations` |
+| `python-pptx not found` | `uv sync --inexact --extra presentations` |
 | `Google OAuth failed` | Check `client_id`/`client_secret` in settings.toml |
 | TUI won't start on Windows | Ensure Windows Terminal or a VT100-capable console |
 | Tests fail with `OSError: [Errno 4551]` | Use `uv run python -m pytest` (not bare `pytest`) |

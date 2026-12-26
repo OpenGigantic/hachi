@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 class InteractionRecord(BaseModel):
     """One row from ``interaction_log``: the per-turn ground truth for evals.
 
-    ``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings).
+    ``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings). A memory hit
+    is the text of a fact, or the id of a past message or of a conversation's digest.
     Numeric fields are optional because they may be NULL for older rows.
     """
 

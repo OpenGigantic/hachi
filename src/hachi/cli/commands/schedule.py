@@ -3,20 +3,60 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import typer
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 
+from hachi.cli.commands._schedule_lookup import describe_next_run, find_schedule_id
+from hachi.cli.gateway_runtime import forget_late_writes
+from hachi.cli.stop_signals import PendingStop, finish_first, stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths
 from hachi.gateway.orchestrator import boot_agent
+from hachi.gateway.schedule_runs import boot_for_run, conversation_of, read_result
+from hachi.gateway.shared_services import ProcessSharedServices
 from hachi.jobs import Schedule
-from hachi.jobs.scheduler import Scheduler, ScheduleStore
+from hachi.jobs.scheduler import (
+    RunNotStartedError,
+    RunOutcome,
+    RunResult,
+    Scheduler,
+    ScheduleRun,
+    ScheduleStore,
+)
 
 console = Console()
 
 schedule_app = typer.Typer(help="Manage proactive scheduled tasks (cron / interval / once).")
+
+_WHICH = "The schedule's name, its id, or the start of its id."
+_SHOWN_RUNS = 5
+_ENDINGS = {
+    RunOutcome.RUNNING: "is running",
+    RunOutcome.COMPLETED: "completed",
+    RunOutcome.REFUSED: "was refused something",
+    RunOutcome.LIMIT: "reached a limit",
+    RunOutcome.FAILED: "failed",
+    RunOutcome.WAITING: "is waiting",
+    RunOutcome.INTERRUPTED: "was interrupted",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _FinishedRun:
+    """A run that this command did.
+
+    Attributes:
+        result: How it went.
+        reply: What the turn returned.
+    """
+
+    result: RunResult
+    reply: str
 
 
 def _get_scheduler() -> Scheduler:
@@ -27,7 +67,7 @@ def _get_scheduler() -> Scheduler:
 def schedule_add(
     name: str = typer.Argument(..., help="Short name for the schedule."),
     task: str = typer.Argument(..., help="Instruction the agent runs when it fires."),
-    cron: str | None = typer.Option(None, "--cron", help="5-field cron, e.g. '0 9 * * 1-5'."),
+    cron: str | None = typer.Option(None, "--cron", help="5-field cron in UTC, as '0 9 * * 1-5'."),
     every: int | None = typer.Option(None, "--every", help="Interval in seconds."),
     at: str | None = typer.Option(None, "--at", help="One-shot ISO datetime (UTC)."),
     deliver_to: str = typer.Option("chat", "--deliver-to", help="chat | webhook | log."),
@@ -38,6 +78,9 @@ def schedule_add(
     selected = [(k, v) for k, v in chosen if v is not None]
     if len(selected) != 1:
         console.print("[red]Provide exactly one of --cron, --every, or --at.[/red]")
+        raise typer.Exit(2)
+    if webhook_url and deliver_to.lower() != "webhook":
+        console.print("[red]Invalid schedule:[/red] --webhook-url needs --deliver-to webhook.")
         raise typer.Exit(2)
     kind = selected[0][0]
     scheduler = _get_scheduler()
@@ -57,14 +100,15 @@ def schedule_add(
         raise typer.Exit(2) from e
     console.print(
         f"[green]Scheduled[/green] '{schedule.name}' ({kind}), id {schedule.schedule_id}\n"
-        f"Next run: {schedule.next_run}"
+        f"Next run: {describe_next_run(schedule.next_run)}"
     )
 
 
 @schedule_app.command("list")
 def schedule_list() -> None:
     """List all configured schedules."""
-    schedules = _get_scheduler().list_schedules()
+    scheduler = _get_scheduler()
+    schedules = scheduler.list_schedules()
     if not schedules:
         console.print("[dim]No schedules configured.[/dim]")
         return
@@ -74,21 +118,26 @@ def schedule_list() -> None:
             f"[bold]{s.name}[/bold] \\[{s.kind.value}, {state}] id={s.schedule_id}\n"
             f"  task: {s.task}\n  next_run: {s.next_run}  runs: {s.run_count}"
         )
+        if last := scheduler.runs(s.schedule_id):
+            _print_run(last[0])
 
 
 @schedule_app.command("show")
 def schedule_show(
-    schedule_id: str = typer.Argument(..., help="Schedule ID (or unique prefix) to inspect."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
     as_json: bool = typer.Option(False, "--json", help="Emit full details as JSON."),
 ) -> None:
     """Show full details for a single schedule."""
-    schedule = _get_scheduler().get(schedule_id)
+    scheduler = _get_scheduler()
+    schedule = scheduler.get(find_schedule_id(scheduler, schedule_id))
     if schedule is None:
         console.print(f"[red]Schedule not found:[/red] {schedule_id!r}")
         raise typer.Exit(1)
 
+    runs = scheduler.runs(schedule.schedule_id)
     if as_json:
-        print(json.dumps(schedule.to_dict()))
+        shown_runs = [run.model_dump(mode="json", exclude={"slot"}) for run in runs]
+        print(json.dumps({**schedule.to_dict(), "runs": shown_runs}))
         return
 
     state = "[green]enabled[/green]" if schedule.enabled else "[yellow]disabled[/yellow]"
@@ -97,7 +146,8 @@ def schedule_show(
     console.print(f"  Kind:     {schedule.kind.value}")
     console.print(f"  Task:     {schedule.task}")
     if schedule.cron:
-        console.print(f"  Cron:     {schedule.cron}")
+        zone = "UTC" if schedule.timezone == "utc" else schedule.timezone
+        console.print(f"  Cron:     {schedule.cron} ({zone})")
     if schedule.interval_seconds is not None:
         console.print(f"  Interval: {schedule.interval_seconds}s")
     if schedule.run_at:
@@ -109,18 +159,22 @@ def schedule_show(
     console.print(f"  Next run: {schedule.next_run or '(none)'}")
     console.print(f"  Last run: {schedule.last_run or '(never)'}")
     console.print(f"  Run count: {schedule.run_count}")
+    for run in runs[:_SHOWN_RUNS]:
+        _print_run(run)
 
 
 @schedule_app.command("pause")
 def schedule_pause(
-    schedule_id: str = typer.Argument(..., help="Schedule ID to pause."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
 ) -> None:
     """Pause a schedule so it stops firing without being deleted.
 
-    Resume it later with `hachi schedule resume <id>`.
+    Resume it later with `hachi schedule resume <name>`.
     """
-    ok = _get_scheduler().set_enabled(schedule_id, enabled=False)
+    scheduler = _get_scheduler()
+    schedule_id = find_schedule_id(scheduler, schedule_id)
+    ok = scheduler.set_enabled(schedule_id, enabled=False)
     if as_json:
         print(json.dumps({"paused": ok, "id": schedule_id}))
         return
@@ -133,11 +187,13 @@ def schedule_pause(
 
 @schedule_app.command("resume")
 def schedule_resume(
-    schedule_id: str = typer.Argument(..., help="Schedule ID to resume."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
 ) -> None:
     """Resume a previously paused schedule."""
-    ok = _get_scheduler().set_enabled(schedule_id, enabled=True)
+    scheduler = _get_scheduler()
+    schedule_id = find_schedule_id(scheduler, schedule_id)
+    ok = scheduler.set_enabled(schedule_id, enabled=True)
     if as_json:
         print(json.dumps({"resumed": ok, "id": schedule_id}))
         return
@@ -150,10 +206,12 @@ def schedule_resume(
 
 @schedule_app.command("remove")
 def schedule_remove(
-    schedule_id: str = typer.Argument(..., help="Schedule id to remove."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
 ) -> None:
-    """Remove a schedule by id."""
-    if _get_scheduler().cancel(schedule_id):
+    """Remove a schedule."""
+    scheduler = _get_scheduler()
+    schedule_id = find_schedule_id(scheduler, schedule_id)
+    if scheduler.cancel(schedule_id):
         console.print(f"[green]Removed[/green] {schedule_id}")
     else:
         console.print(f"[yellow]No schedule found:[/yellow] {schedule_id}")
@@ -162,65 +220,118 @@ def schedule_remove(
 
 @schedule_app.command("run-due")
 def schedule_run_due() -> None:
-    """Run every schedule that is currently due (intended for cron/daemon invocation)."""
+    """Run every schedule that is currently due (intended for cron/daemon invocation).
+
+    A schedule that Hachi is running already is left alone, so this is safe to use while the
+    gateway runs.
+    """
     scheduler = _get_scheduler()
     due = scheduler.due()
     if not due:
         console.print("[dim]No schedules are due.[/dim]")
         return
 
-    agent = boot_agent()
-    try:
+    stop = PendingStop()
 
-        def fire(schedule: Schedule) -> None:
-            console.print(f"[cyan]Running[/cyan] '{schedule.name}': {schedule.task}")
-            reply = agent.chat(schedule.task)
-            _deliver_schedule_result(schedule, reply)
-
-        fired = scheduler.tick(fire)
-        console.print(f"[green]Fired {len(fired)} schedule(s).[/green]")
-    finally:
+    def fire(schedule: Schedule) -> RunResult:
+        if stop.is_requested:
+            raise RunNotStartedError("Hachi is stopping")
         try:
-            agent.shutdown()
-        except Exception:
-            pass
+            run = _run(schedule, stop)
+        except Exception as exc:
+            _print_problem(schedule, RunResult(RunOutcome.FAILED, str(exc)))
+            raise
+        _print_problem(schedule, run.result)
+        return run.result
+
+    stop_as_with_ctrl_c()
+    fired = scheduler.tick(fire)
+    console.print(f"[green]Fired {len(fired)} schedule(s).[/green]")
+    if stop.is_requested:
+        raise KeyboardInterrupt
 
 
 @schedule_app.command("run-now")
 def schedule_run_now(
-    schedule_id: str = typer.Argument(..., help="Schedule ID to run immediately."),
+    schedule_id: str = typer.Argument(..., help=_WHICH),
 ) -> None:
     """Run a specific schedule immediately, regardless of its next-run time.
 
     Useful for one-off manual triggers, testing, and debugging scheduled tasks.
     The schedule's ``last_run`` and ``run_count`` are updated normally; cron and
     interval schedules stay enabled and advance to their next fire time.
+    Exits with status 1 if the task didn't complete.
     """
-    import datetime
-
     scheduler = _get_scheduler()
-    schedule = scheduler.get(schedule_id)
+    schedule = scheduler.get(find_schedule_id(scheduler, schedule_id))
     if schedule is None:
         console.print(f"[red]Schedule not found:[/red] {schedule_id!r}")
         raise typer.Exit(1)
 
-    console.print(f"[cyan]Running[/cyan] '{schedule.name}': {schedule.task}")
-    agent = boot_agent()
+    started_at = datetime.now(UTC)
+    if not scheduler.claim(schedule.schedule_id, started_at):
+        console.print(f"[yellow]'{schedule.name}' is running already.[/yellow]")
+        raise typer.Exit(1)
+    stop_as_with_ctrl_c()
+    stop = PendingStop()
     try:
-        reply = agent.chat(schedule.task)
-        _deliver_schedule_result(schedule, reply)
-        scheduler.mark_fired(schedule, datetime.datetime.now(datetime.UTC))
-        console.print(f"[green]Done.[/green] '{schedule.name}' completed successfully.")
-        if reply:
-            console.print(f"[dim]Result:[/dim] {reply[:200]}{'…' if len(reply) > 200 else ''}")
+        run = _run(schedule, stop)
     except Exception as exc:
-        console.print(f"[red]Error running schedule:[/red] {exc}")
+        scheduler.release(schedule, exc)
+        console.print(f"[red]Error running schedule:[/red] {escape(str(exc))}")
+        if stop.is_requested:
+            raise KeyboardInterrupt from None
         raise typer.Exit(1) from None
-    finally:
+    scheduler.mark_fired(schedule, started_at, run.result)
+    _print_problem(schedule, run.result)
+    if stop.is_requested:
+        raise KeyboardInterrupt
+    if run.result.outcome is not RunOutcome.COMPLETED:
+        raise typer.Exit(1)
+    console.print(f"[green]Done.[/green] '{schedule.name}' completed successfully.")
+    if reply := run.reply:
+        console.print(f"[dim]Result:[/dim] {reply[:200]}{'…' if len(reply) > 200 else ''}")
+
+
+def _run(schedule: Schedule, stop: PendingStop) -> _FinishedRun:
+    """Do a run in an agent of its own, deliver the reply, and return how it went.
+
+    A signal during the run is noted in *stop*, also when the run raises.
+    """
+    console.print(f"[cyan]Running[/cyan] '{schedule.name}': {schedule.task}")
+    agent = boot_for_run(schedule, boot_agent)
+    with finish_first(agent.end_turns, stop):
         try:
-            agent.shutdown()
-        except Exception:
-            pass
+            reply = agent.chat(schedule.task)
+            _deliver_schedule_result(schedule, reply)
+            result = read_result(agent, reply)
+        finally:
+            try:
+                agent.shutdown()
+            except Exception:
+                pass
+            ProcessSharedServices.shutdown_all()
+            forget_late_writes([(agent, conversation_of(schedule.schedule_id))])
+    return _FinishedRun(result, reply)
+
+
+def _print_problem(schedule: Schedule, result: RunResult) -> None:
+    """Say why a run didn't complete, or nothing if it did."""
+    if result.outcome is not RunOutcome.COMPLETED:
+        console.print(
+            f"[yellow]'{schedule.name}' {_ENDINGS[result.outcome]}.[/yellow] "
+            f"{escape(result.detail)}"
+        )
+
+
+def _print_run(run: ScheduleRun) -> None:
+    """Print one of a schedule's last runs, and the conversation that holds it."""
+    ending = (
+        f"{_ENDINGS[run.outcome]}. {escape(run.detail)}" if run.detail else _ENDINGS[run.outcome]
+    )
+    console.print(f"  {run.started_at}: {ending}")
+    if run.session_id is not None:
+        console.print(f"    [dim]Conversation: {run.session_id}[/dim]")
 
 
 def _deliver_schedule_result(schedule: Schedule, reply: str) -> None:

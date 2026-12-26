@@ -10,6 +10,7 @@ vi.mock('../data/client', async (importOriginal) => ({
 }));
 vi.mock('../data/sse', () => ({ streamSSE: net.streamSSE }));
 
+import { ApiError } from '../data/client';
 import type { ChatMessage } from '../data/types';
 import { useStore } from './store';
 
@@ -51,6 +52,30 @@ describe('retryLastMessage', () => {
     await vi.waitFor(() =>
       expect(sentBody()).toMatchObject({ prompt: 'q2 edited', rewind_to_turn_id: 'aaaa0002' }),
     );
+  });
+
+  it('sends the edit as a new message when the session of its turn is gone', async () => {
+    const bodies: unknown[] = [];
+    net.apiSend.mockImplementation(async (_method: string, path: string, body: unknown) => {
+      if (path === '/sessions') return { accepted: true, session_id: 'gw-2' };
+      bodies.push(body);
+      if (bodies.length === 1) throw new ApiError('session_expired', 410, 'session_expired');
+      return { session_id: 'gw-2', response: 'reply', turn_id: 'bbbb0004' };
+    });
+    useStore.setState({
+      messages: [
+        { id: 7, role: 'you', text: 'q2 edited', cards: [], rewindTo: 'aaaa0002' },
+        failedReply,
+      ],
+    });
+
+    useStore.getState().retryLastMessage();
+
+    await vi.waitFor(() => expect(useStore.getState().messages.at(-1)?.text).toBe('reply'));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toMatchObject({ rewind_to_turn_id: 'aaaa0002' });
+    expect(bodies[1]).toMatchObject({ prompt: 'q2 edited' });
+    expect(bodies[1]).not.toHaveProperty('rewind_to_turn_id', expect.anything());
   });
 
   it('sends no rewind when it retries an ordinary message', async () => {

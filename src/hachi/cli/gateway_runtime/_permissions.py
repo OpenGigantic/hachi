@@ -2,16 +2,53 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.cli.gateway_runtime._reload import reload_for_access
 from hachi.core.config import (
+    InvalidCostCapError,
+    edit_saved_settings,
+    edit_settings_document,
     load_effective_config,
-    write_global_config,
+    parse_cost_cap,
+    permissions_in_force,
 )
+from hachi.core.security import GrantError, GrantKind, describe_access, grant, revoke
 from hachi.gateway.control_plane import GatewayProtocolError
 from hachi.gateway.workspace import get_permissions_file
 from hachi.tools.keyword_memory_tools import save_fact
+
+
+def _read_cap(payload: dict[str, Any], field: str) -> float | None:
+    """Return the cap that a limits update sets, or ``None`` when it leaves the cap alone.
+
+    Raises:
+        GatewayProtocolError: The value isn't a finite number of zero or more.
+    """
+    value = payload.get(field)
+    if value is None:
+        return None
+    try:
+        return parse_cost_cap(value, field)
+    except InvalidCostCapError as exc:
+        raise GatewayProtocolError(str(exc)) from exc
+
+
+def _require_text(value: str, field: str) -> str:
+    text = value.strip()
+    if not text:
+        raise GatewayProtocolError(f"{field} cannot be empty")
+    return text
+
+
+def _require_folder(value: str) -> str:
+    """Return the folder exactly as it was sent, because spaces can be part of its name."""
+    _require_text(value, "path")
+    return value
 
 
 class _PermissionsMixin(_RuntimeBase):
@@ -22,11 +59,10 @@ class _PermissionsMixin(_RuntimeBase):
 
         Mirrors update_permissions: load config, mutate, write, return result.
         """
-        config = load_effective_config()
-        if cap_id not in config.capabilities:
-            raise GatewayProtocolError(f"unknown capability '{cap_id}'")
-        config.capabilities[cap_id].enabled = bool(enabled)
-        write_global_config(config)
+        with edit_saved_settings() as config:
+            if cap_id not in config.capabilities:
+                raise GatewayProtocolError(f"unknown capability '{cap_id}'")
+            config.capabilities[cap_id].enabled = bool(enabled)
         return {
             "id": cap_id,
             "enabled": bool(enabled),
@@ -68,169 +104,71 @@ class _PermissionsMixin(_RuntimeBase):
 
         Args:
             payload: Dict with optional ``per_task_cap_usd`` and ``daily_cap_usd`` (float, USD).
+                Zero removes a cap, and a missing or null one is left as it is.
 
         Returns:
             Updated config dict.
-        """
-        per_task = payload.get("per_task_cap_usd")
-        daily = payload.get("daily_cap_usd")
 
-        config = load_effective_config()
-        if per_task is not None:
-            try:
-                val = float(per_task)
-                config.limits.max_turn_cost_usd = val if val > 0 else None
-            except (TypeError, ValueError):
-                raise GatewayProtocolError("per_task_cap_usd must be a number") from None
-        if daily is not None:
-            try:
-                val = float(daily)
+        Raises:
+            GatewayProtocolError: A cap is negative, infinite, or not a number.
+        """
+        per_task = _read_cap(payload, "per_task_cap_usd")
+        daily = _read_cap(payload, "daily_cap_usd")
+
+        with edit_saved_settings() as config:
+            if per_task is not None:
+                config.limits.max_turn_cost_usd = per_task or None
+            if daily is not None:
                 # max_daily_cost_usd is the rolling calendar-day cap; distinct from
                 # max_session_cost_usd which caps a single conversation session.
-                config.limits.max_daily_cost_usd = val if val > 0 else None
-            except (TypeError, ValueError):
-                raise GatewayProtocolError("daily_cap_usd must be a number") from None
+                config.limits.max_daily_cost_usd = daily or None
 
-        write_global_config(config)
-        return config.model_dump(mode="python", exclude_none=True)
+        return load_effective_config().model_dump(mode="python", exclude_none=True)
 
     def add_allowed_folder(self, folder_path: str) -> dict[str, Any]:
-        """Append a folder path to device-permissions.og allowed_paths.
-
-        Mutates the on-disk device-permissions.og file using the same approach
-        as the ``hachi permissions --allow`` CLI command.
+        """Allow a folder in device-permissions.og.
 
         Args:
-            folder_path: The path to add. Will be expanded and resolved.
+            folder_path: The path to add. It is expanded and resolved.
 
         Returns:
-            Dict with ok=True and the resolved path.
+            Dict in the shape of ``AllowedFolderResponse``.
         """
-        from pathlib import Path as _Path
-
-        path = folder_path.strip()
-        if not path:
-            raise GatewayProtocolError("path cannot be empty")
-
-        permissions_file = get_permissions_file()
-        if not permissions_file.exists():
-            raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        resolved = str(_Path(path).expanduser().resolve())
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_paths="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                if resolved not in existing:
-                    existing.append(resolved)
-                    lines[i] = f"allowed_paths={', '.join(existing)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "path": resolved, "modified": modified}
+        path = _require_folder(folder_path)
+        return {"path": str(Path(path).expanduser().resolve())} | self._change_access(
+            grant, "folder", path
+        )
 
     def add_allowed_command(self, command: str) -> dict[str, Any]:
-        """Append a command to device-permissions.og allowed_commands.
-
-        Mutates the on-disk device-permissions.og file.
-
-        Args:
-            command: The command name to add.
-
-        Returns:
-            Dict with ok=True and the command.
-        """
-        cmd = command.strip()
-        if not cmd:
-            raise GatewayProtocolError("command cannot be empty")
-
-        permissions_file = get_permissions_file()
-        if not permissions_file.exists():
-            raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_commands="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                if cmd not in existing:
-                    existing.append(cmd)
-                    lines[i] = f"allowed_commands={', '.join(existing)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "command": cmd, "modified": modified}
+        """Allow a command in device-permissions.og."""
+        name = _require_text(command, "command")
+        return {"command": name} | self._change_access(grant, "command", name)
 
     def remove_allowed_folder(self, folder_path: str) -> dict[str, Any]:
-        """Remove a folder path from device-permissions.og allowed_paths."""
-        from pathlib import Path as _Path
-
-        path = folder_path.strip()
-        if not path:
-            raise GatewayProtocolError("path cannot be empty")
-
-        permissions_file = get_permissions_file()
-        if not permissions_file.exists():
-            raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        resolved = str(_Path(path).expanduser().resolve())
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_paths="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                # Accept both the raw path and the resolved path for removal.
-                filtered = [p for p in existing if p != path and p != resolved]
-                if len(filtered) != len(existing):
-                    lines[i] = f"allowed_paths={', '.join(filtered)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "path": path, "modified": modified}
+        """Remove a folder from the allowed ones in device-permissions.og."""
+        path = _require_folder(folder_path)
+        return {"path": path} | self._change_access(revoke, "folder", path)
 
     def remove_allowed_command(self, command: str) -> dict[str, Any]:
-        """Remove a command from device-permissions.og allowed_commands."""
-        cmd = command.strip()
-        if not cmd:
-            raise GatewayProtocolError("command cannot be empty")
+        """Remove a command from the allowed ones in device-permissions.og."""
+        name = _require_text(command, "command")
+        return {"command": name} | self._change_access(revoke, "command", name)
 
+    def _change_access(
+        self, change: Callable[[Path, GrantKind, str], bool], kind: GrantKind, item: str
+    ) -> dict[str, Any]:
+        """Apply a change of the granted folders or commands, also to the open chats."""
         permissions_file = get_permissions_file()
         if not permissions_file.exists():
             raise GatewayProtocolError("device-permissions.og not found. Run `hachi setup` first.")
-
-        content = permissions_file.read_text(encoding="utf-8")
-        lines = content.splitlines()
-        modified = False
-        for i, line in enumerate(lines):
-            if line.strip().startswith("allowed_commands="):
-                current_value = line.split("=", 1)[1].strip()
-                existing = [t.strip() for t in current_value.split(",") if t.strip()]
-                filtered = [c for c in existing if c != cmd]
-                if len(filtered) != len(existing):
-                    lines[i] = f"allowed_commands={', '.join(filtered)}"
-                    modified = True
-                break
-
-        if modified:
-            permissions_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        return {"ok": True, "command": cmd, "modified": modified}
+        try:
+            is_modified = change(permissions_file, kind, item)
+        except GrantError as exc:
+            raise GatewayProtocolError(str(exc)) from exc
+        if is_modified or self.outdated_agents:
+            reload_for_access(self)  # An open chat has the rules from when it started.
+        granted = describe_access(permissions_in_force(permissions_file).gate)
+        return {"ok": True, "modified": is_modified, "granted": asdict(granted)}
 
     def add_always_allow(self, session_id: str, request: str, action: str) -> dict[str, Any]:
         """Persist a standing always-allow rule to the global config.
@@ -247,41 +185,23 @@ class _PermissionsMixin(_RuntimeBase):
         Returns:
             Dict with ok=True and the persisted rule.
         """
-        import tomlkit as _tomlkit
-
-        from hachi.core.config import get_hachi_paths as _get_paths
-
-        req = request.strip()
+        req = request  # Spaces can be part of a file's name, and TOML keeps them.
         act = action.strip()
-        if not req or not act:
+        if not req.strip() or not act:
             raise GatewayProtocolError("request and action cannot be empty")
 
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
+        with edit_settings_document() as doc:
+            # Store rules under [always_allow] as a list of {request, action} tables.
+            rules = list(doc.get("always_allow") or [])
+            # Idempotent: don't add duplicates.
+            for rule in rules:
+                if (
+                    isinstance(rule, dict)
+                    and rule.get("request") == req
+                    and rule.get("action") == act
+                ):
+                    return {"ok": True, "request": req, "action": act, "already_existed": True}
 
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        # Store rules under [always_allow] as a list of {request, action} tables.
-        if "always_allow" not in doc:
-            doc["always_allow"] = _tomlkit.array()
-
-        rules = list(doc.get("always_allow") or [])
-        # Idempotent: don't add duplicates.
-        for rule in rules:
-            if isinstance(rule, dict) and rule.get("request") == req and rule.get("action") == act:
-                return {"ok": True, "request": req, "action": act, "already_existed": True}
-
-        new_rule: dict[str, Any] = {"request": req, "action": act}
-        rules.append(new_rule)
-        doc["always_allow"] = rules
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        import os as _os
-
-        _os.replace(tmp, config_toml)
+            doc["always_allow"] = [*rules, {"request": req, "action": act}]
 
         return {"ok": True, "request": req, "action": act, "already_existed": False}

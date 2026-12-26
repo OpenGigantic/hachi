@@ -43,15 +43,20 @@ from __future__ import annotations
 import threading
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, Protocol, runtime_checkable
 
 import anyio
 
+from hachi.core.security._ask_before import NEEDS_A_PERSON, NO_SWITCHES, AskBeforePolicy
 from hachi.core.security._permissions import (
     PermissionDecision,
     PermissionRequest,
     permissions_hint,
 )
+
+# The action of a request to go on after a turn reached its cost cap.
+SPEND_ACTION = "spend_over_threshold"
 
 # ==========================================
 # Protocol
@@ -171,16 +176,32 @@ class PendingApprovalRegistry:
     def resolve(self, request_id: str, decision: PermissionDecision) -> bool:
         """Record *decision* and unblock any thread waiting on *request_id*.
 
-        Returns ``True`` if the entry existed and was resolved, ``False``
-        if *request_id* is unknown.
+        The first decision stands, so a late approval can't undo a denial.
+
+        Returns ``True`` if this call decided the request, ``False`` if *request_id*
+        is unknown or already decided.
         """
         with self._lock:
             entry = self._entries.get(request_id)
-        if entry is None:
-            return False
-        entry.decision = decision
+            if entry is None or entry.decision is not None:
+                return False
+            entry.decision = decision
         entry.event.set()
         return True
+
+    def pending_for(self, session_id: str) -> list[str]:
+        """Return the ids of the requests in *session_id* that nobody has decided yet."""
+        with self._lock:
+            return [
+                request_id
+                for request_id, entry in self._entries.items()
+                if entry.request.session_id == session_id and entry.decision is None
+            ]
+
+    def deny_session(self, session_id: str, rationale: str) -> None:
+        """Deny every waiting request in *session_id*, which releases the turn behind it."""
+        for request_id in self.pending_for(session_id):
+            self.resolve(request_id, PermissionDecision(action="deny", rationale=rationale))
 
     def wait(self, request_id: str, timeout: float) -> PermissionDecision:
         """Block until *request_id* is resolved or *timeout* seconds pass.
@@ -209,11 +230,12 @@ class PendingApprovalRegistry:
             entry = self._entries.get(request_id)
         if entry is None:
             return PermissionDecision(action="deny", rationale="unknown request_id")
-        signalled = entry.event.wait(timeout=timeout)
-        if not signalled:
+        if not entry.event.wait(timeout=timeout):
+            # Deny through resolve(), so an answer that arrives right now either counts
+            # in full or is reported to its sender as too late.
+            self.resolve(request_id, PermissionDecision("deny", "approval timed out"))
             # Auto-cleanup on timeout so the entry does not leak.
             self._cleanup(request_id)
-            return PermissionDecision(action="deny", rationale="approval timed out")
         decision = entry.decision
         assert decision is not None  # event is set only after assignment
         return decision
@@ -272,36 +294,70 @@ def get_approval_registry() -> PendingApprovalRegistry:
 # ==========================================
 
 
+def action_request(action: str, summary: str, detail: str = "") -> PermissionRequest:
+    """Build the request that asks a person to approve a destructive action.
+
+    Args:
+        action: Canonical action name, such as ``"send_email"``.
+        summary: What would happen, in one line.
+        detail: More context for the person who decides.
+    """
+    return PermissionRequest(
+        request_id=uuid.uuid4().hex,
+        operation="action",
+        tool=action,
+        target=summary,
+        reason=detail or summary,
+        policy_summary=f"action:{action}",
+    )
+
+
 class PolicyApprover:
     """Tier-only approver used when no human approver is connected.
 
-    - ``unrestricted`` tier  → auto-approve.
+    - ``unrestricted`` tier  → auto-approve, unless one of the user's switches covers it.
     - ``guided`` / ``sandbox`` → deny with an actionable message.
     """
 
-    def __init__(self, tier: str) -> None:
-        """Create an approver that decides by the permission tier alone.
+    def __init__(self, tier: str, ask_before: AskBeforePolicy | None = None) -> None:
+        """Create an approver that decides without a person.
 
         Args:
             tier: The active permission tier (``"unrestricted"``, ``"guided"``,
                   ``"sandbox"``).
+            ask_before: The user's switches for what needs approval in every tier.
         """
         self._tier = tier
+        self._ask_before = ask_before or NO_SWITCHES
+
+    def allows(self, action: str) -> bool:
+        """Return whether *action* needs no approval."""
+        if action == SPEND_ACTION:  # No tier covers the cost cap that the user set.
+            return False
+        return self._tier == "unrestricted" and self._ask_before.action_concern(action) is None
+
+    def is_final(self, action: str) -> bool:
+        """Return whether no person can change the verdict on *action*."""
+        return self.allows(action) or (self._tier == "sandbox" and action != SPEND_ACTION)
 
     def require(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
-        """Return ``(True, ...)`` only for ``unrestricted`` tier.
+        """Return ``(True, ...)`` only for an action that needs no approval.
 
         Args:
             action:  Canonical action name.
             summary: Human-readable action summary.
             detail:  Optional extended context.
         """
-        if self._tier == "unrestricted":
+        if self.allows(action):
             return (True, "auto-approved (unrestricted tier)")
+        if action == SPEND_ACTION:
+            return (False, "nobody can be asked here to go on")
+        concern = self._ask_before.action_concern(action)
+        if concern is not None:
+            return (False, f"{concern} Nobody could be asked.")
         return (
             False,
-            "This action needs human approval. Connect the TUI or web companion to approve, "
-            f"or set tier=unrestricted in {permissions_hint()}.",
+            f"{NEEDS_A_PERSON}, or set tier=unrestricted in {permissions_hint()}.",
         )
 
 
@@ -423,20 +479,11 @@ class RegistryApprover:
         self._timeout = timeout
         self._session_id = session_id
 
-    # ── Internal helpers ──
+    # ── One request at a time ──
 
-    def _build_and_park(self, action: str, summary: str, detail: str) -> str:
-        """Create a :class:`PermissionRequest`, store it, emit the event, return request_id."""
-        request = PermissionRequest(
-            request_id=uuid.uuid4().hex,
-            operation="action",
-            tool=action,
-            target=summary,
-            reason=detail or summary,
-            policy_summary=f"action:{action}",
-            session_id=self._session_id,
-        )
-        request_id = self._registry.create(request)
+    def park(self, request: PermissionRequest) -> None:
+        """Store *request* under this session, then announce it with ``permission.requested``."""
+        request_id = self._registry.create(replace(request, session_id=self._session_id))
         payload: dict[str, Any] = {
             "request_id": request_id,
             "operation": request.operation,
@@ -448,19 +495,30 @@ class RegistryApprover:
         if self._session_id is not None:
             payload["session_id"] = self._session_id
         self._emit("permission.requested", payload)
-        return request_id
 
-    def _emit_decided(
-        self, request_id: str, action: str, summary: str, decision: PermissionDecision
-    ) -> None:
+    def settle(self, request: PermissionRequest) -> PermissionDecision:
+        """Block until the parked *request* is decided or times out, and announce the decision."""
+        decision = self._registry.wait(request.request_id, self._timeout)
+        # _cleanup is called by wait() on timeout; call it here on the normal path.
+        self._registry._cleanup(request.request_id)
+        self._emit_decided(request, decision)
+        return decision
+
+    def withdraw(self, request: PermissionRequest, rationale: str) -> None:
+        """Deny *request* if nobody has decided it yet."""
+        self._registry.resolve(request.request_id, PermissionDecision("deny", rationale))
+
+    # ── Internal helpers ──
+
+    def _emit_decided(self, request: PermissionRequest, decision: PermissionDecision) -> None:
         """Emit the ``permission.decided`` event after a decision is known."""
         self._emit(
             "permission.decided",
             {
-                "request_id": request_id,
-                "operation": "action",
-                "tool": action,
-                "target": summary,
+                "request_id": request.request_id,
+                "operation": request.operation,
+                "tool": request.tool,
+                "target": request.target,
                 "decision": decision.action,
                 "reason": decision.rationale,
             },
@@ -488,12 +546,9 @@ class RegistryApprover:
         Returns:
             ``(True, reason)`` if approved; ``(False, reason)`` if denied or timed out.
         """
-        request_id = self._build_and_park(action, summary, detail)
-        decision = self._registry.wait(request_id, self._timeout)
-        # _cleanup is called by wait() on timeout; call it here on the normal path.
-        self._registry._cleanup(request_id)
-        self._emit_decided(request_id, action, summary, decision)
-        return self._decision_to_result(decision)
+        request = action_request(action, summary, detail)
+        self.park(request)
+        return self._decision_to_result(self.settle(request))
 
     async def require_async(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
         """Park the request and **await** resolution without blocking the event loop.
@@ -511,9 +566,10 @@ class RegistryApprover:
         Returns:
             ``(True, reason)`` if approved; ``(False, reason)`` if denied or timed out.
         """
-        request_id = self._build_and_park(action, summary, detail)
-        decision = await self._registry.wait_async(request_id, self._timeout)
+        request = action_request(action, summary, detail)
+        self.park(request)
+        decision = await self._registry.wait_async(request.request_id, self._timeout)
         # _cleanup is called by wait_async() on timeout; call it here on the normal path.
-        self._registry._cleanup(request_id)
-        self._emit_decided(request_id, action, summary, decision)
+        self._registry._cleanup(request.request_id)
+        self._emit_decided(request, decision)
         return self._decision_to_result(decision)

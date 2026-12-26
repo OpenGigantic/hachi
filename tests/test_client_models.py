@@ -175,6 +175,11 @@ class TestAuditEntryFromApi:
         ae = AuditEntry.from_api({"decision": "deny"})
         assert ae.decision == "declined"
 
+    def test_time_of_the_decision(self) -> None:
+        """BB-450: the gateway says when it was."""
+        ae = AuditEntry.from_api({"timestamp": "2026-12-23T09:05:07+00:00"})
+        assert ae.ts == "09:05:07"
+
     def test_passthrough(self) -> None:
         ae = AuditEntry.from_api({"decision": "custom_value"})
         assert ae.decision == "custom_value"
@@ -468,6 +473,14 @@ class TestRoutineFromApi:
         r = Routine.from_api(raw)
         assert r.paused is False
         assert "08:00" in r.schedule
+
+    @pytest.mark.parametrize(
+        ("timezone", "label"), [("local", "every day at 08:00"), ("utc", "every day at 08:00 UTC")]
+    )
+    def test_the_label_says_when_a_time_is_in_utc(self, timezone: str, label: str) -> None:
+        """BB-773: a schedule in UTC looked as if it ran on the user's clock."""
+        raw = {"schedule_id": "s1", "kind": "cron", "cron": "0 8 * * *", "timezone": timezone}
+        assert Routine.from_api(raw).schedule == label
 
     def test_interval(self) -> None:
         r = Routine.from_api(

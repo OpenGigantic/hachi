@@ -43,9 +43,12 @@ from hachi.gateway.errors import (
     error_response,
     http_exception_handler,
     register_conversation_error_handlers,
+    register_local_error_handlers,
     register_provider_error_handlers,
 )
 from hachi.gateway.middleware.api_prefix import API_PREFIXED_SCOPE_KEY, ApiPrefixMiddleware
+from hachi.gateway.middleware.json_text import JsonTextMiddleware
+from hachi.gateway.middleware.page_navigation import PageNavigationMiddleware
 from hachi.gateway.routes.approvals import build_approvals_router
 from hachi.gateway.routes.authoring import build_authoring_router
 from hachi.gateway.routes.channels import build_channels_router
@@ -165,8 +168,8 @@ class MemoryFactDeleteResponse(BaseModel):
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # B6: raise the AnyIO default threadpool limit (40) to accommodate concurrent
-    # blocking REST reads (session list, message history, event history) plus
-    # in-flight per-turn send_message threads without queuing.
+    # blocking REST reads (session list, message history, event history) without
+    # queuing. Turns posted to a session run on threads of their own.
     anyio.to_thread.current_default_thread_limiter().total_tokens = resolve_thread_limiter()
     yield
 
@@ -252,6 +255,8 @@ def create_gateway_app(
 
     app = FastAPI(title="Hachi Gateway", version="1.0.0", lifespan=_lifespan)
 
+    app.add_middleware(JsonTextMiddleware)
+
     _raw_origins = read_env("HACHI_CORS_ORIGINS") or ""
     _cors_origins: list[str] = (
         [o.strip() for o in _raw_origins.split(",") if o.strip()]
@@ -332,6 +337,7 @@ def create_gateway_app(
         return hashlib.sha256(raw_token.encode()).hexdigest()
 
     app.exception_handler(StarletteHTTPException)(http_exception_handler)
+    register_local_error_handlers(app)
 
     # Issue 1: SessionExpiredError must be registered BEFORE GatewayProtocolError
     # (it is a subclass).  HTTP 410 Gone tells the frontend the session existed but
@@ -348,7 +354,7 @@ def create_gateway_app(
     @app.exception_handler(GatewayProtocolError)
     async def _protocol_error_handler(_request: Request, exc: GatewayProtocolError) -> JSONResponse:
         return error_response(
-            status_code=400,
+            status_code=exc.http_status,
             code=getattr(exc, "code", "protocol_error"),
             message=str(exc),
         )
@@ -407,7 +413,7 @@ def create_gateway_app(
     system = build_system_router(
         control_plane, frontend_dist, _require_auth, protected_dependencies
     )
-    runtime_ops = build_runtime_router(control_plane, protected_dependencies)
+    runtime_ops = build_runtime_router(control_plane, _require_auth, protected_dependencies)
     config = build_config_router(control_plane, protected_dependencies)
     setup = build_setup_router(control_plane, protected_dependencies)
 
@@ -469,10 +475,14 @@ def create_gateway_app(
     # ==========================================
 
     skills_router = build_skills_router(control_plane, protected_dependencies)
-    memory_router = build_memory_router(control_plane, protected_dependencies)
+    memory_router = build_memory_router(
+        control_plane, _require_auth, protected_dependencies, _check_session_ownership
+    )
     og_router = build_og_router(control_plane, protected_dependencies)
     authoring_router = build_authoring_router(control_plane, protected_dependencies)
-    spend_router = build_spend_router(control_plane, protected_dependencies)
+    spend_router = build_spend_router(
+        control_plane, _require_auth, protected_dependencies, _check_session_ownership
+    )
 
     # ==========================================
     # OAuth 2.0 integration routes
@@ -571,7 +581,10 @@ def create_gateway_app(
         _dist = Path(frontend_dist)
         if _dist.is_dir():
             app.mount("/", _SPAStaticFiles(directory=str(_dist), html=True), name="frontend")
+            # Four pages share a URL with an API route, which would win on a refresh.
+            app.add_middleware(PageNavigationMiddleware)
             # The UI always calls "/api", so the gateway strips it when it serves the UI.
+            # Added last, so it runs first and page loads can be told from "/api" calls.
             app.add_middleware(ApiPrefixMiddleware)
             _log.info("Frontend mounted from %s", _dist)
         else:

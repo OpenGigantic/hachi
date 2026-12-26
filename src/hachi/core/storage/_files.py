@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from hachi.core.events import FILE_UPLOADED, RuntimeEvent, now_iso
 from hachi.core.storage import _file_ownership
 from hachi.core.storage._file_lifecycle import IngestCandidate, commit_ingested_file
+from hachi.core.storage._file_lock import file_lock
 from hachi.core.storage._file_scanner import ScanStatus
 from hachi.core.storage._file_spool import spool_and_hash
 
@@ -94,6 +95,9 @@ class FileMeta(BaseModel):
     extracted_text_ref: str | None = Field(
         default=None,
         description="Path to the extracted-text sidecar, relative to blobs_dir.",
+    )
+    problem: str | None = Field(
+        default=None, description="Why Hachi can't read the file's text, and what to do about it."
     )
 
 
@@ -317,6 +321,8 @@ def _build_extractor_chain() -> list[ContentExtractor]:
     try:
         import docx  # noqa: PLC0415
 
+        from hachi.core.storage._file_text import read_word_text
+
         class _DocxExtractor:
             def supports(self, media_type: str) -> bool:
                 base = media_type.split(";")[0].strip().lower()
@@ -326,8 +332,7 @@ def _build_extractor_chain() -> list[ContentExtractor]:
                 }
 
             def extract(self, data: IO[bytes], media_type: str) -> str:
-                doc = docx.Document(data)
-                return "\n".join(p.text for p in doc.paragraphs)
+                return read_word_text(docx.Document(data))
 
         chain.append(_DocxExtractor())
         logger.debug("FilePlatform: python-docx extractor registered")
@@ -337,6 +342,8 @@ def _build_extractor_chain() -> list[ContentExtractor]:
     # --- openpyxl (XLSX) ---
     try:
         import openpyxl  # noqa: PLC0415
+
+        from hachi.core.storage._file_text import read_workbook_text
 
         class _XlsxExtractor:
             def supports(self, media_type: str) -> bool:
@@ -348,12 +355,7 @@ def _build_extractor_chain() -> list[ContentExtractor]:
 
             def extract(self, data: IO[bytes], media_type: str) -> str:
                 wb = openpyxl.load_workbook(data, read_only=True, data_only=True)
-                lines = []
-                for ws in wb.worksheets:
-                    lines.append(f"# Sheet: {ws.title}")
-                    for row in ws.iter_rows(values_only=True):
-                        lines.append("\t".join("" if v is None else str(v) for v in row))
-                return "\n".join(lines)
+                return read_workbook_text(wb)
 
         chain.append(_XlsxExtractor())
         logger.debug("FilePlatform: openpyxl extractor registered")
@@ -391,6 +393,7 @@ CREATE TABLE IF NOT EXISTS files (
 
 _FILES_MIGRATIONS: list[tuple[str, str]] = [
     ("scan_status", "TEXT NOT NULL DEFAULT 'unscanned'"),
+    ("problem", "TEXT"),
 ]
 
 
@@ -418,14 +421,12 @@ class FileMetaStore:
                 pass
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        if not self._schema_ready:
+        if self._schema_ready:
+            return _file_ownership.open_files_database(self._db_path)
+        with file_lock(self._db_path):  # Another process may be creating it now (BB-394).
+            conn = _file_ownership.open_files_database(self._db_path)
             _file_ownership.ensure_files_schema(conn, _FILES_SCHEMA, _FILES_MIGRATIONS)
-            self._schema_ready = True
+        self._schema_ready = True
         return conn
 
     def save(self, meta: FileMeta, *, owner_token_hash: str | None = None) -> None:
@@ -461,16 +462,17 @@ class FileMetaStore:
         file_id: str,
         status: FileStatus,
         extracted_text_ref: str | None = None,
+        problem: str | None = None,
     ) -> None:
-        """Update *status* (and optionally *extracted_text_ref*) for *file_id*."""
+        """Update *status* and *problem* (and optionally *extracted_text_ref*) for *file_id*."""
         with contextlib.closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 UPDATE files
-                SET status = ?, extracted_text_ref = COALESCE(?, extracted_text_ref)
+                SET status = ?, extracted_text_ref = COALESCE(?, extracted_text_ref), problem = ?
                 WHERE file_id = ?
                 """,
-                (status, extracted_text_ref, file_id),
+                (status, extracted_text_ref, problem, file_id),
             )
 
 

@@ -1,0 +1,89 @@
+# Hachi user settings
+
+[meta]
+config_version = 1
+imported_from_legacy = false
+
+[locale]
+
+[provider]
+kind = "openai-compatible"
+model = "gpt-4o"
+base_url = "http://127.0.0.1:18971/v1"
+allowed_models = []
+
+[provider.headers]
+
+[agent]
+name = ""
+persona = ""
+max_tokens = 8192
+temperature = 0.0
+
+[permissions]
+tier = "guided"
+
+[permissions.ask_before]
+spend_over_threshold = true
+network_egress = true
+delete_files = true
+
+[memory]
+enable_session_history = true
+enable_semantic_memory = true
+allow_embedding_download = false
+backend = "sqlite"
+recall_distance_max = 0.85
+episodic_top_k = 3
+graph_recall = true
+
+[capabilities.google]
+enabled = false
+configured = false
+
+[capabilities.notion]
+enabled = false
+configured = false
+
+[capabilities.slack]
+enabled = false
+configured = false
+
+[events]
+bus_funnel = true
+
+[jobs]
+durable_handlers = false
+worker_count = 1
+
+[observability]
+enabled = false
+exporter = "console"
+metrics_enabled = false
+log_format = "text"
+
+[search]
+max_calls_per_turn = 10
+cache_ttl_seconds = 300.0
+window_max_calls = 60
+window_seconds = 3600.0
+
+[files]
+max_size_bytes = 52428800
+allowed_types = []
+storage_backend = "local"
+scan_hook = "noop"
+
+[retention]
+jobs_retention_hours = 24
+interaction_log_retention_days = 90
+idempotency_key_retention_hours = 48
+daily_spend_retention_days = 365
+checkpoint_retention_days = 30
+sweep_interval_seconds = 3600.0
+
+[mcp_servers]
+
+
+[limits]
+max_session_cost_usd = 3.0

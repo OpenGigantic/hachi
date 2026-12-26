@@ -64,6 +64,9 @@ class HistoryRewindMixin:
     _skill_start_index: int
     _last_user_query: str
     _compaction_in_flight: bool
+    _request: Message | None
+    _summed_up_ahead: list[Message]
+    _notes_asked: bool
     _COMPACTION_PLACEHOLDER_SENTINEL: str
 
     def capture_turn_checkpoint(self) -> TurnCheckpoint:
@@ -87,8 +90,8 @@ class HistoryRewindMixin:
 
         Returns:
             True when the message is still in history, so the rewind cuts there.
-            False when compaction already removed it, so the rewind needs the
-            earlier turns to rebuild history from.
+            False when compaction already removed it, or summed up a part of its turn
+            before it, so the rewind needs the earlier turns to rebuild history from.
 
         Raises:
             RewindError: ``memory_busy`` while a compaction summary is being written
@@ -130,8 +133,13 @@ class HistoryRewindMixin:
             self._restore(checkpoint)
 
     def _cut_point(self, user_message: Message) -> int | None:
-        """Return where to cut for *user_message*, or None when it's gone (lock held)."""
+        """Return where to cut for *user_message*, or None when a cut can't undo its turn.
+
+        The caller holds the lock.
+        """
         cut = _position(self._history, user_message)
+        if _position(self._summed_up_ahead, user_message) is not None:
+            cut = None  # What the turn did is also in a checkpoint above its message.
         if not self._compaction_in_flight:
             return cut
         # A summary in progress covers the messages dropped before its placeholder,
@@ -158,3 +166,5 @@ class HistoryRewindMixin:
         self._skill_start_index = min(checkpoint.skill_start_index, len(self._history))
         del self._task_ledger[checkpoint.ledger_length :]
         self._last_user_query = checkpoint.last_user_query
+        self._request = None
+        self._notes_asked = False

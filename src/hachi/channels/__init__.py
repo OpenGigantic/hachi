@@ -13,12 +13,14 @@ from hachi.channels.base import ChannelAdapter, InboundMessage, OutboundMessage,
 from hachi.channels.polling import run_polling
 from hachi.channels.registry import CHANNELS, ChannelSpec
 from hachi.channels.router import ChannelRouter
+from hachi.channels.turns import ChannelTurns
 
 __all__ = [
     "CHANNELS",
     "ChannelAdapter",
     "ChannelRouter",
     "ChannelSpec",
+    "ChannelTurns",
     "InboundMessage",
     "OutboundMessage",
     "SessionRunner",

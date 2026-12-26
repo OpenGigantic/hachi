@@ -7,18 +7,27 @@ from typing import Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 
 from hachi.cli.wizard import CUSTOM_ENDPOINT_KIND, PROVIDER_CATALOG, ProviderSpec
 from hachi.core.config import (
+    DEFAULT_MODEL,
     PROVIDER_KEY_URLS,
+    InvalidCostCapError,
     OnboardingService,
+    ResolvedConfig,
+    SettingsFileError,
     default_api_key_env_for,
     default_model_for,
+    find_ready_provider,
     get_hachi_paths,
     load_effective_config,
+    load_saved_settings,
     persist_provider_api_key_with_fallback,
+    resolve_enforced_caps,
+    write_missing_permissions,
 )
 
 console = Console()
@@ -26,19 +35,54 @@ console = Console()
 _OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 
 
+def _load_usable_settings(output: Console | None = None) -> ResolvedConfig:
+    """Read the settings file, or stop the start and say what is wrong with it.
+
+    Starting on the defaults instead would send prompts to another provider and drop
+    the spending limits the file sets.
+
+    Args:
+        output: Where to say what is wrong. Defaults to stdout.
+
+    Raises:
+        typer.Exit: If the file can't be parsed or holds an invalid value, or if an
+            environment variable holds a spending cap that Hachi can't enforce.
+    """
+    try:
+        settings = load_saved_settings(get_hachi_paths())
+        resolve_enforced_caps(settings.limits.model_dump())
+        return settings
+    except InvalidCostCapError as exc:
+        (output or console).print(
+            f"[bold red]Hachi can't enforce your spending cap.[/bold red]\n{escape(exc.detail)}.\n"
+            "Change the variable or unset it, then start Hachi again.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from exc
+    except SettingsFileError as exc:
+        (output or console).print(
+            f"[bold red]Hachi can't use your settings file.[/bold red]\n{escape(exc.detail)}\n"
+            "Fix the file, then check it with hachi config-validate. Or move it away to set up "
+            "Hachi again. Hachi didn't change it.",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1) from exc
+
+
 def _run_first_launch_setup() -> None:
     """Run the guided setup when a person starts Hachi before it is set up.
 
-    A provider key in the environment, or a terminal nobody is at, skips this:
+    A provider that can answer now, or a terminal nobody is at, skips this:
     ``_apply_quick_setup_if_needed`` covers both without asking.
 
     Raises:
-        typer.Exit: If the user cancels, or an answer can't be used.
+        typer.Exit: If the user cancels, or an answer or the settings file can't be used.
     """
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return
+    _load_usable_settings()
     service = OnboardingService()
-    if not service.needs_setup() or service.best_provider_from_env():
+    if not service.needs_setup() or find_ready_provider(service):
         return
 
     from hachi.cli.wizard import run_setup_before_start
@@ -56,28 +100,31 @@ def _run_first_launch_setup() -> None:
 def _apply_quick_setup_if_needed() -> None:
     """Silently apply a sensible default config on first run.
 
-    Uses :meth:`~hachi.core.config.OnboardingService.best_provider_from_env`
-    to pick the highest-priority provider whose credentials are present. Falls
-    back to anthropic (the key may be missing; ``_pre_flight_check`` surfaces that).
+    Uses :func:`~hachi.core.config.find_ready_provider` to pick the first provider
+    that has a key, or a running Ollama. Falls back to anthropic (the key may be
+    missing; ``_pre_flight_check`` surfaces that).
+    A provider the user chose, every other saved setting, and an existing permissions
+    file stay as they are.
+
+    Raises:
+        typer.Exit: If the settings file can't be used.
     """
+    permission_tier = _load_usable_settings().permissions.tier
     service = OnboardingService()
     if not service.needs_setup():
+        write_missing_permissions()
         return
 
-    provider = service.best_provider_from_env() or {
+    provider = find_ready_provider(service) or {
         "kind": "anthropic",
-        "model": "claude-haiku-4-5",
+        "model": DEFAULT_MODEL,
         "api_key_env": "ANTHROPIC_API_KEY",
     }
 
-    plan = service.build_tier_plan(
-        "lightning",
-        {
-            "provider": provider,
-            "permission_tier": "guided",
-        },
-    )
-    service.apply_setup(plan)
+    answers: dict[str, object] = {"provider": provider}
+    if not get_hachi_paths().permissions_file.exists():
+        answers["permission_tier"] = permission_tier
+    service.apply_setup(service.build_tier_plan("lightning", answers))
 
 
 def _save_key(kind: str, env_name: str, key: str) -> None:
@@ -160,8 +207,7 @@ def _switch_provider(service: OnboardingService, spec: ProviderSpec) -> bool:
         _save_key(spec.kind, env_name, key)
         provider["api_key_env"] = env_name
 
-    plan = service.build_tier_plan("lightning", {"provider": provider, "permission_tier": "guided"})
-    service.apply_setup(plan)
+    service.apply_setup(service.build_tier_plan("lightning", {"provider": provider}))
     console.print(f"[green]✓[/green] Switched to [bold]{spec.kind}[/bold].")
     return True
 
@@ -238,7 +284,8 @@ def _pre_flight_check() -> bool:
     if not provider_requires_api_key(cfg.provider.kind, base_url=base_url, api_key_env=api_key_env):
         return True
     ok, msg = service.validate_provider(kind=cfg.provider.kind, api_key_env=api_key_env)
-    if ok:
+    # validate_provider doesn't know a keyless endpoint or a key named by api_key_ref.
+    if ok or not service.needs_provider_key():
         return True
 
     env_name = api_key_env or default_api_key_env_for(cfg.provider.kind) or "YOUR_API_KEY_ENV"
@@ -276,7 +323,7 @@ def _pre_flight_check() -> bool:
             f"[bold]Fix (one command):[/bold]\n"
             f"{fix_cmd}\n\n"
             f"{link_line}"
-            f"Then run [bold]hachi run[/bold] again.\n"
+            f"Then start Hachi again.\n"
             f"Or run [bold]hachi quickstart[/bold] to choose a different provider.",
             title="[bold red]Not ready[/bold red]",
             border_style="red",

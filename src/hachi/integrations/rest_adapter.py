@@ -416,6 +416,7 @@ class UniversalRestAdapter:
 
         # Set the name of the function to the tool name (helps with debugging stack traces)
         dynamic_api_tool.__name__ = tool_name
+        self.registry.access.declare(dynamic_api_tool, reads_only=method == "GET")
 
         # Register the dynamic function with the ToolRegistry under the skill's group,
         # so load_skill(node_name) lazily unlocks exactly this skill's REST tools.

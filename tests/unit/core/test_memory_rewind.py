@@ -169,3 +169,23 @@ def test_rewind_refuses_to_empty_history_when_the_turn_is_gone_and_no_rebuild_is
         memory.rewind_to(q2, checkpoint)
 
     assert _texts(memory) == before
+
+
+def test_a_turn_whose_own_steps_were_summed_up_is_rewound_by_rebuilding() -> None:
+    """Its message stays, below a checkpoint that lists what the turn itself did."""
+    memory, queue = _compacting_memory()
+    _say(memory, "q1", "a1")
+    checkpoint = memory.capture_turn_checkpoint()
+    (q2,) = _say(memory, "q2")
+    for step in range(8):
+        use = {"type": "tool_use", "id": f"t{step}", "name": "noop", "input": {}}
+        result = {"type": "tool_result", "tool_use_id": f"t{step}", "content": "done"}
+        memory.add_message(Message(role="assistant", content=[use]))
+        memory.add_message(Message(role="user", content=[result]))
+    queue.run_all()
+    assert any(message is q2 for message in memory.history)
+
+    assert memory.check_rewind(q2) is False
+    memory.rewind_to(q2, checkpoint, earlier=[Message(role="user", content="q1")])
+
+    assert _texts(memory) == ["q1"]

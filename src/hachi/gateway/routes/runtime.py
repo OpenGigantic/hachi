@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, HTTPException, Query, params
+from fastapi import APIRouter, HTTPException, Query, Request, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.mcp_registration import (
@@ -20,17 +20,20 @@ from hachi.gateway.schemas.runtime import (
     ScheduleToggleRequest,
     SecretStoreRequest,
 )
+from hachi.gateway.session_view import filter_for
 
 
 def build_runtime_router(
-    control_plane: GatewayControlPlane, protected_dependencies: Sequence[params.Depends]
+    control_plane: GatewayControlPlane,
+    _require_auth: Callable[[Request], str | None],
+    protected_dependencies: Sequence[params.Depends],
 ) -> APIRouter:
     """Build the runtime router, with its handlers bound to what create_gateway_app passes in."""
     runtime_ops = APIRouter(tags=["runtime"], dependencies=protected_dependencies)
     _add_event_routes(runtime_ops, control_plane)
     _add_mcp_routes(runtime_ops, control_plane)
     _add_secret_routes(runtime_ops, control_plane)
-    _add_report_routes(runtime_ops, control_plane)
+    _add_report_routes(runtime_ops, control_plane, _require_auth)
     _add_schedule_routes(runtime_ops, control_plane)
     return runtime_ops
 
@@ -152,30 +155,53 @@ def _add_secret_routes(runtime_ops: APIRouter, control_plane: GatewayControlPlan
         return await anyio.to_thread.run_sync(control_plane.delete_secret, name)
 
 
-def _add_report_routes(runtime_ops: APIRouter, control_plane: GatewayControlPlane) -> None:
-    """Add the routes for active and failed jobs, the permission audit, and sub-agent reports."""
+def _add_report_routes(
+    runtime_ops: APIRouter,
+    control_plane: GatewayControlPlane,
+    _require_auth: Callable[[Request], str | None],
+) -> None:
+    """Add the routes for active and failed jobs, the permission audit, and sub-agent reports.
+
+    Each covers the open sessions that the caller may see.
+    """
 
     @runtime_ops.get("/jobs/active")
-    async def get_active_jobs() -> Any:
-        return await anyio.to_thread.run_sync(control_plane.active_jobs)
+    async def get_active_jobs(request: Request) -> Any:
+        caller_hash = _require_auth(request)
+        return await anyio.to_thread.run_sync(
+            lambda: control_plane.active_jobs(filter_for(control_plane, caller_hash))
+        )
 
     @runtime_ops.get("/jobs/failed")
-    async def get_failed_jobs(limit: int = Query(default=20, ge=1, le=200)) -> Any:
-        return await anyio.to_thread.run_sync(control_plane.failed_jobs, limit)
+    async def get_failed_jobs(
+        request: Request, limit: int = Query(default=20, ge=1, le=200)
+    ) -> Any:
+        caller_hash = _require_auth(request)
+        return await anyio.to_thread.run_sync(
+            lambda: control_plane.failed_jobs(limit, filter_for(control_plane, caller_hash))
+        )
 
     @runtime_ops.get("/permissions/audit")
     async def get_permission_audit(
+        request: Request,
         limit: int = Query(default=50, ge=1, le=500),
     ) -> Any:
-        return await anyio.to_thread.run_sync(control_plane.permission_audit, limit)
+        caller_hash = _require_auth(request)
+        return await anyio.to_thread.run_sync(
+            lambda: control_plane.permission_audit(limit, filter_for(control_plane, caller_hash))
+        )
 
     @runtime_ops.get("/subagents/reports")
     async def get_subagent_reports(
+        request: Request,
         query: str = Query(default="recent delegation"),
         top_k: int = Query(default=10, ge=1, le=100),
     ) -> Any:
+        caller_hash = _require_auth(request)
         return await anyio.to_thread.run_sync(
-            lambda: control_plane.subagent_reports(query=query, top_k=top_k)
+            lambda: control_plane.subagent_reports(
+                query, top_k, filter_for(control_plane, caller_hash)
+            )
         )
 
 

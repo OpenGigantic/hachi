@@ -26,10 +26,13 @@ class TurnRequest:
     Attributes:
         turn_id: The id the turn runs under, which the caller returns to its client.
         rewind_to: The id of an earlier turn to rewind to just before, first.
+        request_id: The client's own id for the message, or None. The turn's first event
+            names it, so that the client finds its turn before the reply arrives.
     """
 
     turn_id: str
     rewind_to: str | None = None
+    request_id: str | None = None
 
 
 class ChatHandler(Protocol):

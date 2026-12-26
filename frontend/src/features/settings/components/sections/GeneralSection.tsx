@@ -13,14 +13,14 @@ import styles from './GeneralSection.module.css';
 import panelStyles from '../panel.module.css';
 
 const TIER_OPTIONS: { k: WizardTier; name: string; desc: string }[] = [
-  { k: 'lightning', name: 'Lightning', desc: 'Fastest start: only provider and safety.' },
+  { k: 'lightning', name: 'Lightning', desc: 'The shortest setup: provider and safety.' },
   {
     k: 'recommended',
     name: 'Recommended',
-    desc: 'Adds memory so Hachi remembers across sessions.',
+    desc: 'Provider, safety, and memory.',
   },
-  { k: 'enhanced', name: 'Enhanced', desc: 'Adds integrations. Connect Google, Slack and more.' },
-  { k: 'power', name: 'Power', desc: 'Everything, including advanced operator controls.' },
+  { k: 'enhanced', name: 'Enhanced', desc: 'Also integrations, such as Google and Slack.' },
+  { k: 'power', name: 'Power', desc: 'Every step, including the advanced controls.' },
 ];
 
 function SetupButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
@@ -92,8 +92,9 @@ export default function GeneralSection() {
       <div className={panelStyles.card}>
         <h3 className={styles.tierHeading}>Setup tier</h3>
         <div className={styles.tierIntro}>
-          How much of Hachi is switched on. Higher tiers unlock memory, integrations, and advanced
-          controls. This is separate from the safety leash in Permissions.
+          Which steps your setup covers. A tier turns nothing on or off: every one has memory,
+          integrations, and the advanced controls. This is separate from the safety leash in
+          Permissions.
         </div>
         <div
           role="radiogroup"

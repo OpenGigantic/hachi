@@ -10,6 +10,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent import DirectSpending, SpendLimits
 from hachi.tools.memory_tools import register_memory_tools
 
 if TYPE_CHECKING:
@@ -59,6 +60,16 @@ class BootDeps:
     max_session_tokens: int = 0
     max_turn_cost_usd: float = 0.0
     max_turn_tokens: int = 0
+
+    def direct_spending(self) -> DirectSpending:
+        """Return what caps and counts the paid calls that the session's tools make."""
+        limits = SpendLimits(
+            session_tokens=self.max_session_tokens,
+            session_cost_usd=self.max_session_cost_usd,
+            turn_tokens=self.max_turn_tokens,
+            turn_cost_usd=self.max_turn_cost_usd,
+        )
+        return DirectSpending(self.cost_tracker, limits)
 
 
 def register_memory_tool_set(deps: BootDeps) -> None:

@@ -5,12 +5,17 @@ from __future__ import annotations
 import contextlib
 import secrets
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, params
 
 from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.run_wakes import wake_job
+
+if TYPE_CHECKING:
+    from hachi.core.runtime.state import RunState
+    from hachi.core.runtime.store import RunStateStore
 
 
 def build_runs_router(
@@ -37,6 +42,18 @@ def build_runs_router(
     return runs_router
 
 
+def _read_run(store: RunStateStore, run_id: str) -> RunState:
+    """Return a run, which waits again if the process that carried it on is gone."""
+    from hachi.core.runtime.state import RunStatus
+
+    run = store.get(run_id)
+    if run is not None and run.status == RunStatus.RUNNING and store.put_back_lost_runs():
+        run = store.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Run {run_id!r} not found")
+    return run
+
+
 def _add_read_routes(
     runs_router: APIRouter,
     control_plane: GatewayControlPlane,
@@ -48,7 +65,7 @@ def _add_read_routes(
     @runs_router.get("", summary="List recent durable runs")
     async def get_runs(request: Request, limit: int = Query(default=100, ge=1, le=500)) -> Any:
         """Return recent durable runs across all sessions the caller owns, newest first."""
-        from hachi.core.runtime.state import RunStateView
+        from hachi.core.runtime.state import RunStateView, RunStatus
         from hachi.core.runtime.store import RunStateStore
 
         caller_hash = _require_auth(request)
@@ -56,6 +73,8 @@ def _add_read_routes(
         def _load_runs() -> list[Any]:
             with contextlib.closing(RunStateStore()) as store:
                 items = store.list_all(limit=limit)
+                if any(r.status == RunStatus.RUNNING for r in items) and store.put_back_lost_runs():
+                    items = store.list_all(limit=limit)
             if caller_hash is not None:
                 control_plane.refresh_session_owners()
             return items
@@ -80,9 +99,7 @@ def _add_read_routes(
 
         def _load_and_check() -> dict[str, object]:
             with contextlib.closing(RunStateStore()) as store:
-                run = store.get(run_id)
-            if run is None:
-                raise HTTPException(status_code=404, detail=f"Run {run_id!r} not found")
+                run = _read_run(store, run_id)
             _check_run_ownership(run.session_id, caller_hash)
             view: dict[str, object] = RunStateView.from_run_state(run).model_dump()
             return view
@@ -91,32 +108,21 @@ def _add_read_routes(
 
 
 async def _dispatch_wake(
-    control_plane: GatewayControlPlane,
-    run_id: str,
-    session_id: str,
-    result_payload: dict[str, Any],
+    control_plane: GatewayControlPlane, run: RunState, result_payload: dict[str, Any]
 ) -> None:
     """Enqueue a durable ``resume_run`` job when a queue is wired, else resume inline."""
     from hachi.gateway.shared_services import resolve_wake_job_queue
 
+    job = wake_job(run, result_payload)
     job_queue = resolve_wake_job_queue(control_plane)
     if job_queue is not None:
-        from hachi.jobs import Job, JobStatus
-
-        job = Job(
-            job_id="",
-            name=f"wake:{run_id[:8]}",
-            handler_name="resume_run",
-            payload={"run_id": run_id, "result": result_payload},
-            status=JobStatus.PENDING,
-            session_id=session_id,
-        )
         await anyio.to_thread.run_sync(lambda: job_queue.enqueue(job))
         return
 
     from hachi.core.runtime.resume import resume_run
 
-    await anyio.to_thread.run_sync(lambda: resume_run(run_id, result_payload))
+    retry = filter(None, [job.payload.get("retry_of")])
+    await anyio.to_thread.run_sync(lambda: resume_run(run.run_id, result_payload, *retry))
 
 
 def _add_control_routes(
@@ -133,14 +139,29 @@ def _add_control_routes(
     ) -> Any:
         """Wake a WAITING run by resolving its wait condition.
 
+        The run goes on in its own conversation, with ``result`` as what it waited for, and
+        is ``completed`` when that turn has finished. If something cuts the turn off, such as
+        a stop, a spending limit, a failed model call, or a crash, the run is ``waiting``
+        again and its ``detail`` says why. Hachi doesn't repeat it by itself, because the
+        turn can have done a part of the task. Wake the run once more to go on: the model
+        is then told to check what is already done.
+
         Enqueues a durable ``resume_run`` job on the process-level job queue
         (ADR-0004) when wired, falling back to inline execution in bare
         control-plane test harnesses.
 
+        A run that waits for a time needs no wake: it goes on then, or at the next start of
+        Hachi if that is later.
+
+        If several Hachi share a home, the one that has the chat open carries on the task.
+        If none has, any of them does it that serves chats.
+
         Returns ``{"status": "waking", "run_id": "..."}``. If the run is not WAITING,
-        returns 409.
+        returns 409. Closing a chat is final, so the wake of a task in a closed chat gets a
+        409 too, and cancels the run.
         """
-        from hachi.core.runtime.state import RunState, RunStatus
+        from hachi.core.runtime.resume import cancel_in_closed_chat
+        from hachi.core.runtime.state import RunStatus
         from hachi.core.runtime.store import RunStateStore
         from hachi.core.runtime.waits import get_wait_registry
 
@@ -152,10 +173,13 @@ def _add_control_routes(
 
         def _load_waiting_run() -> RunState:
             with contextlib.closing(RunStateStore()) as store:
-                run = store.get(run_id)
-            if run is None:
-                raise HTTPException(status_code=404, detail=f"Run {run_id!r} not found")
-            _check_run_ownership(run.session_id, caller_hash)
+                run = _read_run(store, run_id)
+                _check_run_ownership(run.session_id, caller_hash)
+                if cancel_in_closed_chat(store, run):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Run {run_id!r} can't go on, because its chat was closed.",
+                    )
             return run
 
         run = await anyio.to_thread.run_sync(_load_waiting_run)
@@ -171,7 +195,7 @@ def _add_control_routes(
         registry.resolve(wake_key, result_payload)
 
         try:
-            await _dispatch_wake(control_plane, run_id, run.session_id, result_payload)
+            await _dispatch_wake(control_plane, run, result_payload)
         except Exception as resume_exc:
             raise HTTPException(
                 status_code=503,
@@ -182,12 +206,11 @@ def _add_control_routes(
 
     @runs_router.delete("/{run_id}", summary="Cancel a durable run")
     async def delete_run(run_id: str, request: Request) -> Any:
-        """Cancel a durable run (sets status to CANCELLED and disarms its wait).
+        """Cancel a durable run: set its status, disarm its wait, and stop the turn it is in.
 
         Idempotent: cancelling an already-terminal run returns 200 with the
         current status.
         """
-        from hachi.core.events import now_iso
         from hachi.core.runtime.state import RunStatus
         from hachi.core.runtime.store import RunStateStore
         from hachi.core.runtime.waits import get_wait_registry
@@ -196,9 +219,7 @@ def _add_control_routes(
 
         def _cancel_run() -> dict[str, Any]:
             with contextlib.closing(RunStateStore()) as store:
-                run = store.get(run_id)
-                if run is None:
-                    raise HTTPException(status_code=404, detail=f"Run {run_id!r} not found")
+                run = _read_run(store, run_id)
                 _check_run_ownership(run.session_id, caller_hash)
 
                 terminal = {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
@@ -210,10 +231,10 @@ def _add_control_routes(
                     }
 
                 get_wait_registry().disarm(run_id)
-                run = run.model_copy(
-                    update={"status": RunStatus.CANCELLED, "updated_at": now_iso()}
-                )
-                store.upsert(run)
-                return {"run_id": run_id, "status": run.status.value}
+                if not store.replace(run, run.moved_to(RunStatus.CANCELLED)):
+                    raise HTTPException(
+                        status_code=409, detail=f"Run {run_id!r} just changed. Look at it again."
+                    )
+                return {"run_id": run_id, "status": RunStatus.CANCELLED.value}
 
         return await anyio.to_thread.run_sync(_cancel_run)

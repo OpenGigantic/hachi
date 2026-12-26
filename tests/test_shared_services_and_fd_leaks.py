@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -83,6 +84,9 @@ class TestSharedProcessSingletons:
         agent.integrations = MagicMock()
         agent.mcp_manager = MagicMock()
         agent.mcp_manager.server_count = 0
+        agent.memory = MagicMock()
+        agent._chat_lock = threading.Lock()
+        agent._is_ending = threading.Event()
         agent._schedule_runner = None
         agent._resident_worker = None
         agent._job_worker = None

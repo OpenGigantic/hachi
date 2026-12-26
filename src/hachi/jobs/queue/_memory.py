@@ -105,6 +105,13 @@ class InMemoryJobQueue(JobQueue):
             jobs.sort(key=lambda j: j.created_at, reverse=True)
             return jobs[:limit]
 
+    def find_unfinished(self, handler_name: str) -> list[Job]:
+        """Return each job of a handler that runs now or is still to run, at any time."""
+        unfinished = (JobStatus.PENDING, JobStatus.RUNNING)
+        with self._lock:
+            jobs = list(self._jobs.values())
+        return [j for j in jobs if j.handler_name == handler_name and j.status in unfinished]
+
     def get_failed_jobs(self, limit: int = 20) -> list[Job]:
         """Fetch failed jobs."""
         with self._lock:
@@ -154,6 +161,23 @@ class InMemoryJobQueue(JobQueue):
                     count += 1
         logger.info("InMemoryJobQueue: re-drove %d dead-letter job(s)", count)
         return count
+
+    def forget_session(self, session_id: str, message_id: int | None = None) -> int:
+        """Delete the jobs that hold text of a session, because the user took it back."""
+
+        def _holds_text(job: Job) -> bool:
+            is_done = job.status not in (JobStatus.PENDING, JobStatus.RUNNING)
+            if job.job_type == "prefetch" and is_done:
+                return True
+            if session_id not in (job.session_id, job.payload.get("session_id")):
+                return False
+            return is_done or message_id in (None, job.payload.get("message_id"))
+
+        with self._lock:
+            gone = {job_id for job_id, job in self._jobs.items() if _holds_text(job)}
+            self._jobs = {i: job for i, job in self._jobs.items() if i not in gone}
+            self._pending_queue = [i for i in self._pending_queue if i not in gone]
+        return len(gone)
 
     def shutdown(self) -> None:
         """Shutdown (no-op for in-memory backend)."""

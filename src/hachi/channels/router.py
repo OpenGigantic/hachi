@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from hachi.channels.base import InboundMessage, OutboundMessage, SessionRunner
+from hachi.core.agent import read_ending
 from hachi.core.security import guard_untrusted
 
 if TYPE_CHECKING:
@@ -92,6 +93,9 @@ class ChannelRouter:
                 text="You're not authorized to use this assistant.",
             )
 
+        if message.notice:
+            return OutboundMessage(message.channel, message.sender_id, message.notice)
+
         session = self.session_key(message.channel, message.sender_id)
         try:
             # Wrap inbound channel text in the untrusted-content data envelope
@@ -99,10 +103,13 @@ class ChannelRouter:
             # and can contain prompt-injection payloads aimed at hijacking the agent.
             source = f"{message.channel}:{message.sender_id}"
             guarded_text, _flagged = guard_untrusted(message.text, source=source)
-            reply = self._runner(session, guarded_text)
+            reply = read_ending(self._runner(session, guarded_text)).as_one_text()
         except Exception as e:  # never let one bad turn kill the receive loop
+            from hachi.gateway.errors import failed_turn_message
+
             logger.exception("Agent run failed for %s", session)
-            reply = f"⚠️ Sorry, something went wrong handling your message: {e}"
+            reason = failed_turn_message(e)
+            reply = f"⚠️ Sorry, something went wrong handling your message: {reason}"
 
         return OutboundMessage(
             channel=message.channel,

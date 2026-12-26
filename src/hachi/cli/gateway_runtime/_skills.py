@@ -5,23 +5,31 @@ from __future__ import annotations
 import logging
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hachi.cli.gateway_runtime._base import _RuntimeBase
+from hachi.core.runtime.forgetting import forget_fact, open_stores
 from hachi.core.security import redact_secrets
 from hachi.gateway.control_plane import GatewayProtocolError
+from hachi.gateway.skill_library import list_skills, load_skill_library
+
+if TYPE_CHECKING:
+    from hachi.og_engine.engine import SkillEngine
 
 
 class _SkillsMixin(_RuntimeBase):
     """Skills, memory facts, the .og graph, and the kennel of skill packs."""
 
+    _og_engine_cache: SkillEngine | None = None
+
     def get_skills(self) -> list[dict[str, Any]]:
         """Return the .og skill inventory (route: GET /skills)."""
         with self._agents_lock:
             agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return []
-        return [asdict(s) for s in agent.snapshot_skills()]
+        if agent is not None:
+            return [asdict(s) for s in agent.snapshot_skills()]
+        engine = self._standalone_og_engine()
+        return [asdict(s) for s in list_skills(engine)] if engine is not None else []
 
     def get_memory(self) -> dict[str, Any]:
         """Return grouped memory facts for the Memory screen (route: GET /memory)."""
@@ -96,32 +104,20 @@ class _SkillsMixin(_RuntimeBase):
             return og_graph_from_engine(engine)
         return {"nodes": [], "count": 0}
 
-    def _standalone_og_engine(self) -> object | None:
+    def _standalone_og_engine(self) -> SkillEngine | None:
         """Build (once, cached) a SkillEngine from the user's and the bundled skills.
 
         The process-shared services are initialized lazily on first session
         boot, so before any conversation exists ``ProcessSharedServices.instance``
-        is ``None``. This standalone engine lets the OG Explorer show the skill
-        graph immediately after gateway startup.
+        is ``None``. This standalone engine lets the library and the OG Explorer show
+        the skills immediately after gateway startup.
         """
-        cached: object | None = getattr(self, "_og_engine_cache", None)
-        if cached is not None:
-            return cached
+        if self._og_engine_cache is not None:
+            return self._og_engine_cache
         try:
             from hachi.core.config import get_hachi_paths
-            from hachi.og_engine.engine import SkillEngine
 
-            engine = SkillEngine(agent_role="orchestrator")
-            skills_dir = get_hachi_paths().skills_dir
-            try:
-                engine.load_directory(skills_dir)
-            except OSError:
-                logging.getLogger(__name__).debug(
-                    "standalone OG engine: workspace load skipped", exc_info=True
-                )
-            default_skills_dir = Path(__file__).parents[2] / "default_skills"
-            if default_skills_dir.exists():
-                engine.load_defaults(default_skills_dir, overrides_dir=skills_dir)
+            engine = load_skill_library(get_hachi_paths().skills_dir)
             self._og_engine_cache = engine
             return engine
         except Exception:
@@ -173,6 +169,7 @@ class _SkillsMixin(_RuntimeBase):
         pack_dir = packs_dir(skills_dir) / manifest.id
         files = [str(pack_dir / name) for name in relative_files]
 
+        self._og_engine_cache = None
         with self._agents_lock:
             agents = list(self._agents.values())
         for agent in agents:
@@ -182,22 +179,22 @@ class _SkillsMixin(_RuntimeBase):
 
         return {"ok": True, "kennel_id": kennel_id, "installed": True, "files": files}
 
-    def delete_memory_fact(self, fact_id: str) -> dict[str, Any]:
+    def delete_memory_fact(self, fact_id: str, *, erase_messages: bool = False) -> dict[str, Any]:
         """Delete a fact by its id (DELETE /memory/facts/{fact_id}).
 
         Args:
             fact_id: The fact's id, which names its memory file, such as
                 ``profile:pref-1a2b3c``.
+            erase_messages: Also erase the text of the messages that taught it.
 
         Returns:
-            Dict with ``ok`` boolean.
+            Dict with ``ok``, and ``kept_messages``: how many messages Hachi no longer uses
+            but still shows in their conversations.
         """
         if not fact_id.strip():
             raise GatewayProtocolError("fact_id cannot be empty")
-        with self._agents_lock:
-            agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return {"ok": False, "error": "no active session"}
-        # The fact is a node in the memory files.
-        provider = agent.memory_provider
-        return {"ok": provider is not None and provider.delete(fact_id.strip())}
+        with open_stores() as stores:
+            forgotten = forget_fact(stores, fact_id.strip(), erase=erase_messages)
+        if forgotten is None:
+            return {"ok": False, "error": "no such fact"}
+        return {"ok": True, "kept_messages": forgotten.kept}

@@ -23,6 +23,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Static
 
 from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import SearchWindow
 from hachi.tui.theme import (
     AMBER,
     BORDER_MUTED,
@@ -36,11 +37,13 @@ from hachi.tui.theme import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from textual import events
     from textual.app import ComposeResult
     from textual.widget import Widget
 
-    from hachi.client.models import Fact, MemorySnapshot, RecallHit
+    from hachi.client.models import BlockedItem, Fact, MemorySnapshot, RecallHit
     from hachi.tui.cockpit.data import CockpitData
 
 _LAYERS = [
@@ -51,6 +54,8 @@ _LAYERS = [
     "Vault  agent",
     "Quarantine",
 ]
+
+_QUARANTINE = _LAYERS.index("Quarantine")
 
 _DEFAULT_QUERY = "recent"
 
@@ -112,8 +117,6 @@ def _inspect_block(hit: RecallHit | None) -> Text:
     t.append(hit.score, style=_score_color(hit.score))
     t.append("   collection: ", style=MUTED)
     t.append(hit.src, style=NAVY)
-    t.append("\n")
-    t.append("[e] edit   [x] delete   [y] copy   [→] show related", style=MUTED)
     return t
 
 
@@ -122,7 +125,7 @@ def _quarantine_line(blocked_count: int) -> Text:
     if blocked_count > 0:
         t.append("! ", style=DANGER)
         t.append(f"quarantine: {blocked_count} writes blocked by MemoryGuard. ", style=DANGER)
-        t.append("[Enter] review", style=NAVY)
+        t.append(f"[{_QUARANTINE + 1}] review", style=NAVY)
     else:
         t.append("quarantine: clean", style=GREEN)
     return t
@@ -146,7 +149,7 @@ def _vault_facts_text(
     t.append(f"{group_label}  ", style=MUTED)
     t.append(f"{len(facts)} facts", style=MUTED)
     t.append("    [x] delete selected  [a] add fact\n\n", style=NAVY)
-    t.append("─" * 72 + "\n", style=BORDER_MUTED)
+    t.append("─" * 50 + "\n", style=BORDER_MUTED)
     for i, fact in enumerate(facts):
         is_sel = i == selected
         bg = "on #2a2730" if is_sel else ""
@@ -161,6 +164,16 @@ def _vault_facts_text(
         t.append("\n")
     if not facts:
         t.append("  no facts in this collection\n", style=MUTED)
+    return t
+
+
+def _blocked_text(blocked: Sequence[BlockedItem]) -> Text:
+    """List the writes that the memory guard kept out, and why."""
+    t = Text()
+    t.append(f"Quarantine  {len(blocked)} blocked\n\n", style=MUTED)
+    for item in blocked:
+        t.append(f"  {item.text[:60]}\n", style=FOREGROUND)
+        t.append(f"    {item.reason}\n", style=MUTED)
     return t
 
 
@@ -263,7 +276,7 @@ class MemoryView(CockpitView):
     Hooks
     -----
     move_selection(delta): j/k moves the selected recall row.
-    on_filter(): invoke recall / open a query input (logs intent; stub).
+    on_filter(): asks what to search for, and shows what the memory recalls.
     """
 
     view_id: ClassVar[str] = "memory"
@@ -298,6 +311,8 @@ class MemoryView(CockpitView):
     }}
     #mem-recall {{
         height: auto;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
     }}
     #mem-inspect {{
         border-top: solid {BORDER_MUTED};
@@ -312,7 +327,7 @@ class MemoryView(CockpitView):
     #mem-quarantine {{
         border-top: solid {BORDER_MUTED};
         padding: 1 0;
-        height: 3;
+        height: auto;
     }}
     """
 
@@ -329,9 +344,11 @@ class MemoryView(CockpitView):
             *children, name=name, id=id, classes=classes, disabled=disabled, markup=markup
         )
         self._layer = 0
+        self._query = _DEFAULT_QUERY
         self._selected = 0
         self._hits: list[RecallHit] = []
         self._vault_facts: list[Fact] = []
+        self._blocked: tuple[BlockedItem, ...] = ()
         self._vault_selected = 0
         self._data: CockpitData | None = None
 
@@ -353,9 +370,10 @@ class MemoryView(CockpitView):
         """Build or refresh the memory view from *data*."""
         self._data = data
         snap = data.memory()
-        self._hits = data.recall(_DEFAULT_QUERY)
+        self._hits = data.recall(self._query)
         self._selected = min(self._selected, max(0, len(self._hits) - 1))
 
+        self._blocked = snap.blocked
         self._update_vault_facts(snap)
         self._render_rail()
         self._render_recall()
@@ -400,7 +418,7 @@ class MemoryView(CockpitView):
     def _render_recall(self) -> None:
         header = Text()
         header.append("/  ", style=BRAND)
-        header.append(f'"{_DEFAULT_QUERY}"', style=FOREGROUND)
+        header.append(f'"{self._query}"', style=FOREGROUND)
         header.append(f"    {len(self._hits)} hits\n\n", style=MUTED)
         body = _recall_table(self._hits, self._selected)
         combined = Text()
@@ -417,7 +435,7 @@ class MemoryView(CockpitView):
         widget = self.query_one("#mem-vault-facts", Static)
         vault_info = _VAULT_LAYER_MAP.get(self._layer)
         if vault_info is None:
-            widget.update(Text())
+            widget.update(_blocked_text(self._blocked) if self._layer == _QUARANTINE else Text())
             return
         _group_id, group_label = vault_info
         widget.update(_vault_facts_text(self._vault_facts, self._vault_selected, group_label))
@@ -468,12 +486,16 @@ class MemoryView(CockpitView):
             self.select_layer(int(widget_id[len(prefix) :]))
 
     def on_filter(self) -> None:
-        """Open the recall search input (hook; currently logs intent).
+        """Ask what to search the memory for (key: /)."""
+        window = SearchWindow("Search the memory for", self._query, "↵ search   esc cancel")
+        self.app.push_screen(window, self._search)
 
-        The screen calls this when the user presses ``/`` while this view is active.
-        A future iteration will mount an Input widget for the query string.
-        """
-        # Placeholder: in a future iteration mount an Input for the query.
+    def _search(self, query: str | None) -> None:
+        if not query or self._data is None:
+            return
+        self._query = query
+        self._selected = 0
+        self.populate(self._data)
 
     # ------------------------------------------------------------------
     # Action hooks (routed from CockpitScreen via _dispatch_optional)

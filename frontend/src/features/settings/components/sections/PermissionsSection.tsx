@@ -7,7 +7,9 @@ import { useState, useEffect, useRef } from 'react';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
 import { Switch } from '../../../../components/ui/Switch';
-import type { SafetyLevel } from '../../../../lib/data/types';
+import { USE_MOCKS } from '../../../../lib/data/client';
+import type { GrantedAccess, SafetyLevel } from '../../../../lib/data/types';
+import { SAFETY_LEVELS } from '../../../../lib/ui/safetyLevels';
 import {
   setSafetyLive,
   setAskRuleLive,
@@ -21,26 +23,9 @@ import { PanelHeader } from '../panel';
 import styles from './PermissionsSection.module.css';
 import panelStyles from '../panel.module.css';
 
-const SAFETY_LEVELS: { k: SafetyLevel; name: string; desc: string }[] = [
-  {
-    k: 'guarded',
-    name: 'Guarded',
-    desc: "Hachi asks before almost everything. Best while you're getting to know it.",
-  },
-  {
-    k: 'standard',
-    name: 'Standard',
-    desc: 'Hachi handles routine, safe work on its own and asks before anything that leaves your machine or deletes things.',
-  },
-  {
-    k: 'open',
-    name: 'Open',
-    desc: 'Hachi acts without asking. For trusted, sandboxed work only.',
-  },
-];
-
 interface InlineInputProps {
   placeholder: string;
+  /** Gets the text as typed, because spaces can be part of a folder's name. */
   onConfirm: (value: string) => void;
   onCancel: () => void;
 }
@@ -56,7 +41,7 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (value.trim()) onConfirm(value.trim());
+      if (value.trim()) onConfirm(value);
     }
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -78,7 +63,7 @@ function InlineInput({ placeholder, onConfirm, onCancel }: InlineInputProps) {
       <button
         type="button"
         onClick={() => {
-          if (value.trim()) onConfirm(value.trim());
+          if (value.trim()) onConfirm(value);
         }}
         disabled={!value.trim()}
         className={[
@@ -123,12 +108,24 @@ function AddChipButton({ label, onClick }: { label: string; onClick: () => void 
   );
 }
 
+/** What a list can't show: that everything or nothing is allowed, or that it isn't loaded. */
+function describeReach(granted: GrantedAccess | undefined, kind: 'folder' | 'command') {
+  if (!granted) return 'Not loaded.';
+  if (kind === 'command' && !granted.runs_commands) {
+    return "Hachi can't run commands at this safety level.";
+  }
+  const isEverything = kind === 'folder' ? granted.all_folders : granted.all_commands;
+  return isEverything ? `Every ${kind}, except the blocked ones.` : null;
+}
+
 export default function PermissionsSection() {
   const configLoaded = useStore((s) => s.configLoaded);
   const safety = useStore((s) => s.safety);
+  const safetyNotice = useStore((s) => s.safetyNotice);
   const askRules = useStore((s) => s.askRules);
   const allowedFolders = useStore((s) => s.allowedFolders);
   const allowedCommands = useStore((s) => s.allowedCommands);
+  const grantedAccess = useStore((s) => s.grantedAccess);
   const opTools = useStore((s) => s.opTools);
   const operator = useStore((s) => s.operator);
   // Use Live functions so removals are persisted to the gateway (T2 / BB-78).
@@ -154,10 +151,12 @@ export default function PermissionsSection() {
   }
   function handleAddCommand(cmd: string) {
     setAddingCommand(false);
-    void addCommandLive(cmd);
+    void addCommandLive(cmd.trim());
   }
 
   const effectiveSafety = pendingSafety ?? safety;
+  const folderReach = USE_MOCKS ? null : describeReach(grantedAccess, 'folder');
+  const commandReach = USE_MOCKS ? null : describeReach(grantedAccess, 'command');
 
   return (
     <div className={styles.section}>
@@ -282,22 +281,38 @@ export default function PermissionsSection() {
           </div>
         )}
 
+        {safetyNotice && (
+          <div role="status" className={styles.levelNotice}>
+            <Icon name="alert" size={15} />
+            {safetyNotice}
+          </div>
+        )}
+
         {effectiveSafety === 'open' && (
           <div className={styles.openWarning}>
             <Icon name="alert" size={15} />
-            Open lets Hachi act without asking. Reserve it for trusted, sandboxed work.
+            Open lets Hachi act without asking, except for what you turn on under "Ask before…".
+            Reserve it for trusted, sandboxed work.
           </div>
         )}
 
         <div className={styles.restartNote}>
-          <Icon name="clock" size={13} />
-          Some changes apply next time Hachi starts.
+          <Icon name="clock" size={13} />A new level also applies to open chats, after the reply
+          that is running.
         </div>
       </div>
 
       {/* Ask before… */}
       <div className={panelStyles.card}>
         <h3 className={styles.askHeading}>Ask before…</h3>
+        <p className={styles.askNote}>
+          At the Standard and Open levels, Hachi asks before it sends or deletes, and refuses when
+          nobody can answer, such as in a schedule. Turning a rule off allows nothing that the level
+          itself asks about. Hachi recognizes common commands and scripts, but it can't tell what
+          another program does once it runs. Opening a web page doesn't count as sending. If the
+          spending rule is off, a task goes on over its own cap without asking. The caps for a
+          conversation and for a day always end a task.
+        </p>
         {askRules.length === 0 ? (
           <div className={styles.askEmpty}>No rules loaded.</div>
         ) : (
@@ -335,7 +350,7 @@ export default function PermissionsSection() {
             <span className={styles.operatorBadge}>operator</span>
           </div>
           <div className={styles.reachSubtitle}>
-            The exact reach you've granted Hachi. Narrow it any time.
+            What Hachi may use without asking. A change also counts in open chats.
           </div>
 
           <div className={styles.folderLabel}>Folders Hachi may use</div>
@@ -343,7 +358,9 @@ export default function PermissionsSection() {
             {allowedFolders.map((folder) => (
               <Chip key={folder} value={folder} onRemove={(f) => void removeFolderLive(f)} />
             ))}
-            {addingFolder ? (
+            {folderReach ? (
+              <span className={styles.reachNote}>{folderReach}</span>
+            ) : addingFolder ? (
               <InlineInput
                 placeholder="~/path/to/folder"
                 onConfirm={handleAddFolder}
@@ -359,7 +376,9 @@ export default function PermissionsSection() {
             {allowedCommands.map((cmd) => (
               <Chip key={cmd} value={cmd} onRemove={(c) => void removeCommandLive(c)} />
             ))}
-            {addingCommand ? (
+            {commandReach ? (
+              <span className={styles.reachNote}>{commandReach}</span>
+            ) : addingCommand ? (
               <InlineInput
                 placeholder="command name"
                 onConfirm={handleAddCommand}

@@ -19,6 +19,7 @@ def _turn(store: SessionStore, session_id: str, turn_id: str, text: str) -> int:
     """Log one turn the way AgentSession does; return its user row id."""
     row_id = store.log_message(session_id, "user", text)
     store.log_message(session_id, "assistant", f"reply to {text}")
+    store.turns.record_origin(session_id, surface="web", tools=[])
     store.log_interaction(
         session_id=session_id,
         turn_id=turn_id,

@@ -178,7 +178,9 @@ class TestChatViewOffline:
         mock_data.start_session.return_value = "session-1"
         mock_data.stream.return_value = iter(())
 
-        def _slow_send(_sid: str, _text: str, timeout: float | None = None) -> dict[str, object]:
+        def _slow_send(
+            _sid: str, _text: str, timeout: float | None = None, request_id: str | None = None
+        ) -> dict[str, object]:
             threading.Event().wait(0.6)
             return {"response": "slow reply"}
 

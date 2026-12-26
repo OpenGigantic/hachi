@@ -1,20 +1,24 @@
 import { createRootRoute, Outlet } from '@tanstack/react-router';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { GatewayAuthGate, GlobalOverlays, ReconnectingBanner } from '../components/overlays';
+import { useEffect, useRef } from 'react';
+import { GlobalOverlays, ReconnectingBanner } from '../components/overlays';
 import { GovernanceBar } from '../components/shell/GovernanceBar';
 import { Sidebar } from '../components/shell/Sidebar';
 import { SkipLink } from '../components/shell/SkipLink';
 import { TopBarSlotProvider } from '../components/shell/TopBarSlotProvider';
+import { SignInGate } from '../features/sign-in/SignInGate';
 import { bootstrapLiveData } from '../lib/data/bootstrap';
-import { isAuthRequired, subscribeAuthRequired } from '../lib/data/client';
 import { useBodyScrollLock } from '../lib/hooks/useBodyScrollLock';
+import { useGatewayHeartbeat } from '../lib/hooks/useGatewayHeartbeat';
 import { useIsMobile } from '../lib/hooks/useMediaQuery';
 import { useStore } from '../lib/store/store';
+
+const loadAgain = () => void bootstrapLiveData();
+// Start over with the token, so nothing on the page is left from before.
+const reloadPage = () => window.location.reload();
 
 function RootLayout() {
   const theme = useStore((s) => s.theme);
   const dataMode = useStore((s) => s.dataMode);
-  const authRequired = useSyncExternalStore(subscribeAuthRequired, isAuthRequired);
   const isMobile = useIsMobile();
 
   // C5: any page-level overlay (CommandPalette / SetupWizard / KennelConsent / the
@@ -49,68 +53,69 @@ function RootLayout() {
   // Hydrate eager domains (config, sessions, spend, status) from the gateway on mount.
   // Each loader degrades to seeded fixtures on failure, so this never blanks the UI.
   useEffect(() => {
-    if (dataMode === 'live' && !authRequired) void bootstrapLiveData();
-  }, [dataMode, authRequired]);
-
-  if (authRequired) return <GatewayAuthGate />;
+    if (dataMode === 'live') void bootstrapLiveData();
+  }, [dataMode]);
+  useGatewayHeartbeat(dataMode === 'live', loadAgain);
 
   return (
-    <div
-      data-theme={theme !== 'auto' ? theme : undefined}
-      style={{
-        display: 'flex',
-        // On mobile the sidebar becomes an off-canvas drawer; the root
-        // switches to column layout so the top-bar sits above <main>.
-        flexDirection: isMobile ? 'column' : 'row',
-        height: '100dvh',
-        overflow: 'hidden',
-        background: 'var(--hachi-canvas)',
-        color: 'var(--hachi-ink)',
-        fontFamily: 'var(--font-body)',
-        fontSize: '14px',
-      }}
-    >
-      {/* Everything except the overlay layer, made inert while a page-level
-          overlay is open so background pointer/keyboard/AT interaction is blocked. */}
+    <SignInGate onSignedIn={reloadPage}>
       <div
-        ref={appRef}
-        aria-hidden={anyOverlayOpen || undefined}
+        data-theme={theme !== 'auto' ? theme : undefined}
         style={{
           display: 'flex',
+          // On mobile the sidebar becomes an off-canvas drawer; the root
+          // switches to column layout so the top-bar sits above <main>.
           flexDirection: isMobile ? 'column' : 'row',
-          flex: 1,
-          minWidth: 0,
-          minHeight: 0,
+          height: '100dvh',
           overflow: 'hidden',
+          background: 'var(--hachi-canvas)',
+          color: 'var(--hachi-ink)',
+          fontFamily: 'var(--font-body)',
+          fontSize: '14px',
         }}
       >
-        {/* On mobile: Sidebar renders only the top-bar + drawer overlay.
-            On desktop: Sidebar renders the fixed left panel. */}
-        <SkipLink targetId="hachi-main" />
-        <Sidebar />
-        <main
-          id="hachi-main"
-          tabIndex={-1}
+        {/* Everything except the overlay layer, made inert while a page-level
+            overlay is open so background pointer/keyboard/AT interaction is blocked. */}
+        <div
+          ref={appRef}
+          aria-hidden={anyOverlayOpen || undefined}
           style={{
+            display: 'flex',
+            flexDirection: isMobile ? 'column' : 'row',
             flex: 1,
             minWidth: 0,
-            // On mobile full height minus the top bar rendered inside Sidebar
             minHeight: 0,
-            position: 'relative',
-            display: 'flex',
-            flexDirection: 'column',
             overflow: 'hidden',
           }}
         >
-          <ReconnectingBanner />
-          <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-            <Outlet />
-          </div>
-          <GovernanceBar />
-        </main>
+          {/* On mobile: Sidebar renders only the top-bar + drawer overlay.
+              On desktop: Sidebar renders the fixed left panel. */}
+          <SkipLink targetId="hachi-main" />
+          <Sidebar />
+          <main
+            id="hachi-main"
+            tabIndex={-1}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              // On mobile full height minus the top bar rendered inside Sidebar
+              minHeight: 0,
+              position: 'relative',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <ReconnectingBanner />
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+              <Outlet />
+            </div>
+            <GovernanceBar />
+          </main>
+        </div>
+        <GlobalOverlays />
       </div>
-      <GlobalOverlays />
-    </div>
+    </SignInGate>
   );
 }
 

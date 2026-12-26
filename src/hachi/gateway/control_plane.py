@@ -1,32 +1,52 @@
 from __future__ import annotations
 
+import sqlite3
 import threading
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent import read_ending
+from hachi.core.config import DEFAULT_MODEL, edit_settings_document
+from hachi.gateway._running_turns import RunningTurns
+from hachi.gateway._saved_events import build_saved_events
 from hachi.gateway._session_lifecycle import SessionLifecycleState
 from hachi.gateway._session_ownership import OwnerAccess
 from hachi.gateway._startup import GatewayStartup, startup_timeout_seconds
+from hachi.gateway.turn_endings import ending_fields
 from hachi.gateway.turns import ChatHandler, TurnRequest
 
 if TYPE_CHECKING:
+    from hachi.core.llm import Message
+    from hachi.gateway.saved_sessions import SavedSessions
+    from hachi.gateway.session_view import SessionFilter
     from hachi.jobs.queue import JobQueue
 
 PROTOCOL_VERSION = "1.0"
+DEFAULT_MAX_PROMPT_CHARS = 100_000
 
 
 @dataclass(frozen=True)
 class ConnectRequest:
-    """A client's request to open a gateway session."""
+    """A client's request to open a gateway session.
+
+    Attributes:
+        client_id: The client's name for itself.
+        surface: Where the session's messages come from.
+        protocol_version: The version of the gateway protocol that the client speaks.
+        capabilities: What the client can do.
+        history: The conversation so far, when the client keeps it instead of Hachi.
+    """
 
     client_id: str
     surface: str
     protocol_version: str
     capabilities: tuple[str, ...] = ()
+    history: tuple[Message, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -63,14 +83,32 @@ class GatewayEvent:
     event_type: str
     payload: dict[str, Any]
     time: str
+    turn_id: str | None = None
 
 
 class GatewayProtocolError(ValueError):
     """Raised when a typed gateway envelope is malformed."""
 
+    http_status = 400
+
     def __init__(self, message: str, *, code: str = "protocol_error") -> None:
         super().__init__(message)
         self.code = code
+
+
+class SourceChangedError(GatewayProtocolError):
+    """Raised instead of overwriting a file that somebody changed in the meantime.
+
+    Args:
+        message: What changed, and what to do next.
+    """
+
+    http_status = 409
+
+    def __init__(
+        self, message: str = "This file changed since you opened it. Load it again."
+    ) -> None:
+        super().__init__(message, code="conflict")
 
 
 class SessionExpiredError(GatewayProtocolError):
@@ -115,10 +153,11 @@ class GatewayControlPlane:
         delete_session: Callable[[str], bool] | None = None,
         get_runtime_events: Callable[[str | None, int], list[dict[str, Any]]] | None = None,
         get_mcp_inventory: Callable[[], dict[str, Any]] | None = None,
-        get_active_jobs: Callable[[], list[dict[str, Any]]] | None = None,
-        get_failed_jobs: Callable[[int], list[dict[str, Any]]] | None = None,
-        get_permission_audit: Callable[[int], list[dict[str, Any]]] | None = None,
-        get_subagent_reports: Callable[[str, int], list[dict[str, Any]]] | None = None,
+        get_active_jobs: Callable[[SessionFilter], list[dict[str, Any]]] | None = None,
+        get_failed_jobs: Callable[[int, SessionFilter], list[dict[str, Any]]] | None = None,
+        get_permission_audit: Callable[[int, SessionFilter], list[dict[str, Any]]] | None = None,
+        get_subagent_reports: Callable[[str, int, SessionFilter], list[dict[str, Any]]]
+        | None = None,
         get_capabilities: Callable[[], list[dict[str, Any]]] | None = None,
         get_config: Callable[[], dict[str, Any]] | None = None,
         update_provider: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -141,12 +180,12 @@ class GatewayControlPlane:
         authoring_generate: Callable[[str, str], dict[str, Any]] | None = None,
         authoring_apply: Callable[[str], dict[str, Any]] | None = None,
         authoring_revert: Callable[[str], dict[str, Any]] | None = None,
-        authoring_save_source: Callable[[str, str], dict[str, Any]] | None = None,
+        authoring_save_source: Callable[[str, str, str | None], dict[str, Any]] | None = None,
         get_spend: Callable[[str | None], dict[str, Any]] | None = None,
         get_spend_daily: Callable[[], dict[str, Any]] | None = None,
         set_capability_enabled: Callable[[str, bool], dict[str, Any]] | None = None,
         add_memory_fact: Callable[[str, str], dict[str, Any]] | None = None,
-        delete_memory_fact: Callable[[str], dict[str, Any]] | None = None,
+        delete_memory_fact: Callable[..., dict[str, Any]] | None = None,
         # Limits, permissions, MCP, kennel, and skill handlers
         update_limits: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         add_allowed_folder: Callable[[str], dict[str, Any]] | None = None,
@@ -180,7 +219,7 @@ class GatewayControlPlane:
         # Tavily live reload
         reload_search_tools: Callable[[], dict[str, Any]] | None = None,
         max_active_sessions: int = 100,
-        max_prompt_chars: int = 100_000,
+        max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
     ) -> None:
         self._readiness_probe = readiness_probe or (lambda: (True, []))
         self._on_connect = on_connect
@@ -255,12 +294,15 @@ class GatewayControlPlane:
         self._delete_secret = delete_secret
         self._reload_search_tools = reload_search_tools
         self._owners: OwnerAccess = OwnerAccess()
+        # Carries on the conversations of an earlier gateway process, once it is attached.
+        self.saved_sessions: SavedSessions | None = None
+        self.running_turns = RunningTurns()
         self._connections: dict[str, dict[str, Any]] = {}
         self._api_sessions: dict[str, str] = {}  # session_key -> session_id (facade sessions)
         self._connections_lock = threading.Lock()
         self._lifecycle = SessionLifecycleState()
         self._max_active_sessions = max(1, max_active_sessions)
-        self._max_prompt_chars = max(1, max_prompt_chars)
+        self.max_prompt_chars = max(1, max_prompt_chars)
         self.job_queue: JobQueue | None = None
         self._wake_queue_provider: Callable[[], JobQueue | None] | None = None
         self._wake_cleanup: Callable[[], None] | None = None
@@ -325,7 +367,24 @@ class GatewayControlPlane:
         surface: str,
         capabilities: list[str] | tuple[str, ...] | None = None,
         protocol_version: str = PROTOCOL_VERSION,
+        history: Sequence[Message] = (),
     ) -> dict[str, Any]:
+        """Open a session, which boots its agent when a runtime is attached.
+
+        Args:
+            client_id: The client's name for itself.
+            surface: Where the session's messages come from.
+            capabilities: What the client can do.
+            protocol_version: The version of the gateway protocol that the client speaks.
+            history: The conversation so far, when the client keeps it instead of Hachi.
+
+        Returns:
+            The session's id, and what the gateway can do.
+
+        Raises:
+            GatewayProtocolError: If the request is malformed, or there is no room for
+                another session.
+        """
         normalized_client_id = client_id.strip()
         normalized_surface = surface.strip()
         capabilities_raw = list(capabilities or [])
@@ -346,17 +405,18 @@ class GatewayControlPlane:
             surface=normalized_surface,
             protocol_version=protocol_version,
             capabilities=tuple(capabilities_raw),
+            history=tuple(history),
         )
 
-        with self._connections_lock:
-            evicted = self._lifecycle.pop_expired_idle_sessions(
-                self._connections, self._api_sessions
-            )
+        session_id = str(uuid.uuid4())
+        sessions = self.saved_sessions
+        if sessions is None:
+            self._evict_idle_sessions()
+        with sessions.place(session_id) if sessions else nullcontext(), self._connections_lock:
             if len(self._connections) >= self._max_active_sessions:
                 raise GatewayProtocolError(
                     f"Maximum active sessions reached ({self._max_active_sessions})."
                 )
-            session_id = str(uuid.uuid4())
             self._connections[session_id] = {
                 "client_id": req.client_id,
                 "surface": req.surface,
@@ -366,7 +426,6 @@ class GatewayControlPlane:
                 "owner_token_hash": None,
             }
             self._lifecycle.touch(session_id)
-        self._lifecycle.finish_eviction(evicted, self._on_disconnect, self._owners.evict)
 
         if self._on_connect is not None:
             try:
@@ -376,6 +435,7 @@ class GatewayControlPlane:
                 # slot so repeated failed connects don't exhaust max_active_sessions.
                 with self._connections_lock:
                     self._connections.pop(session_id, None)
+                self._lifecycle.forget(session_id)
                 raise
 
         response = ConnectResponse(
@@ -408,6 +468,14 @@ class GatewayControlPlane:
             "protocol_version": response.protocol_version,
             "server_capabilities": list(response.server_capabilities),
         }
+
+    def _evict_idle_sessions(self) -> None:
+        """Close the sessions that were idle for too long. Saved chats rest instead."""
+        with self._connections_lock:
+            evicted = self._lifecycle.pop_expired_idle_sessions(
+                self._connections, self._api_sessions
+            )
+        self._lifecycle.finish_eviction(evicted, self._on_disconnect, self._owners.evict)
 
     def set_owner_access(self, access: OwnerAccess) -> None:
         """Attach durable session ownership callbacks for persistence across restarts."""
@@ -463,7 +531,12 @@ class GatewayControlPlane:
             raise GatewayProtocolError("session_id is required")
         with self._connections_lock:
             known_live = normalized_session_id in self._connections
+            if known_live:  # The one used last comes last.
+                used = self._connections.pop(normalized_session_id)
+                self._connections[normalized_session_id] = used
         if not known_live:
+            # The messages route resumes a session that can carry on before it gets here,
+            # so a known one can't: the caller has to create a new session.
             _known_in_db = self._is_session_in_store(normalized_session_id)
             raise (
                 SessionExpiredError(normalized_session_id)
@@ -474,9 +547,9 @@ class GatewayControlPlane:
             )
         if not normalized_prompt:
             raise GatewayProtocolError("prompt is required")
-        if len(prompt) > self._max_prompt_chars:
+        if len(prompt) > self.max_prompt_chars:
             raise GatewayProtocolError(
-                f"prompt exceeds max length of {self._max_prompt_chars} characters"
+                f"prompt exceeds max length of {self.max_prompt_chars} characters"
             )
 
         req = ChatRequest(session_id=normalized_session_id, prompt=normalized_prompt)
@@ -490,20 +563,16 @@ class GatewayControlPlane:
         return {
             "session_id": response.session_id,
             "response": response.response,
+            **ending_fields(read_ending(response.response)),
         }
 
     def get_or_create_session(
-        self, session_key: str = "__default__", *, owner_token_hash: str | None = None
+        self, session_key: str, *, owner_token_hash: str | None = None
     ) -> str:
         """Return the session_id for ``session_key``, creating it if necessary.
 
-        Extracted from ``complete_chat`` so the streaming path can obtain the
-        session_id before launching a background turn, enabling event polling
-        while the turn runs.
-
         Args:
-            session_key: The facade key (e.g. ``f"{channel}:{sender}"`` or the
-                OpenAI-compat chat id) mapped to a real session_id.
+            session_key: Names the conversation, such as ``f"{channel}:{sender}"``.
             owner_token_hash: sha256 hex-digest of the caller's bearer
                 token, stamped as the owner the first time this session_key is
                 created, exactly like the normal ``POST /sessions`` route
@@ -515,16 +584,16 @@ class GatewayControlPlane:
             with self._connections_lock:
                 session_id = self._api_sessions.get(session_key)
                 known = bool(session_id and session_id in self._connections)
+            if session_id and not known and self.saved_sessions is not None:
+                self.saved_sessions.resume(session_id, owner_token_hash)  # It can rest (BB-702).
+                known = self.saved_sessions.is_live(session_id)
             if not known:
-                created = self.create_session(
-                    client_id=f"api:{session_key}",
-                    surface="api",
-                    protocol_version=PROTOCOL_VERSION,
-                    capabilities=[],
-                )
+                created = self.create_session(client_id=f"api:{session_key}", surface="api")
                 session_id = created["session_id"]
                 with self._connections_lock:
                     self._api_sessions[session_key] = session_id
+                # Stamp ownership immediately, mirroring the /sessions create route;
+                # the sessions of channel senders must not be ownerless.
                 if owner_token_hash is not None:
                     self.set_session_owner(session_id, owner_token_hash)
         assert session_id is not None, "session_id must be set after get_or_create_session"
@@ -534,15 +603,14 @@ class GatewayControlPlane:
         self,
         prompt: str,
         *,
-        session_key: str = "__default__",
+        session_key: str,
         owner_token_hash: str | None = None,
     ) -> dict[str, Any]:
         """Run a prompt through an auto-managed session keyed by ``session_key``.
 
-        Powers stateless-looking facades (OpenAI-compatible endpoint, channel
-        webhooks) that don't manage sessions themselves: the first call for a key
-        creates a session (booting an agent via on_connect), subsequent calls
-        reuse it so the conversation keeps continuity.
+        For channels, which don't manage sessions themselves: the first call for a key
+        creates a session (booting an agent via on_connect), and later calls reuse it,
+        so each sender has one conversation.
 
         Args:
             prompt: The user's message.
@@ -552,7 +620,10 @@ class GatewayControlPlane:
                 identity instead of staying ownerless.
         """
         session_id = self.get_or_create_session(session_key, owner_token_hash=owner_token_hash)
-        return self.send_message(session_id=session_id, prompt=prompt)
+        with self.running_turns.answer({session_id}):  # A chat that answers doesn't rest.
+            if self.saved_sessions is not None:
+                self.saved_sessions.resume(session_id, owner_token_hash)
+            return self.send_message(session_id=session_id, prompt=prompt)
 
     def close_session(self, session_id: str) -> dict[str, Any]:
         normalized_session_id = session_id.strip()
@@ -581,8 +652,8 @@ class GatewayControlPlane:
         if self._delete_session is not None:
             try:
                 deleted = bool(self._delete_session(normalized_session_id))
-            except Exception:
-                deleted = False
+            except (sqlite3.Error, OSError) as exc:
+                raise GatewayUnavailableError(f"The conversation wasn't deleted: {exc}") from exc
 
         if not was_live and not deleted:
             raise GatewayProtocolError("Unknown session_id")
@@ -610,15 +681,7 @@ class GatewayControlPlane:
                 next_sequence = batch[-1].sequence
             return {
                 "session_id": session_id,
-                "events": [
-                    {
-                        "sequence": event.sequence,
-                        "event_type": event.event_type,
-                        "payload": event.payload,
-                        "time": event.time,
-                    }
-                    for event in batch
-                ],
+                "events": [asdict(event) for event in batch],
                 "next_sequence": next_sequence,
             }
 
@@ -638,63 +701,10 @@ class GatewayControlPlane:
     def _synthesize_history_events(
         self, session_id: str, after: int, limit: int
     ) -> list[dict[str, Any]]:
-        """Turn a stored transcript into the event envelopes the client replays.
-
-        user msg  → ``session.turn.started`` {user_text}
-        assistant → ``text.stream.delta`` {text} + ``session.chat.completed``
-        tool msg  → ``tool.call.completed`` {name, result_preview}
-        """
+        """Return the events of a stored transcript, which the client shows like live ones."""
         if self._get_session_messages is None:
             return []
-        messages = self._get_session_messages(session_id, 500) or []
-        events: list[dict[str, Any]] = []
-        seq = 0
-        for msg in messages:
-            role = msg.get("role")
-            content = msg.get("content") or ""
-            ts = msg.get("time") or msg.get("timestamp") or ""
-            if role == "user":
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "session.turn.started",
-                        "payload": {"user_text": content},
-                        "time": ts,
-                    }
-                )
-            elif role == "assistant":
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "text.stream.delta",
-                        "payload": {"text": content},
-                        "time": ts,
-                    }
-                )
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "session.chat.completed",
-                        "payload": {"model": msg.get("model")},
-                        "time": ts,
-                    }
-                )
-            elif role == "tool":
-                seq += 1
-                events.append(
-                    {
-                        "sequence": seq,
-                        "event_type": "tool.call.completed",
-                        "payload": {
-                            "name": msg.get("tool_name") or "tool",
-                            "result_preview": content,
-                        },
-                        "time": ts,
-                    }
-                )
+        events = build_saved_events(self._get_session_messages(session_id, 500) or [])
         # Honor pagination: drop events at/below `after`, cap to `limit`.
         return [e for e in events if e["sequence"] > after][:limit]
 
@@ -746,7 +756,9 @@ class GatewayControlPlane:
 
         # Not live: check SQLite before raising so a page-refresh after a gateway
         # restart returns usable metadata rather than an error.
-        if self._is_session_in_store(session_id):
+        sessions = self.saved_sessions
+        if self._is_session_in_store(session_id) or (sessions and sessions.is_saved(session_id)):
+            tokens, cost_usd = sessions.read_totals(session_id) if sessions else (0, 0.0)
             return {
                 "session_id": session_id,
                 "status": "expired",
@@ -755,8 +767,8 @@ class GatewayControlPlane:
                 "model_name": None,
                 "boot_ready": False,
                 "pending_job_count": 0,
-                "total_tokens": 0,
-                "estimated_cost_usd": 0.0,
+                "total_tokens": tokens,
+                "estimated_cost_usd": round(cost_usd, 6),
             }
 
         raise GatewayProtocolError(f"Unknown session_id '{session_id}'", code="unknown_session")
@@ -840,22 +852,22 @@ class GatewayControlPlane:
         raw["servers"] = enriched
         return raw
 
-    def active_jobs(self) -> Any:
+    def active_jobs(self, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_active_jobs, "active jobs")
-        return handler()
+        return handler(may_see)
 
-    def failed_jobs(self, limit: int = 20) -> Any:
+    def failed_jobs(self, limit: int, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_failed_jobs, "failed jobs")
-        return handler(max(1, min(limit, 200)))
+        return handler(max(1, min(limit, 200)), may_see)
 
-    def permission_audit(self, limit: int = 50) -> Any:
+    def permission_audit(self, limit: int, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_permission_audit, "permission audit")
-        return handler(max(1, min(limit, 500)))
+        return handler(max(1, min(limit, 500)), may_see)
 
-    def subagent_reports(self, query: str = "recent delegation", top_k: int = 10) -> Any:
+    def subagent_reports(self, query: str, top_k: int, may_see: SessionFilter) -> Any:
         handler = self._require_handler(self._get_subagent_reports, "subagent reports")
         query_text = query.strip() if query else "recent delegation"
-        return handler(query_text, max(1, min(top_k, 100)))
+        return handler(query_text, max(1, min(top_k, 100)), may_see)
 
     def capabilities(self) -> Any:
         handler = self._require_handler(self._get_capabilities, "capabilities")
@@ -964,14 +976,15 @@ class GatewayControlPlane:
         handler = self._require_handler(self._authoring_revert, "authoring revert")
         return handler(name)
 
-    def authoring_save_source(self, name: str, content: str) -> Any:
+    def authoring_save_source(self, name: str, content: str, original: str | None = None) -> Any:
         """Persist manually edited content to a target file (POST /authoring/targets/{name}/source).
 
         CONTRACT-AUTHORING-SAVE: validates the target name, validates parse for .og files,
         and writes atomically.  Returns ``{"ok": True, "name": name}`` on success.
+        With *original*, the text that the editor loaded, it refuses to write over another one.
         """
         handler = self._require_handler(self._authoring_save_source, "authoring save source")
-        return handler(name, content)
+        return handler(name, content, original)
 
     def spend(self, session_id: str | None = None) -> Any:
         """Return spend analytics for the current or specified session (GET /spend).
@@ -1048,11 +1061,11 @@ class GatewayControlPlane:
             return {"id": "", "error": "memory not available"}
         return self._add_memory_fact(group, text)
 
-    def delete_memory_fact(self, fact_id: str) -> Any:
-        """Delete a fact from long-term memory (DELETE /memory/facts/{fact_id})."""
+    def delete_memory_fact(self, fact_id: str, *, erase_messages: bool = False) -> Any:
+        """Forget a fact, and erase its messages if asked (DELETE /memory/facts/{fact_id})."""
         if self._delete_memory_fact is None:
             return {"ok": False, "error": "memory not available"}
-        return self._delete_memory_fact(fact_id)
+        return self._delete_memory_fact(fact_id, erase_messages=erase_messages)
 
     # ==========================================
     # Limits, permissions, MCP, kennel, and skill handlers
@@ -1127,30 +1140,13 @@ class GatewayControlPlane:
         if self._set_mcp_enabled is not None:
             return self._set_mcp_enabled(name, enabled)
 
-        import tomlkit as _tomlkit
         from fastapi import HTTPException as _HTTPException
 
-        from hachi.core.config import get_hachi_paths as _get_paths
-
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
-
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        mcp_section = doc.get("mcp_servers", {})
-        if name not in mcp_section:
-            raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
-
-        mcp_section[name]["enabled"] = enabled
-
-        import os as _os
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
+        with edit_settings_document() as doc:
+            mcp_section = doc.get("mcp_servers", {})
+            if name not in mcp_section:
+                raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
+            mcp_section[name]["enabled"] = enabled
 
         return {"ok": True, "name": name, "enabled": enabled}
 
@@ -1171,30 +1167,13 @@ class GatewayControlPlane:
         if self._delete_mcp_server is not None:
             return self._delete_mcp_server(name)
 
-        import tomlkit as _tomlkit
         from fastapi import HTTPException as _HTTPException
 
-        from hachi.core.config import get_hachi_paths as _get_paths
-
-        paths = _get_paths()
-        config_toml = paths.global_config_toml
-
-        if config_toml.exists():
-            doc = _tomlkit.parse(config_toml.read_text(encoding="utf-8"))
-        else:
-            doc = _tomlkit.document()
-
-        mcp_section = doc.get("mcp_servers", {})
-        if name not in mcp_section:
-            raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
-
-        del mcp_section[name]
-
-        import os as _os
-
-        tmp = config_toml.with_name(f"{config_toml.name}.tmp")
-        tmp.write_text(_tomlkit.dumps(doc), encoding="utf-8")
-        _os.replace(tmp, config_toml)
+        with edit_settings_document() as doc:
+            mcp_section = doc.get("mcp_servers", {})
+            if name not in mcp_section:
+                raise _HTTPException(status_code=404, detail=f"MCP server {name!r} not found")
+            del mcp_section[name]
 
         return {"ok": True, "name": name}
 
@@ -1267,7 +1246,7 @@ class GatewayControlPlane:
     def get_routing(self) -> Any:
         """Return the capability routing matrix. Serves GET /config/routing."""
         if self._get_routing is None:
-            return {"default_model": "claude-haiku-4-5", "capabilities": []}
+            return {"default_model": DEFAULT_MODEL, "capabilities": []}
         return self._get_routing()
 
     def set_routing(self, default_model: str, capabilities: dict[str, list[str]]) -> Any:
@@ -1377,14 +1356,14 @@ class GatewayControlPlane:
         return self._probe_provider(spec)
 
     def interrupt(self, session_id: str) -> dict[str, Any]:
-        """Signal a live session's execution loop to stop at its next iteration boundary.
+        """Stop a live session's turn within about a second.
 
-        Wires the HTTP-level Stop action to ``ExecutionLoop.cancel()`` so that a
-        browser disconnect or explicit Stop button actually stops the worker thread, not
-        just the awaiting coroutine.
+        Wires the HTTP-level Stop action to ``ExecutionLoop.cancel()``, so that Stop ends
+        the turn on its worker thread as well as the awaiting coroutine.
 
         Returns ``{"interrupted": True}`` when the signal was delivered to a live session,
-        ``{"interrupted": False}`` when the session is not live (safe, no exception).
+        ``{"interrupted": False}`` when nothing runs in it (safe, no exception). A scheduled
+        run is saved in a session that isn't live, so the runtime answers for each session.
 
         Args:
             session_id: The session to interrupt.
@@ -1392,17 +1371,12 @@ class GatewayControlPlane:
         Returns:
             Dict with a single boolean key ``interrupted``.
         """
-        normalized = session_id.strip()
-        with self._connections_lock:
-            is_live = normalized in self._connections
-        if not is_live:
-            return {"interrupted": False}
         if self._on_interrupt is None:
             # Runtime not attached (standalone gateway without --runtime): the
             # session connection record exists but there is no live loop to cancel.
             return {"interrupted": False}
         try:
-            result = self._on_interrupt(normalized)
+            result = self._on_interrupt(session_id.strip())
             return result if isinstance(result, dict) else {"interrupted": False}
         except Exception:
             return {"interrupted": False}

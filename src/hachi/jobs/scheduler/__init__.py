@@ -12,7 +12,7 @@ month / day-of-week. Day-of-week uses cron numbering (0 or 7 = Sunday).
 Timezone handling
 -----------------
 Cron schedules are evaluated in the timezone specified by a schedule's ``timezone``
-field (default ``"local"`` which means the system local timezone).  ``next_run`` and
+field: ``"local"`` for the user's clock, or ``"utc"``, the default.  ``next_run`` and
 ``last_run`` are always stored as UTC ISO-8601 strings; the timezone is only used
 when computing the next cron match.  Interval and once schedules remain UTC-only
 (they are duration-based, not "fire at 09:00 local time" semantics).
@@ -21,15 +21,14 @@ The :class:`Scheduler` is pure logic over an injected ``now``, so it is fully
 testable without a clock, network, or running agent. Execution/delivery is wired
 in by passing a ``fire`` callback to :meth:`Scheduler.tick`.
 
-Delivery
---------
-:func:`deliver_result` performs webhook POST / notification delivery for a fired
-schedule and redacts outbound secrets.  The resident runner in
-``gateway/orchestrator.py`` should call this immediately after firing::
+Runs
+----
+The ``fire`` callback does the task, hands the reply to :func:`deliver_result`, and returns
+a :class:`RunResult`. ``gateway/schedule_runs.py`` has the one that the gateway uses. The
+scheduler keeps the results of a schedule's last runs (:meth:`Scheduler.runs`).
 
-    def _fire_schedule(s: Schedule) -> None:
-        result_text = session.chat(s.task)
-        deliver_result(s, result_text)
+A run is claimed in the file before it starts, in a way that every process sees. If its
+process dies, the run is recorded as interrupted and isn't repeated.
 
 Missed-run semantics
 --------------------
@@ -48,20 +47,28 @@ NOT delay the *next* tick (because :class:`ScheduleRunner` measures wall-clock
 time from the *end* of each tick).
 
 The serialization guarantee: schedules within one tick are executed sequentially,
-one-at-a-time, and each is ``mark_fired`` before the next is evaluated.  This
-prevents the same schedule from firing twice in concurrent ticks even if the
-previous tick ran long (``is_due`` checks the persisted ``next_run``).
+one-at-a-time. A schedule that runs already, in this process or another, is skipped.
 """
 
 from hachi.jobs.scheduler._cron import cron_matches, cron_next
 from hachi.jobs.scheduler._delivery import deliver_result
+from hachi.jobs.scheduler._runs import (
+    RunNotStartedError,
+    RunOutcome,
+    RunResult,
+    ScheduleRun,
+)
 from hachi.jobs.scheduler._schedule import Schedule, ScheduleKind
 from hachi.jobs.scheduler._scheduler import Scheduler, ScheduleRunner
 from hachi.jobs.scheduler._store import ScheduleStore
 
 __all__ = [
+    "RunNotStartedError",
+    "RunOutcome",
+    "RunResult",
     "Schedule",
     "ScheduleKind",
+    "ScheduleRun",
     "ScheduleRunner",
     "ScheduleStore",
     "Scheduler",

@@ -17,7 +17,7 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.config import read_env
 from hachi.core.devices import BrowserController, BrowserUnavailable
 from hachi.core.security import guard_untrusted, validate_outbound_url
-from hachi.tools.os_tools import _normalize_user_path
+from hachi.tools.os_tools import UnusableNameError, _normalize_user_path
 
 # Browsing performs live web actions (form fills, clicks); keep it out of the
 # locked-down sandbox tier. Guided + unrestricted may use it.
@@ -109,7 +109,7 @@ def _check_screenshot_path(gate: object | None, path: str) -> tuple[str | None, 
     else:
         try:
             candidate = str(_normalize_user_path(path))
-        except (OSError, ValueError) as exc:
+        except UnusableNameError as exc:
             return None, f"Permission Denied: invalid path '{path}': {exc}"
 
     check_fn = getattr(gate, "check_path", None) if gate is not None else None

@@ -90,7 +90,8 @@ def generate_title(
         cost_tracker: Optional :class:`~hachi.core.llm.CostTracker`. When
             provided, the token usage from the title-generation LLM call is
             recorded so it is counted in the session cost totals. The model
-            used is the one returned by the LLM response object.
+            used is the one returned by the LLM response object. Nothing is
+            recorded when ``llm_client`` counts its calls itself.
 
     Returns:
         A non-empty, length-capped title string. Never raises.
@@ -120,7 +121,12 @@ def generate_title(
         )
         # Record token usage via the cost tracker when one is provided so that
         # title-generation cost is counted in session/daily spend totals.
-        if cost_tracker is not None and hasattr(response, "usage") and response.usage is not None:
+        counted = getattr(llm_client, "counts_spending", False) is True
+        if (
+            cost_tracker is not None
+            and not counted
+            and getattr(response, "usage", None) is not None
+        ):
             try:
                 model_id = getattr(response, "model", "") or getattr(llm_client, "model", "")
                 cost_tracker.record(str(model_id), response.usage, feature="titling")

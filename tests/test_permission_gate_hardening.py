@@ -306,6 +306,24 @@ def test_allowed_root_boundary_enforced_for_inside_and_outside_paths(tmp_path: P
     assert "not in your allowed directories" in denied.reason
 
 
+def test_a_folder_that_is_not_allowed_comes_with_the_command_to_allow_it(tmp_path: Path) -> None:
+    """BB-479: the refusal sent people to a permissions file to edit by hand."""
+    gate = PermissionGate(_write_permissions_file(tmp_path))
+
+    denied = gate.check_path(str(tmp_path / "plans" / "plan.txt"), "read")
+
+    assert "hachi permissions --allow <folder>" in denied.reason
+
+
+def test_the_model_learns_where_the_allowed_folders_are(tmp_path: Path) -> None:
+    """BB-480: it got only their names, so it couldn't find a folder that the user had allowed."""
+    gate = PermissionGate(_write_permissions_file(tmp_path))
+
+    prompt = gate.get_system_prompt_injection()
+
+    assert str((tmp_path / "allowed").resolve()) in prompt
+
+
 def test_symlink_escape_outside_allowed_root_is_denied(tmp_path: Path) -> None:
     permissions_file = _write_permissions_file(tmp_path)
     gate = PermissionGate(permissions_file)
@@ -397,3 +415,12 @@ def test_timeout_bound_long_running_command_is_terminated(tmp_path: Path) -> Non
 
     result = registry._tools["run_terminal_command"](command=command)
     assert "timed out" in result.lower()
+
+
+def test_the_ban_on_deleting_files_is_about_files_only(tmp_path: Path) -> None:
+    """BB-928: a model took it for a ban on deleting a reminder, too."""
+    prompt = PermissionGate(_write_permissions_file(tmp_path)).get_system_prompt_injection()
+
+    ban = next(line for line in prompt.splitlines() if "DISABLED" in line and "elet" in line)
+    assert ban.startswith("Deleting files: DISABLED")
+    assert "you can still delete reminders and memories" in ban

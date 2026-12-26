@@ -5,6 +5,8 @@
  * Call sites should use these functions instead of formatting inline.
  */
 
+import type { SpendCap } from '../data/spendCap';
+
 const USD_FMT = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -16,6 +18,21 @@ const USD_FMT = new Intl.NumberFormat('en-US', {
 export function fmtUSD(n: number): string {
   if (n > 0 && n < 0.01) return '<$0.01';
   return USD_FMT.format(n);
+}
+
+/** What the UI says until the gateway has reported today's spend and the daily cap. */
+export const TODAY_SPEND_NOT_LOADED = "Today's spend: not loaded";
+
+/** Say what follows today's spend: the daily cap, or that none is set. */
+export function fmtDailyCap(cap: number | null): string {
+  return cap === null ? 'today, no daily cap' : `of ${fmtUSD(cap)} today`;
+}
+
+/** Format what one task spent, with its cap when the gateway has reported one. */
+export function fmtTaskSpend(spent: number, cap: SpendCap): string {
+  const amount = `spent ${fmtUSD(spent)}`;
+  if (cap === undefined) return amount;
+  return cap === null ? `${amount}, no per-task cap` : `${amount} of ${fmtUSD(cap)}`;
 }
 
 const COMMA_FMT = new Intl.NumberFormat('en-US');
@@ -41,6 +58,17 @@ const DATE_FMT = new Intl.DateTimeFormat('en-GB', {
 /** Format a unix-ms timestamp as "12 Jul 2026". One format, app-wide. */
 export function fmtDate(ts: number): string {
   return DATE_FMT.format(new Date(ts));
+}
+
+const LONG_DATE_FMT = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+/** Format a unix-ms timestamp as "12 July 2026", for use in a sentence. */
+export function fmtLongDate(ts: number): string {
+  return LONG_DATE_FMT.format(new Date(ts));
 }
 
 /**

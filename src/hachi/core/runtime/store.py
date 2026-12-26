@@ -14,10 +14,21 @@ import sqlite3
 import threading
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
-from hachi.core.storage import apply_migrations
+from hachi.core.runtime.state import (
+    RunState,
+    RunStatus,
+    ScheduledRun,
+    WaitCondition,
+    WaitKind,
+)
+from hachi.core.storage import LiveMarks, apply_migrations, file_lock
+
+if TYPE_CHECKING:
+    from hachi.core.sessions import TurnSpan
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +50,19 @@ CREATE INDEX IF NOT EXISTS idx_runs_status  ON runs (status);
 
 # Migration list: (column, definition) pairs to add if missing.
 # Use apply_migrations() for safe additive evolution.
-_MIGRATIONS: list[tuple[str, str]] = [
-    # Example future migration:
-    # ("created_at", "TEXT"),
-]
+_MIGRATIONS: list[tuple[str, str]] = [("detail", "TEXT NOT NULL DEFAULT ''")]
+
+# A run without a turn is from an older version. Only its time tells the turn.
+_FORGET_REASON = """
+UPDATE runs SET payload = json_replace(payload, '$.reason', ''),
+    wait_key = iif(wait_kind = 'user', '', wait_key)
+WHERE session_id = :session_id AND iif(
+    json_extract(payload, '$.turn_id') IS NULL,
+    updated_at > :after AND updated_at <= :until,
+    json_extract(payload, '$.turn_id') = :turn_id)
+"""
+
+_LOST = "Hachi stopped or crashed before the task was finished."
 
 
 def _default_db_path() -> Path:
@@ -57,25 +77,32 @@ class RunStateStore:
     """SQLite-backed store for durable run state.
 
     Thread-safe via RLock.  Single persistent connection (WAL mode).
+
+    Attributes:
+        carriers: Which runs a process carries on now. A run in RUNNING without a mark here
+            belongs to a process that is gone.
     """
 
     def __init__(self, db_path: Path | None = None) -> None:
-        """
+        """Open the store, creating the database and its tables if needed.
+
         Args:
             db_path: Path to the SQLite database file.
                      Defaults to ``<hachi-data-dir>/runs.db``.
         """
         self._db_path = db_path or _default_db_path()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.carriers = LiveMarks(self._db_path.with_name(f"{self._db_path.name}.running"))
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection = sqlite3.connect(
             str(self._db_path), timeout=10, check_same_thread=False
         )
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._conn.execute("PRAGMA busy_timeout=5000")
-        self._init_schema()
+        with file_lock(self._db_path):  # Another process may be creating it now (BB-394).
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            self._init_schema()
 
     @contextmanager
     def _db(self) -> Generator[sqlite3.Connection, None, None]:
@@ -105,8 +132,8 @@ class RunStateStore:
                 """
                 INSERT INTO runs
                     (run_id, session_id, status, wait_kind, wait_key,
-                     wait_timeout_at, resume_cursor, payload, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                     wait_timeout_at, resume_cursor, payload, detail, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(run_id) DO UPDATE SET
                     session_id      = excluded.session_id,
                     status          = excluded.status,
@@ -115,6 +142,7 @@ class RunStateStore:
                     wait_timeout_at = excluded.wait_timeout_at,
                     resume_cursor   = excluded.resume_cursor,
                     payload         = excluded.payload,
+                    detail          = excluded.detail,
                     updated_at      = excluded.updated_at
                 """,
                 (
@@ -126,9 +154,55 @@ class RunStateStore:
                     wait.timeout_at if wait else None,
                     run.resume_cursor,
                     json.dumps(run.payload),
+                    run.detail,
                     run.updated_at,
                 ),
             )
+
+    def replace(self, run: RunState, new: RunState) -> bool:
+        """Save the next state of a run, unless it changed or was deleted since it was read.
+
+        Args:
+            run: The run as it was read.
+            new: The same run with another status, detail, or time.
+
+        Returns:
+            Whether the new state was saved.
+        """
+        with self._db() as conn:
+            saved = conn.execute(
+                "UPDATE runs SET status = ?, detail = ?, updated_at = ?"
+                " WHERE run_id = ? AND status = ? AND updated_at = ?",
+                (new.status, new.detail, new.updated_at, run.run_id, run.status, run.updated_at),
+            )
+        return saved.rowcount > 0
+
+    def save_scheduled(self, run_id: str, scheduled: ScheduledRun) -> None:
+        """Save what the run of a schedule has done, while a process carries it on.
+
+        Args:
+            run_id: The run.
+            scheduled: Its turns and what it has used.
+        """
+        with self._db() as conn:
+            conn.execute(
+                "UPDATE runs SET payload = json_set(payload, '$.scheduled', json(?))"
+                " WHERE run_id = ? AND status = 'running'",
+                (scheduled.model_dump_json(), run_id),
+            )
+
+    def put_back_lost_runs(self) -> list[RunState]:
+        """Let each run wait again whose process ended while it carried the run on.
+
+        Returns:
+            The runs that wait again. Each needs a new wake, because the attempt can have done
+            a part of the task.
+        """
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM runs WHERE status = 'running'").fetchall()
+        lost = [run for run in map(self._row_to_run, rows) if not self.carriers.is_held(run.run_id)]
+        waiting = [(run, run.moved_to(RunStatus.WAITING, _LOST)) for run in lost]
+        return [new for run, new in waiting if self.replace(run, new)]
 
     def get(self, run_id: str) -> RunState | None:
         """Return a RunState by run_id, or None if not found."""
@@ -161,6 +235,30 @@ class RunStateStore:
             ).fetchall()
         return [self._row_to_run(r) for r in rows]
 
+    def delete_session(self, session_id: str) -> None:
+        """Delete the runs of a session, which hold its messages."""
+        self._overwrite(
+            "DELETE FROM runs WHERE session_id = :session_id", {"session_id": session_id}
+        )
+
+    def forget_reason(self, span: TurnSpan) -> None:
+        """Remove why a task waits, which the model wrote from the message of a turn.
+
+        The task still waits, and its wake or its time carries it on.
+
+        Args:
+            span: The turn in which the task began to wait.
+        """
+        self._overwrite(_FORGET_REASON, asdict(span))
+
+    def _overwrite(self, statement: str, values: dict[str, str]) -> None:
+        """Run a statement that removes text, so that the text isn't left on the disk."""
+        with self._db() as conn:
+            conn.execute("PRAGMA secure_delete = ON")
+            conn.execute(statement, values)
+        with self._db() as conn:  # The write-ahead log holds the text too.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     def close(self) -> None:
         """Close the underlying connection."""
         with self._lock:
@@ -192,5 +290,6 @@ class RunStateStore:
             wait=wait,
             resume_cursor=int(row["resume_cursor"] or 0),
             payload=payload,
+            detail=row["detail"],
             updated_at=row["updated_at"],
         )

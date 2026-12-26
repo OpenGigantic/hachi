@@ -17,13 +17,16 @@ Resolution precedence (highest first):
 
 1. ``HACHI_TIMEZONE`` environment variable
 2. ``[locale] timezone`` in ``settings.toml``
-3. the ``/etc/localtime`` symlink target (Linux and macOS)
-4. the ``/etc/timezone`` file (Debian / Ubuntu)
-5. an offset match against :func:`zoneinfo.available_timezones`
-6. ``"UTC"`` as the last resort
+3. ``TZ`` environment variable, the zone of this process or its container. It can
+   name a zone, a zone file or a link to one, or hold a rule
+4. the ``/etc/localtime`` symlink target (Linux and macOS)
+5. the ``/etc/timezone`` file (Debian / Ubuntu)
+6. a match of the offsets of the next year against
+   :func:`zoneinfo.available_timezones` (Windows)
+7. ``"UTC"`` as the last resort
 
 ``"local"`` (and an empty value) means "ask the host", so it falls through to
-steps 3-6.  Every candidate is validated with :class:`zoneinfo.ZoneInfo` and
+steps 3-7.  Every candidate is validated with :class:`zoneinfo.ZoneInfo` and
 dropped on failure, so a typo in ``HACHI_TIMEZONE`` degrades to the host zone
 instead of embedding a name no API will accept.
 """
@@ -101,11 +104,30 @@ def _name_from_zoneinfo_path(path: str) -> str | None:
     return _valid(candidate)
 
 
+def _process_timezone() -> str | None:
+    """Resolve the zone from ``TZ``, which names a zone, a file of one, or a rule."""
+    from hachi.core.config._loader import read_env
+
+    value = (read_env("TZ") or "").strip().removeprefix(":")
+    if not value:
+        return None
+    named = _name_from_zoneinfo_path(value) or _name_from_link(Path(value)) or _valid(value)
+    if named is None and Path(value) == LOCALTIME_SYMLINK:
+        return None  # The zone of the host, which the next sources can name.
+    # The clock of this process follows a rule such as ``JST-9``.
+    return named or _offset_matched_timezone()
+
+
 def _symlinked_localtime() -> str | None:
     """Resolve the zone from the ``/etc/localtime`` symlink (Linux, macOS)."""
+    return _name_from_link(LOCALTIME_SYMLINK)
+
+
+def _name_from_link(link: Path) -> str | None:
+    """Return the zone whose file *link* leads to."""
     try:
-        target = os.readlink(LOCALTIME_SYMLINK)
-    except OSError:
+        target = os.readlink(link)
+    except (OSError, ValueError):
         # Not a symlink (some distros copy the file) or not readable.
         return None
     return _name_from_zoneinfo_path(target)
@@ -147,18 +169,21 @@ def _env_timezone() -> str | None:
 
 
 def _offset_matched_timezone() -> str | None:
-    """Find a canonical zone whose *current* offset matches the host's.
+    """Find a canonical zone whose offset matches the host's now and for the next year.
 
     Used when neither ``/etc/localtime`` nor ``/etc/timezone`` is available
     (containers, Windows).  Abbreviations are ambiguous (``IST`` is Ireland,
     Israel and India), so a candidate whose abbreviation matches
     :data:`time.tzname` wins; otherwise the first offset match in sorted order
-    is used so the result is deterministic.
+    is used so the result is deterministic.  Today's offset alone would give
+    Berlin a zone without summer time in winter (BB-790).  When no zone has the
+    same offset all year, the one that differs on the fewest days wins (BB-814).
     """
     try:
         now = datetime.datetime.now()
         local_offset = now.astimezone().utcoffset()
         available = zoneinfo.available_timezones()
+        coming = _read_coming_offsets(now)
     except Exception:
         logger.debug("Offset matching unavailable", exc_info=True)
         return None
@@ -166,23 +191,35 @@ def _offset_matched_timezone() -> str | None:
         return None
 
     abbreviations = {name for name in time.tzname if name}
-    fallback: str | None = None
+    closest: str | None = None
+    fewest = len(coming) + 1
     for name in sorted(available):
         # posix/right are duplicates of the canonical zones (right/ adds a
         # leap-second table); never return them.
         if name.startswith(("posix/", "right/")):
             continue
         try:
-            localised = now.astimezone(zoneinfo.ZoneInfo(name))
+            zone = zoneinfo.ZoneInfo(name)
+            localised = now.astimezone(zone)
         except Exception:
             continue
         if localised.utcoffset() != local_offset:
             continue
-        if fallback is None:
-            fallback = name
-        if localised.tzname() in abbreviations:
+        differing = sum(moment.astimezone(zone).utcoffset() != offset for moment, offset in coming)
+        if not differing and localised.tzname() in abbreviations:
             return name
-    return fallback
+        if differing < fewest:
+            closest, fewest = name, differing
+    return closest
+
+
+def _read_coming_offsets(
+    now: datetime.datetime,
+) -> list[tuple[datetime.datetime, datetime.timedelta | None]]:
+    """Return the offset of the host's clock on each day of the next year."""
+    days = (now.timestamp() + day * 86_400 for day in range(366))
+    moments = [datetime.datetime.fromtimestamp(day).astimezone() for day in days]
+    return [(moment, moment.utcoffset()) for moment in moments]
 
 
 def resolve_timezone_name() -> str:
@@ -194,6 +231,7 @@ def resolve_timezone_name() -> str:
     sources: tuple[Callable[[], str | None], ...] = (
         _env_timezone,
         _settings_timezone,
+        _process_timezone,
         _symlinked_localtime,
         _etc_timezone,
         _offset_matched_timezone,

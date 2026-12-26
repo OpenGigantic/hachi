@@ -626,6 +626,70 @@
         ]
       }
     },
+    "/sessions/search": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Search Conversations",
+        "description": "Find the caller's saved conversations that mention a text.",
+        "operationId": "search_conversations_sessions_search_get",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "title": "Query"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 5,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
     "/sessions": {
       "post": {
         "tags": [
@@ -780,6 +844,7 @@
           "sessions"
         ],
         "summary": "Delete Session",
+        "description": "Close a session. Its saved id also deletes its history and what was made from it.\n\nFacts that Hachi learned from it stay, unless ``with_facts`` is true. Those that\nanother conversation taught too always stay.",
         "operationId": "delete_session_sessions__session_id__delete",
         "parameters": [
           {
@@ -789,6 +854,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_facts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Facts"
             }
           }
         ],
@@ -945,13 +1020,64 @@
         ]
       }
     },
+    "/sessions/{session_id}/facts": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Get Taught Facts",
+        "description": "Return the facts that only this conversation taught Hachi, by its saved id.",
+        "operationId": "get_taught_facts_sessions__session_id__facts_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaughtFactList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
     "/sessions/{session_id}/interrupt": {
       "post": {
         "tags": [
           "sessions"
         ],
         "summary": "Interrupt Session",
-        "description": "Cancel the in-progress turn for a live session.\n\nDelivers a cancellation signal to the session's ``ExecutionLoop`` via\n``ExecutionLoop.cancel()`` (a thread-safe ``threading.Event``). The current\nLLM chunk and any in-progress tool call finish first; the loop exits cleanly\nat the top of the following iteration, preserving message-history integrity.\n\nReturns ``{\"interrupted\": true}`` when the signal was delivered to a live\nsession, and ``{\"interrupted\": false}`` when the session is not live or no\nin-process runtime is attached. It never returns a 5xx.",
+        "description": "Cancel the in-progress turn for a live session.\n\nThe turn ends within about a second, also while it waits for the model, and keeps\nthe text that had arrived. Its message request then returns with the outcome\n``cancelled``. A tool that is running isn't interrupted, but the turn no longer\nwaits for it.\n\nReturns ``{\"interrupted\": true}`` when the signal was delivered to a live\nsession, and ``{\"interrupted\": false}`` when the session is not live or no\nin-process runtime is attached. It never returns a 5xx.",
         "operationId": "interrupt_session_sessions__session_id__interrupt_post",
         "parameters": [
           {
@@ -1002,7 +1128,7 @@
           "sessions"
         ],
         "summary": "Cleanup Empty Sessions",
-        "description": "Delete all empty sessions (no messages) from the SQLite store.\n\nSafe to call at any time. Sessions that are still booting (in memory with\nno messages yet) are not affected, because they have no database row yet.\n\nReturns:\n    ``{\"removed\": <count>}``, the number of rows deleted.",
+        "description": "Delete all empty sessions (no messages) from the SQLite store.\n\nSafe to call at any time. A session that is open is not affected, also if its first\nmessage is still to come.\n\nReturns:\n    ``{\"removed\": <count>}``, the number of rows deleted.",
         "operationId": "cleanup_empty_sessions_sessions_cleanup_empty_post",
         "responses": {
           "200": {
@@ -1166,7 +1292,7 @@
           "sessions"
         ],
         "summary": "Stream Session Events",
-        "description": "Server-Sent Events stream of runtime events, used instead of client polling.\n\nPushes events as they arrive, then closes after ``max_idle_cycles`` idle\npolls. An EventSource reconnects on its own, so closing idle streams is cheap.\nClients resume with the last ``id`` they saw via the ``after`` query param.",
+        "description": "Server-Sent Events stream of runtime events, used instead of client polling.\n\nEach event names its turn. The first event of a turn, ``session.chat.started``, has\nthe whole message in ``user_input`` and the sender's ``Idempotency-Key`` in\n``request_id``. Every turn ends with one ``session.chat.completed`` or\n``session.chat.failed``. A turn goes on when its readers leave.\n\nPushes events as they arrive, then closes after ``max_idle_cycles`` idle\npolls. An EventSource reconnects on its own, so closing idle streams is cheap.\nClients resume with the last ``id`` they saw via the ``after`` query param.",
         "operationId": "stream_session_events_sessions__session_id__stream_get",
         "parameters": [
           {
@@ -2361,7 +2487,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Post Allowed Folder Config Permissions Folders Post"
+                  "$ref": "#/components/schemas/AllowedFolderResponse"
                 }
               }
             }
@@ -2409,7 +2535,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Delete Allowed Folder Config Permissions Folders Delete"
+                  "$ref": "#/components/schemas/AllowedFolderResponse"
                 }
               }
             }
@@ -2459,7 +2585,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Post Allowed Command Config Permissions Commands Post"
+                  "$ref": "#/components/schemas/AllowedCommandResponse"
                 }
               }
             }
@@ -2507,7 +2633,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Delete Allowed Command Config Permissions Commands Delete"
+                  "$ref": "#/components/schemas/AllowedCommandResponse"
                 }
               }
             }
@@ -2567,7 +2693,7 @@
           "config"
         ],
         "summary": "Post Provider",
-        "description": "Add a new named provider.",
+        "description": "Add a new named provider. Answers 409 if the name is taken.",
         "operationId": "post_provider_config_providers_post",
         "requestBody": {
           "content": {
@@ -3252,7 +3378,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Channel Inbound Channels  Channel  Inbound Post"
+                  "$ref": "#/components/schemas/ChannelInboundResponse"
                 }
               }
             }
@@ -3629,7 +3755,7 @@
           "memory"
         ],
         "summary": "Delete Memory Fact",
-        "description": "Delete a fact from long-term memory by its id.\n\nReturns: ``{\"ok\": true}``",
+        "description": "Forget a fact, and stop using the messages that taught it.\n\nArgs:\n    fact_id: The fact's id.\n    request: The request, for the caller's token.\n    erase_messages: Also erase the text of those messages and of their answers. All\n        of them must be in conversations that the caller may use.\n\nReturns: ``{\"ok\": true, \"kept_messages\": 1}``, where the second is how many of those\nmessages still have their text.",
         "operationId": "delete_memory_fact_memory_facts__fact_id__delete",
         "parameters": [
           {
@@ -3639,6 +3765,16 @@
             "schema": {
               "type": "string",
               "title": "Fact Id"
+            }
+          },
+          {
+            "name": "erase_messages",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Erase Messages"
             }
           }
         ],
@@ -3659,6 +3795,115 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memory/facts/{fact_id}/sources": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Get Fact Sources",
+        "description": "Return the messages that taught Hachi a fact, oldest first.\n\nThe list is empty when that isn't known, as for a fact that a person added here. The\ntext of a message in another caller's conversation is null.",
+        "operationId": "get_fact_sources_memory_facts__fact_id__sources_get",
+        "parameters": [
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Fact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMessageList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/memory/forgotten": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Get Forgotten Messages",
+        "description": "Return the messages that Hachi no longer uses but whose text is still there.",
+        "operationId": "get_forgotten_messages_memory_forgotten_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMessageList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Erase Forgotten Messages",
+        "description": "Erase the text of those messages and of the answers to them, for good.\n\nMessages in another caller's conversations stay.",
+        "operationId": "erase_forgotten_messages_memory_forgotten_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasedMessages"
                 }
               }
             }
@@ -3954,7 +4199,7 @@
           "authoring"
         ],
         "summary": "Post Authoring Save Source",
-        "description": "Persist manually edited .og content for the named target.\n\nValidates the target name (path-traversal guard), parses the content as a\nvalid ObjectGraph for .og files (returns 4xx on parse failure without overwriting),\nand writes atomically.\n\nBody: ``{\"content\": \"<full .og text>\"}``\nResponse: ``{\"ok\": true, \"name\": \"<target-name>\"}``",
+        "description": "Persist manually edited .og content for the named target.\n\nValidates the target name (path-traversal guard), parses the content as a\nvalid ObjectGraph for .og files (returns 4xx on parse failure without overwriting),\nand writes atomically.\n\nBody: ``{\"content\": \"<full .og text>\", \"original\": \"<the text that was loaded>\"}``\nResponse: ``{\"ok\": true, \"name\": \"<target-name>\"}``",
         "operationId": "post_authoring_save_source_authoring_targets__name__source_post",
         "parameters": [
           {
@@ -4015,7 +4260,7 @@
           "spend"
         ],
         "summary": "Get Spend",
-        "description": "Return per-turn token/cost rows, compaction events, and model totals.",
+        "description": "Return per-turn token/cost rows, compaction events, and model totals.\n\nWith ``session_id``, they are those of one session that the caller may use, by either\nof its ids. Without it, they are those of the session that was opened last.",
         "operationId": "get_spend_spend_get",
         "parameters": [
           {
@@ -4073,7 +4318,7 @@
           "spend"
         ],
         "summary": "Get Spend Daily",
-        "description": "Return today's accumulated spend from the daily ledger plus configured caps.",
+        "description": "Return today's accumulated spend from the daily ledger plus the caps in force.",
         "operationId": "get_spend_daily_spend_daily_get",
         "responses": {
           "200": {
@@ -4081,7 +4326,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get Spend Daily Spend Daily Get"
+                  "$ref": "#/components/schemas/DailySpendResponse"
                 }
               }
             }
@@ -4206,7 +4451,7 @@
           "runs"
         ],
         "summary": "Cancel a durable run",
-        "description": "Cancel a durable run (sets status to CANCELLED and disarms its wait).\n\nIdempotent: cancelling an already-terminal run returns 200 with the\ncurrent status.",
+        "description": "Cancel a durable run: set its status, disarm its wait, and stop the turn it is in.\n\nIdempotent: cancelling an already-terminal run returns 200 with the\ncurrent status.",
         "operationId": "delete_run_runs__run_id__delete",
         "parameters": [
           {
@@ -4257,7 +4502,7 @@
           "runs"
         ],
         "summary": "Wake a WAITING run",
-        "description": "Wake a WAITING run by resolving its wait condition.\n\nEnqueues a durable ``resume_run`` job on the process-level job queue\n(ADR-0004) when wired, falling back to inline execution in bare\ncontrol-plane test harnesses.\n\nReturns ``{\"status\": \"waking\", \"run_id\": \"...\"}``. If the run is not WAITING,\nreturns 409.",
+        "description": "Wake a WAITING run by resolving its wait condition.\n\nThe run goes on in its own conversation, with ``result`` as what it waited for, and\nis ``completed`` when that turn has finished. If something cuts the turn off, such as\na stop, a spending limit, a failed model call, or a crash, the run is ``waiting``\nagain and its ``detail`` says why. Hachi doesn't repeat it by itself, because the\nturn can have done a part of the task. Wake the run once more to go on: the model\nis then told to check what is already done.\n\nEnqueues a durable ``resume_run`` job on the process-level job queue\n(ADR-0004) when wired, falling back to inline execution in bare\ncontrol-plane test harnesses.\n\nA run that waits for a time needs no wake: it goes on then, or at the next start of\nHachi if that is later.\n\nIf several Hachi share a home, the one that has the chat open carries on the task.\nIf none has, any of them does it that serves chats.\n\nReturns ``{\"status\": \"waking\", \"run_id\": \"...\"}``. If the run is not WAITING,\nreturns 409. Closing a chat is final, so the wake of a task in a closed chat gets a\n409 too, and cancels the run.",
         "operationId": "post_run_wake_runs__run_id__wake_post",
         "parameters": [
           {
@@ -4326,7 +4571,7 @@
           "files"
         ],
         "summary": "Upload a file attachment",
-        "description": "Ingest a multipart file upload into the managed attachment store.\n\nValidates type and size BEFORE storage.  Returns :class:`FileMeta` JSON.\nA ``file.uploaded`` event is emitted after storage so the reactive\nextract-and-index pipeline fires asynchronously via the JobRegistry.",
+        "description": "Store an uploaded file and read its text.\n\nIts name decides its type. The ``media_type`` parameter and the type of the form\nfield count only when the name doesn't tell. If Hachi can't read the file's text,\n``problem`` says why and what to do about it.",
         "operationId": "upload_file_files_post",
         "parameters": [
           {
@@ -4362,7 +4607,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Upload File Files Post"
+                  "$ref": "#/components/schemas/FileMeta"
                 }
               }
             }
@@ -4400,6 +4645,10 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FileMeta"
+                  },
                   "title": "Response List Files Files Get"
                 }
               }
@@ -4441,7 +4690,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get File Meta Files  File Id  Get"
+                  "$ref": "#/components/schemas/FileMeta"
                 }
               }
             }
@@ -4632,7 +4881,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Route Voice Config Voice Config Get"
+                  "$ref": "#/components/schemas/VoiceConfigResponse"
                 }
               }
             }
@@ -4658,9 +4907,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Patch"
+                "$ref": "#/components/schemas/VoiceConfigBody"
               }
             }
           },
@@ -4672,7 +4919,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Route Voice Set Config Voice Config Put"
+                  "$ref": "#/components/schemas/VoiceConfigResponse"
                 }
               }
             }
@@ -4846,6 +5093,40 @@
         "title": "AllowedCommandRequest",
         "description": "Body for POST /config/permissions/commands (G1-T3)."
       },
+      "AllowedCommandResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "modified": {
+            "type": "boolean",
+            "title": "Modified"
+          },
+          "granted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrantedAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "command",
+          "modified"
+        ],
+        "title": "AllowedCommandResponse",
+        "description": "The command that was added or removed, and what is granted after that."
+      },
       "AllowedFolderRequest": {
         "properties": {
           "path": {
@@ -4859,6 +5140,40 @@
         ],
         "title": "AllowedFolderRequest",
         "description": "Body for POST /config/permissions/folders (G1-T3)."
+      },
+      "AllowedFolderResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "modified": {
+            "type": "boolean",
+            "title": "Modified"
+          },
+          "granted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GrantedAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "path",
+          "modified"
+        ],
+        "title": "AllowedFolderResponse",
+        "description": "The folder that was added or removed, and what is granted after that."
       },
       "AlwaysAllowRequest": {
         "properties": {
@@ -4917,6 +5232,18 @@
           "content": {
             "type": "string",
             "title": "Content"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original",
+            "description": "The text that the editor loaded. If the file has another text by now, nothing is saved and the answer is 409. Without it, the file is overwritten."
           }
         },
         "type": "object",
@@ -4925,6 +5252,35 @@
         ],
         "title": "AuthoringSourceSaveRequest",
         "description": "Body for POST /authoring/targets/{name}/source (CONTRACT-AUTHORING-SAVE)."
+      },
+      "AvailableVoicesResponse": {
+        "properties": {
+          "tts_providers": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "elevenlabs"
+              ]
+            },
+            "type": "array",
+            "title": "Tts Providers"
+          },
+          "voices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Voices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tts_providers",
+          "voices"
+        ],
+        "title": "AvailableVoicesResponse",
+        "description": "What the Voice page offers to choose from."
       },
       "Body_route_voice_transcribe_voice_transcribe_post": {
         "properties": {
@@ -4982,6 +5338,13 @@
             "type": "string",
             "title": "Sender Name",
             "default": ""
+          },
+          "message_id": {
+            "type": "string",
+            "maxLength": 256,
+            "title": "Message Id",
+            "description": "The service's own id for the message, such as Slack's event_id. Hachi runs a message with the same id only once.",
+            "default": ""
           }
         },
         "type": "object",
@@ -4991,6 +5354,256 @@
         ],
         "title": "ChannelInboundRequest",
         "description": "A message that a channel webhook delivers from an external service."
+      },
+      "ChannelInboundResponse": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "title": "Channel"
+          },
+          "recipient_id": {
+            "type": "string",
+            "title": "Recipient Id"
+          },
+          "reply": {
+            "type": "string",
+            "title": "Reply",
+            "description": "What to send to the sender. Send nothing if it is empty."
+          },
+          "duplicate": {
+            "type": "boolean",
+            "title": "Duplicate",
+            "description": "Whether Hachi had already accepted a message with this id.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "recipient_id",
+          "reply"
+        ],
+        "title": "ChannelInboundResponse",
+        "description": "The answer to an inbound message."
+      },
+      "ConversationMatch": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Said At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "excerpt",
+          "said_at"
+        ],
+        "title": "ConversationMatch",
+        "description": "A saved conversation, with a part of a message in it that matches a search."
+      },
+      "ConversationSearchResponse": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationMatch"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "ConversationSearchResponse",
+        "description": "The conversations that a search found."
+      },
+      "DailySpendResponse": {
+        "properties": {
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "daily_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Cap Usd"
+          },
+          "task_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Cap Usd"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "caps": {
+            "$ref": "#/components/schemas/LimitsSettings"
+          },
+          "cap_variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Cap Variables"
+          },
+          "caps_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caps Notice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "spent_usd",
+          "daily_cap_usd",
+          "task_cap_usd",
+          "date",
+          "caps",
+          "cap_variables",
+          "caps_notice"
+        ],
+        "title": "DailySpendResponse",
+        "description": "Today's spending and the caps in force for new conversations.\n\nAttributes:\n    spent_usd: What Hachi spent today, by the UTC date.\n    daily_cap_usd: The cap for one day, or None without one.\n    task_cap_usd: The cap for one task, or None without one.\n    date: Today's UTC date in ISO format.\n    caps: Every cap in force, by its name in ``[limits]``.\n    cap_variables: The environment variable behind each cap that the settings don't have.\n    caps_notice: Why a variable can't be used, or None."
+      },
+      "ErasedMessages": {
+        "properties": {
+          "erased": {
+            "type": "integer",
+            "title": "Erased"
+          }
+        },
+        "type": "object",
+        "required": [
+          "erased"
+        ],
+        "title": "ErasedMessages",
+        "description": "Body of DELETE /memory/forgotten."
+      },
+      "FileMeta": {
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "title": "File Id",
+            "description": "SHA-256 hex-digest of the raw bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Original filename supplied by the caller."
+          },
+          "media_type": {
+            "type": "string",
+            "title": "Media Type",
+            "description": "MIME type (e.g. 'text/plain', 'application/pdf')."
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "description": "File size in bytes."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "received",
+              "validated",
+              "stored",
+              "extracted",
+              "indexed",
+              "quarantined",
+              "failed"
+            ],
+            "title": "Status",
+            "default": "received"
+          },
+          "scan_status": {
+            "type": "string",
+            "enum": [
+              "unscanned",
+              "clean",
+              "quarantined"
+            ],
+            "title": "Scan Status",
+            "default": "unscanned"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "extracted_text_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted Text Ref",
+            "description": "Path to the extracted-text sidecar, relative to blobs_dir."
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why Hachi can't read the file's text, and what to do about it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_id",
+          "name",
+          "media_type",
+          "size"
+        ],
+        "title": "FileMeta",
+        "description": "Metadata record for a managed file attachment.\n\n``file_id`` is the SHA-256 hex-digest of the raw file bytes, so identical\ncontent deduplicates automatically."
       },
       "GatewayEventPayload": {
         "properties": {
@@ -5010,6 +5623,17 @@
           "time": {
             "type": "string",
             "title": "Time"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
           }
         },
         "type": "object",
@@ -5021,6 +5645,46 @@
         ],
         "title": "GatewayEventPayload",
         "description": "One event from a session's event stream."
+      },
+      "GrantedAccessResponse": {
+        "properties": {
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders"
+          },
+          "commands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commands"
+          },
+          "all_folders": {
+            "type": "boolean",
+            "title": "All Folders"
+          },
+          "all_commands": {
+            "type": "boolean",
+            "title": "All Commands"
+          },
+          "runs_commands": {
+            "type": "boolean",
+            "title": "Runs Commands"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders",
+          "commands",
+          "all_folders",
+          "all_commands",
+          "runs_commands"
+        ],
+        "title": "GrantedAccessResponse",
+        "description": "What Hachi may use without asking, at the safety level in force.\n\nAttributes:\n    folders: The allowed folders. Empty when *all_folders* is true.\n    commands: The allowed commands. Empty when *all_commands* is true.\n    all_folders: Whether every folder is allowed that isn't blocked.\n    all_commands: Whether every command is allowed that isn't blocked.\n    runs_commands: Whether Hachi may run commands at all."
       },
       "HTTPValidationError": {
         "properties": {
@@ -5216,7 +5880,7 @@
           "ts"
         ],
         "title": "InteractionRecord",
-        "description": "One row from ``interaction_log``: the per-turn ground truth for evals.\n\n``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings).\nNumeric fields are optional because they may be NULL for older rows."
+        "description": "One row from ``interaction_log``: the per-turn ground truth for evals.\n\n``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings). A memory hit\nis the text of a fact, or the id of a past message or of a conversation's digest.\nNumeric fields are optional because they may be NULL for older rows."
       },
       "LimitsRequest": {
         "properties": {
@@ -5246,6 +5910,68 @@
         "type": "object",
         "title": "LimitsRequest",
         "description": "Body for PUT /config/limits (G1-T3)."
+      },
+      "LimitsSettings": {
+        "properties": {
+          "max_daily_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Daily Cost Usd"
+          },
+          "max_session_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Session Cost Usd"
+          },
+          "max_session_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Session Tokens"
+          },
+          "max_turn_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turn Cost Usd"
+          },
+          "max_turn_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Turn Tokens"
+          }
+        },
+        "type": "object",
+        "title": "LimitsSettings",
+        "description": "Per-session / per-turn / per-day safety caps (None = unlimited).\n\nMirrors the optional ``[limits]`` TOML section that the gateway orchestrator\nreads and the execution loop enforces, so a cap set via\n``hachi config-set session_cost_cap_usd`` is actually honored at runtime\n(rather than written to a key nothing reads).\n\nField semantics:\n    max_daily_cost_usd:   Total spend cap for one calendar day (UTC).\n                          Exposed to the frontend as ``daily_cap_usd``.\n    max_session_cost_usd: Per-individual-session cumulative cap.\n    max_turn_cost_usd:    Per-turn cap (frontend: ``per_task_cap_usd``).\n    max_session_tokens:   Per-session token limit.\n    max_turn_tokens:      Per-turn token limit."
       },
       "McpRegisterRequest": {
         "properties": {
@@ -5353,6 +6079,16 @@
             "type": "boolean",
             "title": "Stream",
             "default": false
+          },
+          "stream_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenAIStreamOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -5371,6 +6107,31 @@
           },
           "content": {
             "title": "Content"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpenAIToolCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          },
+          "tool_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Call Id"
           }
         },
         "additionalProperties": true,
@@ -5380,6 +6141,51 @@
         ],
         "title": "OpenAIMessage",
         "description": "One chat message in the OpenAI-compatible format."
+      },
+      "OpenAIStreamOptions": {
+        "properties": {
+          "include_usage": {
+            "type": "boolean",
+            "title": "Include Usage",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "OpenAIStreamOptions",
+        "description": "What a stream contains besides the answer."
+      },
+      "OpenAIToolCall": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "default": ""
+          },
+          "function": {
+            "$ref": "#/components/schemas/OpenAIToolFunction"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "OpenAIToolCall",
+        "description": "A call of one of the client's own tools, in an earlier reply."
+      },
+      "OpenAIToolFunction": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "arguments": {
+            "title": "Arguments"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "OpenAIToolFunction",
+        "description": "The function that an earlier reply called."
       },
       "PermissionsRequest": {
         "properties": {
@@ -5806,6 +6612,27 @@
             ],
             "title": "Session Id"
           },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TurnOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
           "turn_id": {
             "anyOf": [
               {
@@ -5854,6 +6681,55 @@
         "title": "SkillAddRequest",
         "description": "Body for POST /skills/add (G1-T6)."
       },
+      "SourceMessageItem": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Said At"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "said_at",
+          "text"
+        ],
+        "title": "SourceMessageItem",
+        "description": "A message that taught Hachi a fact, or that Hachi no longer uses."
+      },
+      "SourceMessageList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMessageItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SourceMessageList",
+        "description": "Body of GET /memory/facts/{fact_id}/sources and of GET /memory/forgotten."
+      },
       "StatusResponse": {
         "properties": {
           "service": {
@@ -5887,6 +6763,60 @@
         ],
         "title": "StatusResponse",
         "description": "Service descriptor returned by ``GET /status``."
+      },
+      "TaughtFactItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "TaughtFactItem",
+        "description": "A fact that only one conversation taught."
+      },
+      "TaughtFactList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaughtFactItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "TaughtFactList",
+        "description": "Body of GET /sessions/{session_id}/facts."
+      },
+      "TurnOutcome": {
+        "type": "string",
+        "enum": [
+          "finished",
+          "empty",
+          "declined",
+          "spending_limit",
+          "step_limit",
+          "time_limit",
+          "cancelled",
+          "suspended",
+          "cut_off",
+          "window_full",
+          "broken_off"
+        ],
+        "title": "TurnOutcome",
+        "description": "How a turn ended."
       },
       "ValidationError": {
         "properties": {
@@ -5927,6 +6857,297 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VoiceConfigBody": {
+        "properties": {
+          "stt_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "openai"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Provider"
+          },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model"
+          },
+          "stt_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Base Url"
+          },
+          "stt_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Api Key Env"
+          },
+          "tts_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "elevenlabs"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Provider"
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model"
+          },
+          "tts_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Base Url"
+          },
+          "tts_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Api Key Env"
+          },
+          "tts_voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Voice"
+          },
+          "elevenlabs_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Api Key Env"
+          },
+          "elevenlabs_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Voice Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "VoiceConfigBody",
+        "description": "Body for PUT /voice/config.\n\nOnly the fields that are sent change. Null or an empty text clears one."
+      },
+      "VoiceConfigResponse": {
+        "properties": {
+          "stt_provider": {
+            "type": "string",
+            "title": "Stt Provider"
+          },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model"
+          },
+          "stt_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Base Url"
+          },
+          "stt_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Api Key Env"
+          },
+          "stt_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Server"
+          },
+          "tts_provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "elevenlabs"
+            ],
+            "title": "Tts Provider"
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model"
+          },
+          "tts_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Base Url"
+          },
+          "tts_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Api Key Env"
+          },
+          "tts_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Server"
+          },
+          "tts_voice": {
+            "type": "string",
+            "title": "Tts Voice"
+          },
+          "elevenlabs_api_key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Api Key Env"
+          },
+          "elevenlabs_voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevenlabs Voice Id"
+          },
+          "available": {
+            "$ref": "#/components/schemas/AvailableVoicesResponse"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stt_provider",
+          "stt_model",
+          "stt_base_url",
+          "stt_api_key_env",
+          "stt_server",
+          "tts_provider",
+          "tts_model",
+          "tts_base_url",
+          "tts_api_key_env",
+          "tts_server",
+          "tts_voice",
+          "elevenlabs_api_key_env",
+          "elevenlabs_voice_id",
+          "available",
+          "configured"
+        ],
+        "title": "VoiceConfigResponse",
+        "description": "The voice settings, with the names of the variables for keys and never a key.\n\nA name that is really a key shows as ``***``.\n\nAttributes:\n    tts_voice: The voice in force, saved or not.\n    stt_server: The address that recordings go to, or None when speech input is off.\n    tts_server: The address that text for speech goes to, or None when there is none.\n    configured: Whether speech works in at least one direction."
       },
       "VoiceSpeakBody": {
         "properties": {

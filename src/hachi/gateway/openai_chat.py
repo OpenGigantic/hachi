@@ -6,31 +6,23 @@ request, so the handler only parses the request and picks the reply shape.
 
 from __future__ import annotations
 
-import asyncio
-import functools
 import json
-import logging
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any
 
 import anyio
 from fastapi import Request
+from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
-from hachi.gateway.control_plane import GatewayControlPlane, GatewayProtocolError
+from hachi.gateway.control_plane import GatewayControlPlane
+from hachi.gateway.openai_errors import error_event
+from hachi.gateway.openai_turn import Answer, ChatTurn, run_turn
 
-_logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True, slots=True)
-class ChatTurn:
-    """One chat completion request: its OpenAI id and timestamp, the model, prompt, and caller."""
-
-    chat_id: str
-    created: int
-    model: str
-    prompt: str
-    caller_hash: str | None
+# A stream starts with the model's first text, so an earlier error is still an HTTP error.
+# After this long it starts anyway, before a client or a proxy gives up.
+_QUIET_SECONDS = 10.0
 
 
 async def unrecognized_model_error(
@@ -57,8 +49,15 @@ async def unrecognized_model_error(
     return None
 
 
-def completion_body(turn: ChatTurn, reply: str) -> dict[str, Any]:
-    """Return the non-streaming ``chat.completion`` response for a finished turn."""
+def completion_body(turn: ChatTurn, reply: str, answer: Answer | None = None) -> dict[str, Any]:
+    """Return the non-streaming ``chat.completion`` response for a finished turn.
+
+    Args:
+        turn: The request.
+        reply: The text of the answer.
+        answer: How the answer ended and what it used. Defaults to a whole answer.
+    """
+    answer = answer or Answer(reply)
     return {
         "id": turn.chat_id,
         "object": "chat.completion",
@@ -68,140 +67,118 @@ def completion_body(turn: ChatTurn, reply: str) -> dict[str, Any]:
             {
                 "index": 0,
                 "message": {"role": "assistant", "content": reply},
-                "finish_reason": "stop",
+                "finish_reason": _finish_reason(answer),
             }
         ],
-        "usage": {
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "total_tokens": 0,
-        },
+        "usage": answer.usage,
     }
 
 
-async def stream_chat_turn(
-    control_plane: GatewayControlPlane, request: Request, turn: ChatTurn
-) -> AsyncIterator[str]:
-    """Run the turn and yield OpenAI SSE chunks: a role chunk, the text deltas, then the end.
-
-    Each ``text.stream.delta`` event becomes one content chunk, so clients can render
-    the reply as it arrives. A client that disconnects cancels the turn.
-    """
-    # Create/get the session before starting the turn so we can read its events.
-    session_key = f"openai-{turn.chat_id}"
-    session_id: str = await anyio.to_thread.run_sync(
-        lambda: control_plane.get_or_create_session(session_key, owner_token_hash=turn.caller_hash)
-    )
-
-    # Snapshot the event cursor so only events from THIS turn are forwarded.
-    initial = await anyio.to_thread.run_sync(
-        lambda: control_plane.read_session_events(session_id=session_id, after=0, limit=10000)
-    )
-    cursor = max((e["sequence"] for e in initial.get("events", [])), default=0)
-
-    # OpenAI streaming: role chunk first, then content deltas.
-    yield _chunk(turn, {"role": "assistant"}, None)
-
-    # Run the full agent turn in a background task.
-    turn_done: asyncio.Event = asyncio.Event()
-
-    async def _run_turn() -> None:
-        try:
-            await anyio.to_thread.run_sync(
-                lambda: control_plane.send_message(session_id=session_id, prompt=turn.prompt)
-            )
-        finally:
-            turn_done.set()
-
-    turn_task: asyncio.Task[None] = asyncio.create_task(_run_turn())
-    # Event-driven wake instead of a fixed 0.05 s busy-poll.
-    _sse_wake = asyncio.Event()
-    _sse_wake.set()  # fire immediately on first iteration
-
-    async def _sse_trigger() -> None:
-        while True:
-            await asyncio.sleep(0.05)
-            _sse_wake.set()
-
-    _sse_trigger_task: asyncio.Task[None] = asyncio.create_task(_sse_trigger())
-    try:
-        while True:
-            await _sse_wake.wait()
-            _sse_wake.clear()
-
+async def complete_chat_turn(
+    control_plane: GatewayControlPlane,
+    request: Request,
+    turn: ChatTurn,
+    threads: anyio.CapacityLimiter | None = None,
+) -> dict[str, Any] | None:
+    """Run the turn and return the ``chat.completion`` response, or None if the client left."""
+    async with aclosing(run_turn(control_plane, turn, threads)) as parts:
+        async for part in parts:
+            if isinstance(part, Answer):
+                return completion_body(turn, part.text, part)
             if await request.is_disconnected():
-                turn_task.cancel()
-                # Cancel the worker thread as well as the coroutine.
-                await anyio.to_thread.run_sync(control_plane.interrupt, session_id)
-                return
-
-            batch = await anyio.to_thread.run_sync(
-                functools.partial(
-                    control_plane.read_session_events,
-                    session_id=session_id,
-                    after=cursor,
-                    limit=200,
-                )
-            )
-            events = batch.get("events", [])
-
-            for event in events:
-                cursor = event["sequence"]
-                chunk = _delta_chunk(turn, event)
-                if chunk is not None:
-                    yield chunk
-
-            if turn_done.is_set() and not events:
                 break
-    finally:
-        await _cancel_and_wait(_sse_trigger_task)
-        if not turn_task.done():
-            await _cancel_and_wait(turn_task)
-        await _close_ephemeral_session(control_plane, session_id)
-
-    # Finish chunk signals end of stream.
-    yield _chunk(turn, {}, "stop")
-    yield "data: [DONE]\n\n"
-
-
-async def _close_ephemeral_session(control_plane: GatewayControlPlane, session_id: str) -> None:
-    """Close the ephemeral OpenAI streaming session so it never leaks a slot (BB-364)."""
-    close_fn = getattr(control_plane, "close_session", None)
-    if callable(close_fn):
-        try:
-            await anyio.to_thread.run_sync(close_fn, session_id)
-        except GatewayProtocolError:
-            _logger.debug("Ephemeral OpenAI session %s already closed", session_id)
-
-
-def _chunk(turn: ChatTurn, delta: dict[str, Any], finish_reason: str | None) -> str:
-    return (
-        "data: "
-        + json.dumps(
-            {
-                "id": turn.chat_id,
-                "object": "chat.completion.chunk",
-                "created": turn.created,
-                "model": turn.model,
-                "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
-            }
-        )
-        + "\n\n"
-    )
-
-
-def _delta_chunk(turn: ChatTurn, event: dict[str, Any]) -> str | None:
-    """Return the content chunk for a text delta event with text, else None."""
-    if event.get("event_type") == "text.stream.delta":
-        text = (event.get("payload") or {}).get("text", "")
-        if text:
-            return _chunk(turn, {"content": text}, None)
     return None
 
 
-async def _cancel_and_wait(task: asyncio.Task[None]) -> None:
-    task.cancel()
+async def stream_chat_turn(
+    control_plane: GatewayControlPlane,
+    request: Request,
+    turn: ChatTurn,
+    threads: anyio.CapacityLimiter | None = None,
+) -> AsyncGenerator[str, None]:
+    """Run the turn and yield OpenAI SSE chunks: a role chunk, the text deltas, then the end.
+
+    A client that disconnects stops the turn. An error before the first chunk is raised, so
+    it can be the response. A later one is an error event, and the stream has no end chunk.
+    """
+    starts_at = anyio.current_time() + _QUIET_SECONDS
+    has_started = False
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
+        async with aclosing(run_turn(control_plane, turn, threads)) as parts:
+            async for part in parts:
+                if not has_started and (part or anyio.current_time() > starts_at):
+                    has_started = True
+                    yield _chunk(turn, {"role": "assistant"}, None)
+                if await request.is_disconnected():
+                    return
+                if isinstance(part, Answer):
+                    for chunk in _end_chunks(turn, part):
+                        yield chunk
+                elif part:
+                    yield _chunk(turn, {"content": part}, None)
+    except Exception as error:  # The stream is the boundary to an OpenAI client.
+        if not has_started:
+            raise
+        yield await error_event(request, error)
+
+
+class ChatStream(StreamingResponse):
+    """Sends a stream of chunks, and closes it when the response ends, however it ends.
+
+    When the client hangs up, the server stops asking for chunks. Only closing the stream
+    tells the turn behind it to stop (BB-414).
+    """
+
+    def __init__(self, first: str, rest: AsyncGenerator[str, None]) -> None:
+        self._rest = rest
+        self._chunks = _with_first(first, rest)
+        super().__init__(
+            self._chunks,
+            media_type="text/event-stream",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send the response."""
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._chunks.aclose()
+                await self._rest.aclose()
+
+
+async def _with_first(first: str, rest: AsyncGenerator[str, None]) -> AsyncGenerator[str, None]:
+    yield first
+    async for chunk in rest:
+        yield chunk
+
+
+def _finish_reason(answer: Answer) -> str:
+    return "length" if answer.is_cut_off else "stop"
+
+
+def _end_chunks(turn: ChatTurn, answer: Answer) -> list[str]:
+    """Return what follows the text of an answer."""
+    chunks = [_chunk(turn, {}, _finish_reason(answer))]
+    if turn.includes_usage:
+        chunks.append(_event({**_chunk_head(turn), "choices": [], "usage": answer.usage}))
+    return [*chunks, "data: [DONE]\n\n"]
+
+
+def _chunk(turn: ChatTurn, delta: dict[str, Any], finish_reason: str | None) -> str:
+    choice = {"index": 0, "delta": delta, "finish_reason": finish_reason}
+    return _event({**_chunk_head(turn), "choices": [choice]})
+
+
+def _chunk_head(turn: ChatTurn) -> dict[str, Any]:
+    return {
+        "id": turn.chat_id,
+        "object": "chat.completion.chunk",
+        "created": turn.created,
+        "model": turn.model,
+    }
+
+
+def _event(data: dict[str, Any]) -> str:
+    return f"data: {json.dumps(data)}\n\n"

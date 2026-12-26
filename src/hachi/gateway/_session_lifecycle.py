@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 DEFAULT_IDLE_SESSION_TTL_SECONDS: float = 3600.0
 
@@ -89,22 +89,27 @@ class SessionLifecycleState:
                 if entry.refs == 0 and self._key_locks.get(session_key) is entry:
                     del self._key_locks[session_key]
 
+    def find_idle(self, session_ids: Iterable[str]) -> list[str]:
+        """Return those sessions that have no turn and were idle for ``idle_ttl_seconds``."""
+        if self.idle_ttl_seconds <= 0:
+            return []
+        cutoff = time.monotonic() - self.idle_ttl_seconds
+        with self._lock:
+            return [
+                sid
+                for sid in session_ids
+                if self._active_turns.get(sid, 0) <= 0
+                and self._last_active.get(sid, cutoff + 1.0) <= cutoff
+            ]
+
     def pop_expired_idle_sessions(
         self,
         connections: dict[str, dict[str, Any]],
         api_sessions: dict[str, str],
     ) -> list[str]:
         """Remove idle sessions older than ``idle_ttl_seconds`` (caller holds connections lock)."""
-        if self.idle_ttl_seconds <= 0:
-            return []
-        cutoff = time.monotonic() - self.idle_ttl_seconds
+        expired = self.find_idle(connections)
         with self._lock:
-            expired = [
-                sid
-                for sid in list(connections)
-                if self._active_turns.get(sid, 0) <= 0
-                and self._last_active.get(sid, cutoff + 1.0) <= cutoff
-            ]
             for sid in expired:
                 connections.pop(sid, None)
                 self._last_active.pop(sid, None)
@@ -150,8 +155,13 @@ class InFlightIdempotencyGate:
         idem_key: str,
         store: _IdempotencyStore | None,
         compute: Callable[[], dict[str, Any]],
+        may_save: Callable[[], bool] = lambda: True,
     ) -> dict[str, Any]:
-        """Execute *compute* once per ``(session_id, idem_key)``, coalescing concurrent callers."""
+        """Execute *compute* once per ``(session_id, idem_key)``, coalescing concurrent callers.
+
+        Concurrent callers get the response of the first one. The *store* keeps it for later
+        ones, unless *may_save* says no once it is there.
+        """
         if not idem_key:
             return compute()
         key = (session_id, idem_key)
@@ -176,9 +186,9 @@ class InFlightIdempotencyGate:
                 continue
             try:
                 result = compute()
-                if store is not None:
-                    store.save_idempotent_response(session_id, idem_key, result)
                 slot.response = dict(result)
+                if store is not None and may_save():
+                    store.save_idempotent_response(session_id, idem_key, result)
                 return result
             finally:
                 with self._lock:

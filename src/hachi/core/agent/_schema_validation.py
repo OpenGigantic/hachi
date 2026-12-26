@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from hachi.core.llm import ToolCall
+from collections.abc import Callable, Mapping
+from typing import Any
 
 
 def _is_int(value: object) -> bool:
@@ -91,16 +88,3 @@ def validate_tool_input(
         prop_schema = properties.get(key)
         if isinstance(prop_schema, Mapping):
             _validate_property(tool_name, key, value, prop_schema)
-
-
-def validate_registered_call(schemas: Sequence[Mapping[str, Any]], tool_call: ToolCall) -> None:
-    """Look up *tool_call.name* in *schemas* and validate its arguments."""
-    for schema in schemas:
-        if schema.get("name") == tool_call.name:
-            raw_input_schema = schema.get("input_schema")
-            validate_tool_input(
-                tool_call.name,
-                raw_input_schema if isinstance(raw_input_schema, Mapping) else None,
-                tool_call.input,
-            )
-            return

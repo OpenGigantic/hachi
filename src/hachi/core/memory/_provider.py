@@ -20,13 +20,17 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from hachi.core.errors import HachiError
+from hachi.core.memory._fact_sources import FactHistory, FactSource
 from hachi.core.memory._listing import MemoryListing
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from hachi.core.memory._index import MemoryIndex
     from hachi.core.memory._profiles import Profile
     from hachi.core.memory._records import Delegation, LoggedDelegation
     from hachi.core.memory._writer import MemoryWriter
+    from hachi.core.sessions import TurnSpan
 
 
 class MemoryUnavailableError(HachiError):
@@ -126,6 +130,70 @@ class MemoryProvider(ABC):
             True if deletion succeeded.
         """
 
+    def read_fact(self, fact_id: str) -> FactHistory | None:  # noqa: ARG002 (a default; a backend that keeps sources overrides it)
+        """Return what a fact says and which messages taught it, or None without such a fact.
+
+        A backend that keeps no sources returns an empty history for any fact.
+        """
+        return FactHistory((), ())
+
+    def add_fact_source(self, fact_id: str, source: FactSource) -> None:  # noqa: B027 (a backend that keeps sources overrides it)
+        """Name a message that taught a fact."""
+
+    def has_episode(self, session_id: str) -> bool:  # noqa: ARG002 (a default; a backend that keeps digests overrides it)
+        """Return whether there is a digest of a conversation."""
+        return False
+
+    def forget_fact(self, fact_id: str) -> FactHistory | None:
+        """Remove a fact and its older versions, and say which messages taught it.
+
+        Args:
+            fact_id: The fact's id.
+
+        Returns:
+            What was removed, or None if there is no such fact. A backend that keeps no
+            sources names none.
+        """
+        return FactHistory((), ()) if self.delete(fact_id) else None
+
+    # A default, so ARG002 doesn't apply: a backend that keeps sources overrides it.
+    def read_facts_of(
+        self,
+        session_ids: Collection[str],  # noqa: ARG002
+        *,
+        with_ended: bool = False,  # noqa: ARG002
+    ) -> dict[str, str]:
+        """Return the facts that only some conversations taught, by id.
+
+        Args:
+            session_ids: The conversations, by their ids in the session store.
+            with_ended: Also return those that a newer version replaced.
+        """
+        return {}
+
+    def forget_sessions(self, session_ids: Collection[str], *, with_facts: bool) -> int:  # noqa: ARG002 (a default; a backend that keeps digests overrides it)
+        """Remove the digests of conversations, and the tasks they gave to sub-agents.
+
+        Args:
+            session_ids: The conversations, by their ids in the session store.
+            with_facts: Also remove the facts that only these conversations taught.
+
+        Returns:
+            How many facts were removed.
+        """
+        return 0
+
+    def forget_delegations(self, span: TurnSpan) -> list[str]:  # noqa: ARG002 (a default; a backend with a log overrides it)
+        """Remove the tasks that a turn gave to sub-agents, and what was learned from the answers.
+
+        Args:
+            span: The turn.
+
+        Returns:
+            What the removed facts said.
+        """
+        return []
+
     def sync_turn(self, user_content: str, assistant_content: str) -> None:  # noqa: B027
         """Optional: called after every completed turn for background extraction."""
 
@@ -157,7 +225,7 @@ class MemoryProvider(ABC):
         return []
 
     def count_profile(self, profile: Profile) -> int:
-        """Return how many facts a profile holds; a backend without profiles holds none."""
+        """Return how many facts count toward a profile's limit; none without profiles."""
         return 0
 
     def delete_profile_fact(self, profile: Profile, fact_id: str) -> bool:  # noqa: ARG002 (a default; backends with profiles override it)
@@ -227,3 +295,15 @@ class MemoryProvider(ABC):
             The block, or an empty string for a backend without profiles.
         """
         return ""
+
+    def continue_memory_snapshot(self, kept: str) -> tuple[str, str]:  # noqa: ARG002 (a default; a backend with profiles overrides it)
+        """Return the memory block for a chat that goes on, and the facts that are new since.
+
+        Args:
+            kept: The block of the previous turn, or an empty text in a new chat.
+
+        Returns:
+            The block and the new facts. A backend that can't tell what is new builds the
+            block again.
+        """
+        return self.read_memory_snapshot(), ""

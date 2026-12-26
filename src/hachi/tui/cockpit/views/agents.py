@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.tui.cockpit.base import CockpitView
+from hachi.tui.cockpit.views.row_filter import FilterableView
 from hachi.tui.cockpit.views.table import (
     CockpitTable,
     InspectorAction,
@@ -34,7 +34,7 @@ _DIM = "#6E6A74"
 
 
 def _agent_inspector(agent: AgentRow) -> tuple[list[InspectorField], list[InspectorAction], str]:
-    """Build inspector fields + actions for a single AgentRow."""
+    """Build the inspector fields and title for a single AgentRow."""
     color = status_color(agent.status)
     # The em dash marks an empty value in the inspector.
     fields: list[InspectorField] = [
@@ -44,19 +44,16 @@ def _agent_inspector(agent: AgentRow) -> tuple[list[InspectorField], list[Inspec
         InspectorField(row=True, label="status", value=status_word(agent.status), color=color),
         InspectorField(row=True, label="outcome", value=agent.outcome or EMPTY_VALUE, color=MUTED),
         InspectorField(divider=True),
-        InspectorField(row=True, label="tokens", value=str(agent.tokens), color=NAVY),
+        InspectorField(
+            row=True, label="tokens", value=str(agent.tokens or EMPTY_VALUE), color=NAVY
+        ),
         InspectorField(row=True, label="model", value=EMPTY_VALUE, color=_DIM),
         InspectorField(row=True, label="cost", value=EMPTY_VALUE, color=_DIM),
     ]
-    actions: list[InspectorAction] = [
-        InspectorAction(key="t", label="open trace", primary=True, action="trace"),
-        InspectorAction(key="r", label="re-run role", primary=False, action="rerun"),
-    ]
-    title = f"agent · {agent.role}"
-    return fields, actions, title
+    return fields, [], f"agent · {agent.role}"
 
 
-class AgentsView(CockpitView):
+class AgentsView(FilterableView):
     """Sub-agent roster table (isTable view).
 
     Columns: status · role · task · iter · time · tok.
@@ -95,14 +92,12 @@ class AgentsView(CockpitView):
     def populate(self, data: CockpitData) -> None:
         """Load agent rows from *data* and render the table."""
         self._data = data
-        self._agents = data.agents()
+        self._agents = self._filtered(data.agents())
         self._rebuild()
 
     def _rebuild(self) -> None:
         """Build columns, rows and inspector then call table.load()."""
         table = self.query_one(CockpitTable)
-        agents = self._agents
-
         columns = [
             TableColumn("status", 10),
             TableColumn("role", 14),
@@ -111,27 +106,7 @@ class AgentsView(CockpitView):
             TableColumn("time", 8, align="right"),
             TableColumn("tok", 7, align="right"),
         ]
-
-        rows: list[TableRow] = []
-        for agent in agents:
-            color = status_color(agent.status)
-            rows.append(
-                TableRow(
-                    cells=[
-                        TableCell(status_word(agent.status), color=color),
-                        TableCell(agent.role, color=FOREGROUND),
-                        TableCell(agent.task, color=MUTED),
-                        TableCell(EMPTY_VALUE, color=_DIM, align="right"),
-                        TableCell(EMPTY_VALUE, color=_DIM, align="right"),
-                        TableCell(
-                            str(agent.tokens) if agent.tokens else EMPTY_VALUE,
-                            color=NAVY,
-                            align="right",
-                        ),
-                    ],
-                    accent_color=color,
-                )
-            )
+        rows = self._build_rows()
 
         # Inspector for the currently selected row.
         fields, actions, title = self._inspector_for_index(table.selected_index)
@@ -143,6 +118,7 @@ class AgentsView(CockpitView):
                 inspector_fields=fields,
                 inspector_actions=actions,
                 inspector_title=title,
+                countdown=self._filter_note,
                 empty_text="no sub-agents reported",
             )
         )
@@ -158,27 +134,8 @@ class AgentsView(CockpitView):
 
     def move_selection(self, delta: int) -> None:
         """Move table selection and rebuild the inspector for the new row."""
-        table = self.query_one(CockpitTable)
-        table.move_selection(delta)
-        # Rebuild inspector in-place: recompute for new selected_index, reload.
-        fields, actions, title = self._inspector_for_index(table.selected_index)
-        table.load(
-            TableContent(
-                columns=[
-                    TableColumn("status", 10),
-                    TableColumn("role", 14),
-                    TableColumn("task", grow=True),
-                    TableColumn("iter", 6, align="right"),
-                    TableColumn("time", 8, align="right"),
-                    TableColumn("tok", 7, align="right"),
-                ],
-                rows=self._build_rows(),
-                inspector_fields=fields,
-                inspector_actions=actions,
-                inspector_title=title,
-                empty_text="no sub-agents reported",
-            )
-        )
+        self.query_one(CockpitTable).move_selection(delta)
+        self._rebuild()
 
     def _build_rows(self) -> list[TableRow]:
         """Reconstruct row list from cached agent data."""

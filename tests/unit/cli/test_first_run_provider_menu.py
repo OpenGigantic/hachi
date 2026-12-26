@@ -14,6 +14,8 @@ from hachi.core.config import (
     default_model_for,
     get_hachi_paths,
     load_effective_config,
+    permissions_in_force,
+    save_permission_tier,
     write_global_config,
 )
 
@@ -247,3 +249,30 @@ def test_entering_a_key_for_the_current_provider_keeps_its_endpoint(
     assert ready is True
     assert provider.base_url == "https://old-proxy.example/v1"
     assert provider.headers == {"X-Old": "1"}
+
+
+@pytest.mark.parametrize("tier", ["sandbox", "guided", "unrestricted"])
+def test_switching_the_provider_keeps_the_permission_tier(
+    tier: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """BB-390: someone in the sandbox who switched providers was moved to guided."""
+    save_permission_tier(tier)
+
+    ready, _ = _run_menu(monkeypatch, capsys, label=f"Switch to: {_LABELS['groq']}")
+
+    assert ready
+    assert permissions_in_force().gate.tier == tier
+    assert load_effective_config().permissions.tier == tier
+
+
+def test_switching_the_provider_on_a_fresh_install_writes_the_guided_tier(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    permissions_file = get_hachi_paths().permissions_file
+    assert not permissions_file.exists()
+
+    ready, _ = _run_menu(monkeypatch, capsys, label=f"Switch to: {_LABELS['groq']}")
+
+    assert ready
+    assert permissions_file.exists()
+    assert permissions_in_force().gate.tier == "guided"

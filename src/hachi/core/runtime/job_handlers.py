@@ -14,8 +14,14 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.errors import HachiError
+
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hachi.core.events import EventBus
+    from hachi.core.memory import FactSource, MemoryNode, MemoryWriter
+    from hachi.core.storage import FileMeta
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +52,7 @@ def build_job_context(
     """Reconstruct a JobContext from a serializable payload dict.
 
     Imports are deferred to avoid circular dependencies at module load time.
-    Services that are unavailable (e.g., API key missing)
+    Services that are unavailable (e.g., the provider has no key)
     are left as None; handlers are expected to guard against None.
 
     The ``_llm_client_factory`` and ``_memory_writer_factory``
@@ -55,7 +61,8 @@ def build_job_context(
     This avoids monkeypatching module globals and keeps tests hermetic.
 
     Args:
-        payload:                 Serializable job payload dict (``session_id``, etc.).
+        payload:                 Serializable job payload dict (``session_id``, and the
+                                 ``provider_id`` that the conversation used).
         _llm_client_factory:     Optional 0-arg callable that returns a fake LLM client.
         _memory_writer_factory:  Optional 0-arg callable that returns a fake MemoryWriter.
 
@@ -67,8 +74,7 @@ def build_job_context(
 
     # --- LLM client ---
     # Reconstructed from app config so fact-extraction survives a restart.
-    # Uses the shared client from hachi.core.memory.get_llm_client, which is
-    # stateless and safe to call from any process that has ANTHROPIC_API_KEY.
+    # Goes to the provider that the conversation used, in any process (BB-1350).
     if _llm_client_factory is not None:
         try:
             ctx.llm_client = _llm_client_factory()
@@ -76,11 +82,17 @@ def build_job_context(
             logger.debug("build_job_context: injected LLM client factory failed")
     else:
         try:
+            from hachi.core.agent import cap_job_client
             from hachi.core.memory import get_llm_client
 
-            ctx.llm_client = get_llm_client()
+            client = get_llm_client(str(payload.get("provider_id", "")))
+            if client is not None:
+                purpose = "saving facts to memory"
+                ctx.llm_client = cap_job_client(
+                    client, session_id or "", purpose, ledger_feature="extraction"
+                )
         except Exception:
-            logger.debug("build_job_context: LLM client not available")
+            logger.warning("build_job_context: LLM client not available", exc_info=True)
 
     # --- MemoryWriter over the memory files ---
     if _memory_writer_factory is not None:
@@ -116,7 +128,10 @@ def handle_extract_fact(
     text: str = "",
     _llm_client_factory: Any = None,
     _memory_writer_factory: Any = None,
-    **_kwargs: Any,
+    provider_id: str = "",
+    said_on: str = "",
+    message_id: int = 0,
+    **more: Any,
 ) -> str:
     """Durable handler for background fact extraction into the memory files.
 
@@ -125,14 +140,14 @@ def handle_extract_fact(
     runtime state are captured in the job payload.
 
     Service resolution order (all lazy, guarded):
-      1. llm_client: ``get_llm_client()`` (AnthropicClient built from
-                     ANTHROPIC_API_KEY; one shared instance).
+      1. llm_client: ``get_llm_client(provider_id)``, built from the settings and closed
+                     when the job ends.
       2. memory_writer: ``MemoryWriter(paths.memory_dir)``.
 
-    Graceful degradation: if the writer OR llm_client cannot be resolved (API key
-    absent, etc.) the handler logs a WARNING and returns a
-    ``"skipped:..."`` status; it does NOT raise.  A raise would mark the job FAILED
-    and trigger an unhelpful retry loop on every restart.
+    Graceful degradation: if the writer OR llm_client cannot be resolved (no key, or
+    the user changed the provider since the job was queued) the handler logs a WARNING
+    and returns a ``"skipped:..."`` status; it does NOT raise.  A raise would mark the
+    job FAILED and trigger an unhelpful retry loop on every restart.
 
     Injection points (for tests; pass as keyword args):
       _llm_client_factory:     0-arg callable returning a fake LLM client.
@@ -142,7 +157,7 @@ def handle_extract_fact(
         logger.debug("handle_extract_fact: empty text; skipping")
         return "skipped:empty_text"
 
-    payload: dict[str, Any] = {"session_id": session_id}
+    payload: dict[str, Any] = {"session_id": session_id, "provider_id": provider_id}
     ctx = build_job_context(
         payload,
         _llm_client_factory=_llm_client_factory,
@@ -160,24 +175,23 @@ def handle_extract_fact(
 
     if ctx.llm_client is None:
         logger.warning(
-            "handle_extract_fact: LLM client not available (ANTHROPIC_API_KEY not set?); "
-            "skipping. session=%r text_len=%d",
+            "handle_extract_fact: no usable model provider; skipping. session=%r text_len=%d",
             session_id,
             len(text),
         )
         return "skipped:no_llm_client"
 
-    try:
-        from hachi.core.memory import extract_facts
+    from hachi.core.agent import SpendCapReachedError
 
-        result: str = extract_facts(
-            text,
-            llm_client=ctx.llm_client,
-            memory_writer=ctx.memory_writer,
-            session_id=session_id or "",
+    try:
+        has_reminder = more.get("has_reminder") is True  # Older jobs in the queue don't say.
+        result = _extract_unless_forgotten(
+            ctx, text, message_id, said_on=said_on, has_reminder=has_reminder
         )
         logger.debug("handle_extract_fact: completed session=%r result=%r", session_id, result)
         return result
+    except SpendCapReachedError:
+        return "skipped:spend_cap"  # the client logged the cap
     except Exception as exc:
         # Catch-all so a transient LLM error doesn't permanently fail the job.
         # The exception is logged at WARNING (not ERROR) so operators see it without
@@ -189,6 +203,104 @@ def handle_extract_fact(
             exc_info=True,
         )
         return f"error:{type(exc).__name__}"
+    finally:
+        close = getattr(ctx.llm_client, "close", None)
+        if callable(close):
+            close()
+
+
+def _extract_unless_forgotten(
+    ctx: JobContext, text: str, message_id: int, *, said_on: str, has_reminder: bool
+) -> str:
+    """Save the facts in a message, but none when the user takes it back before or meanwhile."""
+    from hachi.core.memory import FactSource, extract_facts
+
+    session_id = ctx.session_id or ""
+    source = FactSource(session_id, message_id) if message_id else None
+    if source and _is_taken_back(source):
+        return "skipped:forgotten"
+    ctx.memory_writer.source = source
+    writer = _CarefulWriter(ctx.memory_writer, source) if source else ctx.memory_writer
+    result: str = extract_facts(
+        text,
+        llm_client=ctx.llm_client,
+        memory_writer=writer,
+        session_id=session_id,
+        said_on=said_on,
+        has_reminder=has_reminder,
+        known=_read_known(ctx.memory_writer, source) if source else {},
+    )
+    return "skipped:forgotten" if source and _is_taken_back(source) else result
+
+
+def _read_known(writer: MemoryWriter, message: FactSource) -> dict[str, str]:
+    """Return the facts that a message has already taught through a tool, by their ids."""
+    known = {}
+    for fact_id, text in writer.read_facts_of([message.session_id]).items():
+        fact = writer.read_fact(fact_id)
+        if fact is not None and message in fact.sources:
+            known[fact_id] = text
+    return known
+
+
+@dataclass(frozen=True, slots=True)
+class _CarefulWriter:
+    """Saves the facts that a model found in a message, unless the user takes it back.
+
+    What a tool saved from the same message stays, because only the user knows whether that
+    should go too (BB-851). So does what another message says too (BB-861).
+    """
+
+    writer: MemoryWriter
+    message: FactSource
+
+    def write_nodes(self, nodes: list[MemoryNode], session_id: str = "") -> int:
+        """Save *nodes*, and return how many there are."""
+        if _is_taken_back(self.message):
+            return 0
+        sessions = [self.message.session_id]
+        before = self.writer.read_facts_of(sessions)
+        written: int = self.writer.write_nodes(nodes, session_id=session_id)
+        if _is_taken_back(self.message):  # Between the two lines above.
+            names = {node.name for node in nodes}
+            for fact_id in self.writer.read_facts_of(sessions):
+                is_new = fact_id not in before or fact_id.rpartition(":")[2] in names
+                fact = self.writer.read_fact(fact_id) if is_new else None
+                if fact is not None and set(fact.sources) == {self.message}:
+                    self.writer.forget_fact(fact_id)
+        return written
+
+    def edit_node(self, node_id: str, change: Callable[[str, str], str]) -> bool:
+        """Change a saved fact, unless it is gone, and return whether that changed anything."""
+        return bool(self.writer.edit_node(node_id, change))
+
+
+def _is_taken_back(message: FactSource) -> bool:
+    """Return whether the user deleted a message or made Hachi forget it."""
+    from hachi.core.sessions import SessionStore
+
+    store = SessionStore()
+    try:
+        turn = store.turns.find(message.session_id, message.message_id)
+    finally:
+        store.shutdown()
+    return turn is None or turn.is_forgotten
+
+
+class FactExtractionError(HachiError):
+    """The search for facts in a message failed, and may work later."""
+
+
+def retry_extract_fact(**payload: Any) -> str:
+    """Run :func:`handle_extract_fact`, and raise if it failed, so the worker tries again.
+
+    Raises:
+        FactExtractionError: If the model call or the write failed (BB-399).
+    """
+    result = handle_extract_fact(**payload)
+    if result.startswith("error:"):
+        raise FactExtractionError(f"no facts were saved from a message ({result[6:]})")
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -253,9 +365,10 @@ def handle_auto_extract(
 
     Runs the ContentExtractor pipeline on the uploaded file:
       1. Resolve FileMetaStore + LocalStorageProvider from paths.
-      2. Find the first ContentExtractor that supports the file's media_type.
-      3. Extract text, guard_untrusted-wrap it, store as a sidecar (.txt) blob.
-      4. Update FileMeta status → ``extracted`` (or ``stored`` on degradation).
+      2. Extract the text, guard_untrusted-wrap it, store as a sidecar (.txt) blob.
+      3. Update FileMeta status → ``extracted``. A file without readable text stays
+         ``stored``, and a damaged one becomes ``failed``; both get a ``problem``.
+      4. Leave a picture as it is, because the model looks at it with ``view_image``.
       5. Publish ``file.extracted`` on *event_bus*, which ``boot_agent`` binds to the
          session's bus when it registers the handler (BB-158).
 
@@ -282,35 +395,36 @@ def handle_auto_extract(
 
     try:
         from hachi.core.config import get_hachi_paths
+        from hachi.core.llm import repair_text
         from hachi.core.security import guard_untrusted
         from hachi.core.storage import (
+            DamagedFileError,
             FileMetaStore,
             LocalStorageProvider,
-            _build_extractor_chain,
-            find_extractor,
+            UnreadableFileError,
+            extract_text,
+            is_picture,
         )
 
         paths = get_hachi_paths()
         meta_store = FileMetaStore(paths.files_db)
         storage = LocalStorageProvider(paths.blobs_dir)
-        chain = _build_extractor_chain()
-        extractor = find_extractor(chain, media_type)
+        if is_picture(media_type):
+            return f"skipped: the model looks at a picture itself: {file_id}"
 
-        if extractor is None:
-            logger.info(
-                "handle_auto_extract: no extractor for media_type=%r (file_id=%r) "
-                "; file stays at 'stored'",
-                media_type,
-                file_id,
-            )
+        try:
+            with storage.open(file_id) as blob_stream:
+                raw_text = repair_text(extract_text(blob_stream, media_type))
+        except DamagedFileError:
+            raise
+        except UnreadableFileError as exc:
+            logger.info("handle_auto_extract: no text in file_id=%r: %s", file_id, exc)
+            meta_store.update_status(file_id, "stored", problem=str(exc))
             return f"degraded:no_extractor:{file_id}"
 
-        # Open the blob for extraction.
-        with storage.open(file_id) as blob_stream:
-            raw_text = extractor.extract(blob_stream, media_type)
-
         # Wrap extracted text with guard_untrusted before it can reach the model.
-        guarded_text, flagged = guard_untrusted(raw_text, source=f"file:{name or file_id}")
+        source = " ".join(f"file:{name or file_id}".split())
+        guarded_text, flagged = guard_untrusted(raw_text, source=source)
         if flagged:
             logger.warning(
                 "handle_auto_extract: guard_untrusted flagged possible injection in %r",
@@ -341,12 +455,30 @@ def handle_auto_extract(
         # Mark as failed in the meta store (best-effort).
         try:
             from hachi.core.config import get_hachi_paths
-            from hachi.core.storage import FileMetaStore
+            from hachi.core.storage import FileMetaStore, UnreadableFileError
 
-            FileMetaStore(get_hachi_paths().files_db).update_status(file_id, "failed")
+            known = isinstance(exc, UnreadableFileError)
+            problem = str(exc) if known else "Hachi couldn't read this file."
+            store = FileMetaStore(get_hachi_paths().files_db)
+            store.update_status(file_id, "failed", problem=problem)
         except Exception:
             pass
         return f"error:{file_id}:{exc}"
+
+
+def extract_now(meta: FileMeta) -> FileMeta:
+    """Read the text of a stored file at once, and return its updated record.
+
+    Args:
+        meta: The record that storing the file returned.
+    """
+    from hachi.core.config import get_hachi_paths
+    from hachi.core.storage import FileMetaStore
+
+    if meta.status == "quarantined":
+        return meta
+    handle_auto_extract(event_name="file.uploaded", event_payload=meta.model_dump())
+    return FileMetaStore(get_hachi_paths().files_db).get(meta.file_id) or meta
 
 
 def _emit_file_extracted(
@@ -382,22 +514,26 @@ def _emit_file_extracted(
 def handle_resume_run(
     run_id: str = "",
     result: dict[str, Any] | None = None,
+    retry_of: str = "",
     **_kwargs: Any,
 ) -> str:
     """Durable handler to resume a WAITING run.
 
     Dispatched by WaitConditionRegistry.resolve() → job queue so the wake is
-    durable and survives a restart between wake scheduling and execution.
+    durable and survives a restart between wake scheduling and execution. If no turn can
+    start now, the job runs again later, so the task isn't lost (BB-716).
     """
     if not run_id:
         logger.warning("handle_resume_run: missing run_id")
         return "error: missing run_id"
-    result = result or {}
-    try:
-        from hachi.core.runtime.resume import resume_run
+    from hachi.core.runtime.resume import HonestResumeError, resume_run
+    from hachi.jobs.queue import JobPostponedError
 
-        resume_run(run_id, result)
-        return f"resumed:{run_id}"
+    try:
+        resume_run(run_id, result or {}, *filter(None, [retry_of]))
+    except HonestResumeError as exc:
+        raise JobPostponedError(str(exc), exc.retry_seconds) from exc
     except Exception as exc:
         logger.error("handle_resume_run: failed to resume %r: %s", run_id, exc)
         raise
+    return f"resumed:{run_id}"

@@ -60,6 +60,7 @@ The loop implements the ReAct (reason + act) pattern:
 1. Build a `TurnContext`, a frozen snapshot of the current turn state.
 2. Call the LLM with the full message history + tool specs.
 3. For each tool call in the response: validate via `PermissionGate`, dispatch to the matching `ToolSpec`, and append the result.
+   Calls of one response run at the same time, except those that use the files, which run in their order (`_safety_guards.py`).
 4. If the response is a final text message, emit `session.chat.completed` and return.
 5. If the iteration limit is reached, return a partial summary with `status=incomplete`.
 
@@ -94,7 +95,7 @@ Three-layer split:
 | Layer | Location | Purpose |
 |-------|----------|---------|
 | Active context | In-memory message history | Managed per-turn by `MemoryManager`; compacted asynchronously via the jobs queue |
-| SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended |
+| SessionStore | `state_dir/sessions.db` (SQLite) | Per-session transcript; every turn appended, also after a restart |
 | Long-term memory | `.og` files in `data_dir/memory/`, indexed in `state_dir/memory_index.db` | Long-lived facts: the user's profile, the agent's directives, workspace facts, and past-session episodes ([memory guide](../guides/memory.md)) |
 
 Memory writes go through the jobs queue (`src/hachi/jobs/queue/`), never inline during the turn.
@@ -110,13 +111,59 @@ Failed writes surface in the `jobs/failed` read-model (visible in the TUI badge)
 - MCP server toggles
 - Integration scopes
 
+The tier is in `settings.toml` too.
+`permissions_in_force` in `src/hachi/core/config/_permission_tier.py` builds the gate for a session from the strictest tier that either file or `HACHI_PERMISSION_TIER` names, `write_missing_permissions` writes a missing permissions file for the tier in `settings.toml`, and everything that shows the tier reads it there.
+`save_permission_tier` in the same module writes both files, and every place where a user chooses a tier calls it.
+
+A change of `device-permissions.og` reads the file and writes it back inside `lock_permissions`, and a change of `settings.toml` does so inside `lock_settings`, because the terminal and a gateway can make one at the same moment.
+Code that needs both takes `lock_permissions` first.
+Reading takes no lock, so Hachi also starts when it can't write to that folder.
+
 `PermissionGate` wraps every OS-touching tool call and checks the gate at call time, not as a prompt.
 Denials emit `tool.call.denied` runtime events.
+
+Below the `unrestricted` tier, the command allowlist isn't enough on its own, because `git`, `npm`, `pip`, `find`, and `open` can all run other programs.
+Two more checks apply to commands on the allowlist:
+
+- `src/hachi/core/security/_command_policy.py` lists the sub-commands and options that are safe, and refuses the rest.
+  To allow a new form, add it there, not to `device-permissions.og`.
+- `src/hachi/tools/_terminal_workspace_guard.py` reads the repository's Git config and the project's `.npmrc` before the command runs, refuses settings that aren't known to be safe, and turns off Git hooks for the command.
+  It also asks Git which folders the repository has, and next to a blocked folder it lets only the forms in `_repository_exposure.py` run.
+  That is a best effort (BB-528), because Git doesn't report every working folder, and a copy of a repository can be anywhere.
+
+The gate also refuses to write inside a `.git` folder, because hooks and settings there run the next time Git does.
+
+In a guided gateway session, `InteractivePermissionGate` turns an ordinary denial into an approval request.
+`PermissionResult.final` marks the denials that no approval can lift, and the gate refuses those without asking.
+A request waits in `PendingApprovalRegistry` until `POST /approvals/{id}` answers it, it times out, or its turn ends (`src/hachi/core/security/_turn_approvals.py`).
+Only a turn posted to `/sessions/{id}/messages` has a person to ask.
+Every other turn, and every sub-agent, is refused at once.
+
+## MCP servers (`src/hachi/core/mcp/`)
+
+Each session has its own `MCPManager`, with its own connection to every server.
+`_configure_mcp_servers` in `src/hachi/gateway/orchestrator.py` decides which servers may start, and `src/hachi/gateway/mcp_boot.py` starts them side by side.
+
+`OfferedTools` (`_offered_tools.py`) registers a server's tools as `<server>_<tool>`, labels their answers as untrusted, and declares whether they send data.
+A server's `notifications/tools/list_changed` only sets a flag, because the thread that reads it also has to read the new list.
+`OfferedTools.follow` asks for that list after each MCP tool call and at the start of each turn, and registers what is new through the same code as at the start.
+A tool that is added later can't take the name of a tool that Hachi already has.
+
+A 404 to a request that names a session means that the server forgot the session and didn't run the request.
+The client then starts a new session and sends the request once more.
+Any other unanswered call is never sent again (BB-120).
 
 ## Sub-agent delegation (`src/hachi/core/agent/_sub_agent.py`)
 
 `delegate_task(role="...", task="...")` creates a scoped `ToolRegistry`, loads the matching `brain-<role>.og` via `RoleResolver`, and runs a child `ExecutionLoop` in isolation.
-Results return via `delegation_log` in `MemoryVault`.
+The report is the tool's result, and the delegation log keeps a copy.
+An empty answer counts as an error, and a long one is cut with a note that says how much is missing (`_shortened_text.py`).
+
+`delegate_parallel_tasks` runs its tasks through `src/hachi/tools/_parallel_delegation.py`, three at a time.
+It keeps an eye on the time itself, so it asks for more than the 120 seconds that a tool call normally gets, with `take_time` from `_tool_time.py`.
+It gets at most what the turn has left, minus some time for the model to use the results.
+A task that runs out of time is given up through its `DelegationTerms`: its sub-agent finishes the model call that is under way, so that its cost is counted, and then starts no other call and no tool.
+A tool that is already running isn't interrupted.
 
 `RoleResolver` looks up role files in order:
 
@@ -135,16 +182,39 @@ The TUI and gateway consume these via `RuntimeReadModels`, so there is no direct
 
 FastAPI control plane exposing:
 
-- `POST /sessions`: create a session (lazy-boots the agent)
-- `POST /sessions/{id}/messages`: send a message; returns JSON
+- `POST /sessions`: create a session (lazy-boots the agent).
+  While the gateway stops, it answers this and every new message with a 503, `service_unavailable`, and starts nothing.
+- `POST /sessions/{id}/messages`: send a message; returns JSON.
+  After a restart, the owner's first message to a saved session starts its agent again.
+  `outcome` says how the turn ended, and `notice` says why when there is no answer from the model.
+  Show `notice` instead of `response` when it is there.
+  The `session.chat.completed` event has both fields too.
+  Send an `Idempotency-Key` with each message: a repeated request then gets the first one's answer instead of a second turn.
 - `GET  /sessions/{id}/events`: JSON snapshot of past events (paginated via `after`/`limit`)
-- `GET  /sessions/{id}/stream`: SSE event stream (the real live-update channel; auto-reconnects)
+- `GET  /sessions/{id}/stream`: SSE event stream (the real live-update channel; auto-reconnects).
+  Each event has the `turn_id` of the turn that ran when it happened, and so do saved messages and the answer to `POST /messages`.
+  A turn starts with `session.chat.started`, whose `request_id` is the sender's `Idempotency-Key` and whose `user_input` is the message.
+  It ends with one `session.chat.completed` or `session.chat.failed`, whose `error` is the message that the sender gets.
+  All three say what the session has used by then, in `total_tokens` and `estimated_cost_usd`, so the difference is what the turn used.
+  Give each event to the message of its turn, not to the message on the screen.
+  A turn goes on when its readers leave, so a client can come back to it.
+  The events of the running turn are kept until it ends, up to 20,000, so a client that comes back gets the answer from its start.
+  A settings change starts a new agent for each session, which goes on in the same event log.
+  The turn that runs ends in the old agent.
+  A failed turn isn't saved: the history has it only until another turn is saved or the gateway stops.
 - `GET  /health`: liveness probe
-- `POST /v1/chat/completions`: OpenAI-compat facade
+- `POST /v1/chat/completions`: chat completions for OpenAI clients.
+  Each request gets a session and an agent of its own for one turn, which starts from the messages that the client sent.
+  Nothing of it is saved except its cost in the daily spending.
+  `openai_messages.py` reads the conversation, `openai_turn.py` runs the turn, and `openai_errors.py` writes the errors in OpenAI's format.
 
 Start standalone: `uv run hachi gateway --host 127.0.0.1 --port 8787 --runtime`
 
 ## Frontend contract
+
+The chat follows one stream for the open conversation.
+In `frontend/src/lib/data/domains/`, `chatConversation.ts` reads the history and then follows the stream (`chatStream.ts`), and `chatTranscript.ts` turns the events into messages without side effects.
+`chat.ts` sends messages and passes the results to the store.
 
 The `frontend/` app generates TypeScript API types into `frontend/src/lib/data/schema.d.ts` from `openapi/hachi-openapi.json` via `openapi-typescript`.
 After any gateway route change, regenerate both:
@@ -166,7 +236,7 @@ All user data goes through `get_hachi_paths()` (`src/hachi/core/config/_paths.py
 |-----------|---------|
 | `config_dir` | `settings.toml`, `device-permissions.og`, `brain.og` |
 | `data_dir`   | `skills/` (user skill library) |
-| `state_dir`  | `sessions.db`, `skill_usage.json`, `schedules.json`, `checkpoints/` |
+| `state_dir`  | `sessions.db`, `channels.db`, `skill_usage.json`, `schedules.json`, `schedules-runs.json`, `checkpoints/` |
 | `cache_dir`  | Transient caches |
 
 ## Architecture decisions (ADRs)
@@ -175,22 +245,34 @@ Settled decisions live in [`DECISIONS.md`](../DECISIONS.md), the running log, ne
 A major architectural choice that needs alternatives analysis and a long-lived reference is promoted to a numbered ADR under [`docs/architecture/adr/`](adr/) (`0001…`) and linked from its `DECISIONS.md` entry.
 The two-tier convention, the copy-me template, and the index are in the [ADR README](adr/README.md); `scripts/check_adrs.py` (advisory in the gate) keeps every ADR well-formed and indexed.
 
-## CI pipeline (`.github/workflows/ci.yml`)
+## CI pipeline (`.github/workflows/`)
+
+These jobs run in `ci.yml` on every pull request and every push to `main`:
 
 | Job | What it checks |
 |-----|---------------|
 | `test` | `pytest -q -n auto --maxprocesses=6 --cov`: the full suite on Linux, with the coverage floor from `pyproject.toml` |
-| `security` | `hachi security-audit --fail-on-high` (PRs add `--fail-on-medium`); pip-audit; bandit |
-| `lint` | `ruff check src tests` (blocking); full-tree `mypy` (advisory); `mypy-strict-gate.ini` (blocking on PRs); architecture checks: `import-linter` layering (blocking) + `deptry`/`vulture`/complexity totals (advisory); on PRs, the docstring check and the Python part of `scripts/check_standard.py` (blocking); the writing check (blocking) |
+| `optional-extras` | The tests that skip without an optional extra, with every extra and a browser installed |
+| `sqlite-vec` | The sqlite memory backend's tests on Linux and Windows |
+| `security` | `hachi security-audit --fail-on-high --fail-on-medium`; pip-audit on every package in `uv.lock`, for all extras and platforms (blocking on PRs, a warning on `main`); bandit (high severity blocks) |
+| `lint` | `ruff check src tests` (blocking); full-tree `mypy` (advisory); `mypy-strict-gate.ini` (blocking); architecture checks: `import-linter` layering (blocking) + `deptry`/`vulture`/complexity totals (advisory); on PRs, the docstring check and the Python part of `scripts/check_standard.py` (blocking); the writing check (blocking) |
 | `skill-lint` | `python scripts/lint_skills.py`: 0 errors across shipped `.og` files |
 | `eval` | `hachi eval run`: replays the eval corpus through the real loop; blocks loop regressions |
-| `frontend-contract` | re-export OpenAPI, `check:api` diff on `schema.d.ts`, frontend `typecheck`, Vitest, Biome formatting; on PRs, the frontend part of `scripts/check_standard.py` |
+| `frontend-contract` | `npm audit` on the packages the web UI ships (blocking on PRs, a warning on `main`); re-export OpenAPI, `check:api` diff on `schema.d.ts`, frontend `typecheck`, Vitest, Biome formatting; on PRs, the frontend part of `scripts/check_standard.py` |
+| `installed-package` | Install the wheel with the newest dependencies it allows and hold a conversation (not in the gate) |
 | `docker-smoke` | `docker compose config` + build the backend & frontend images |
 | `quality-gate` | Stable aggregate check that fails unless every CI quality job succeeds |
 
+Two more workflows report separately, so what they depend on can't change the result of `ci.yml`:
+
+- `macos.yml` runs the sqlite memory backend's tests on macOS.
+  GitHub cancels the job when it has no macOS machine free.
+  Its `macOS result` check then passes with the warning "Not tested on macOS", and it fails when the tests fail or stop halfway.
+- `qa-dashboard.yml` publishes the test report after `ci.yml` passes on `main` ([QA dashboard](../qa-dashboard.md)).
+
 Protect `main` with required pull requests, code-owner approval, and these status checks:
-`CI / Required quality gate` and `Pull request / Title, description, issue, and commits`.
-The aggregate check includes the full test suite, security, lint and type checks, skill lint, eval, frontend contract, and Docker smoke build.
+`Required quality gate`, `macOS result`, and `Title, description, issue, and commits`.
+The aggregate check includes every job in the table above.
 Keep the branch current with `main` before merging so the checks cover the latest base.
 
 `scripts/preflight.py` runs these same checks locally in one command.

@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+from functools import partial
+from typing import TYPE_CHECKING
+
 import typer
 from rich.console import Console
+from rich.markup import escape
+
+from hachi.cli.commands._refused_saves import explaining_refused_saves
+from hachi.cli.stop_signals import ignore_repeats, stop_as_with_ctrl_c
+
+if TYPE_CHECKING:
+    from hachi.channels import InboundMessage
 
 console = Console()
 
@@ -24,6 +34,21 @@ def _prompt_allowlist() -> list[str]:
             typer.prompt("Allowed chat ids", default="", show_default=False)
         )
     return allowlist
+
+
+def _show(message: InboundMessage) -> None:
+    """Print who wrote what. The name and the text are the sender's, so they are escaped."""
+    console.print(
+        f"[cyan]{escape(message.sender_name or message.sender_id)}[/cyan] "
+        f"[dim](id {escape(message.sender_id)})[/dim]: "
+        f"{escape(message.text) if message.text else '[dim](not a text message)[/dim]'}"
+    )
+
+
+def _whatsapp_numbers(allow: str) -> set[str]:
+    """Return the allowed numbers with and without a plus sign: Twilio sends it, Meta doesn't."""
+    numbers = {entry.strip().lstrip("+") for entry in allow.split(",")} - {""}
+    return numbers | {f"+{number}" for number in numbers}
 
 
 @channel_app.command("telegram")
@@ -47,7 +72,7 @@ def channel_telegram(
     deployment and no public URL. Run ``--setup`` once to store your bot token
     in the OS credential vault and pick who's allowed to talk to it.
     """
-    from hachi.channels import CHANNELS, ChannelRouter, InboundMessage, run_polling
+    from hachi.channels import CHANNELS, ChannelRouter, ChannelTurns, run_polling
     from hachi.channels.runner import GatewaySessionRunner
     from hachi.channels.telegram_setup import (
         load_allowlist,
@@ -57,6 +82,7 @@ def channel_telegram(
         save_allowlist,
         save_token,
     )
+    from hachi.integrations.messaging.inbox import MessageInbox
 
     if setup:
         console.print(
@@ -72,7 +98,8 @@ def channel_telegram(
                 "[yellow]Warning:[/yellow] that doesn't look like a bot token "
                 "(expected '<digits>:<letters>'). Saving it anyway."
             )
-        save_token(entered)
+        with explaining_refused_saves(console):
+            save_token(entered)
         token = entered
 
         console.print(
@@ -109,7 +136,8 @@ def channel_telegram(
     try:
         from hachi.core.config import OnboardingService
 
-        if OnboardingService().needs_setup():
+        service = OnboardingService()
+        if service.needs_setup() or service.needs_provider_key():
             console.print(
                 "[yellow]Note:[/yellow] no working LLM provider is configured yet. "
                 "Run [cyan]hachi quickstart[/cyan] first, or messages will error."
@@ -122,23 +150,22 @@ def channel_telegram(
     router = ChannelRouter(runner, allowlist=allowlist or None)
     console.print("[green]Telegram bot running.[/green] Press Ctrl+C to stop.")
 
-    def show(inbound: InboundMessage) -> None:
-        console.print(
-            f"[cyan]{inbound.sender_name or inbound.sender_id}[/cyan] "
-            f"[dim](id {inbound.sender_id})[/dim]: {inbound.text}"
-        )
-
     def report(stage: str, error: Exception) -> None:
-        if stage == "dispatch":
-            console.print(f"[yellow]dispatch error:[/yellow] {error}")
-        else:
-            console.print(f"[yellow]poll error (retrying):[/yellow] {error}")
+        problem = "dispatch error:" if stage == "dispatch" else "poll error (retrying):"
+        console.print(f"[yellow]{problem}[/yellow] {escape(str(error))}")
 
+    # The digits before the colon are the bot's public id. Telegram numbers updates per bot.
+    inbox = MessageInbox(f"telegram:{token.partition(':')[0]}")
+    turns = ChannelTurns(adapter, router, inbox, on_error=partial(report, "dispatch"))
     try:
-        run_polling(adapter, router, interval=poll_interval, on_message=show, on_error=report)
+        stop_as_with_ctrl_c()
+        turns.start()
+        run_polling(adapter, turns, interval=poll_interval, on_message=_show, on_error=report)
     except KeyboardInterrupt:
         console.print("\n[dim]Stopping Telegram bot...[/dim]")
     finally:
+        ignore_repeats()
+        turns.stop(runner.interrupt)
         runner.shutdown()
 
 
@@ -164,35 +191,37 @@ def channel_whatsapp(
     ),
 ) -> None:
     """Run a WhatsApp webhook receiver that relays inbound messages to Hachi."""
-    from hachi.channels import CHANNELS, ChannelRouter, InboundMessage
+    from hachi.channels import CHANNELS, ChannelRouter, ChannelTurns
     from hachi.channels.runner import GatewaySessionRunner
     from hachi.channels.whatsapp import WhatsAppWebhookServer
     from hachi.core.config import read_env
+    from hachi.integrations.messaging.inbox import MessageInbox
 
     app_secret = read_env("META_WHATSAPP_APP_SECRET") or ""
     twilio_auth_token = read_env("TWILIO_AUTH_TOKEN") or ""
     webhook_url = (read_env("WHATSAPP_WEBHOOK_URL") or "").strip()
 
-    allowlist = {a.strip() for a in allow.split(",") if a.strip()} if allow else set()
+    allowlist = _whatsapp_numbers(allow or "")
     runner = GatewaySessionRunner()
     router = ChannelRouter(runner, allowlist=list(allowlist) if allowlist else None)
     adapter = CHANNELS["whatsapp"].adapter()
 
-    def dispatch(msg: InboundMessage) -> None:
-        console.print(
-            f"[cyan]{getattr(msg, 'sender_name', None) or getattr(msg, 'sender_id', '?')}[/cyan]:"
-            f" {getattr(msg, 'text', '')}"
-        )
-        try:
-            adapter.send(router.dispatch(msg))
-        except Exception as exc:
-            console.print(f"[red]WhatsApp reply failed:[/red] {exc}")
+    def report(error: Exception) -> None:
+        console.print(f"[red]WhatsApp reply failed:[/red] {escape(str(error))}")
+
+    number = read_env("META_WHATSAPP_PHONE_ID") or read_env("TWILIO_WHATSAPP_FROM") or ""
+    turns = ChannelTurns(adapter, router, MessageInbox(f"whatsapp:{number}"), on_error=report)
+
+    def receive(message: InboundMessage) -> None:
+        _show(message)
+        if reply := turns.dispatch(message):
+            adapter.send(reply)
 
     server = WhatsAppWebhookServer(
         host=host,
         port=port,
         verify_token=verify_token or "",
-        dispatcher=dispatch,
+        dispatcher=receive,
         allowed_senders=allowlist,
     )
     server.app_secret = app_secret
@@ -216,9 +245,13 @@ def channel_whatsapp(
             "inbound messages will be dropped until allowed E.164 numbers are configured."
         )
     try:
+        stop_as_with_ctrl_c()
+        turns.start()
         server.serve_forever()
     except KeyboardInterrupt:
         console.print("\n[dim]Stopping WhatsApp webhook server...[/dim]")
     finally:
+        ignore_repeats()
         server.server_close()
+        turns.stop(runner.interrupt)
         runner.shutdown()

@@ -25,10 +25,13 @@ from hachi.cli.wizard._context import _SetupInputs
 from hachi.cli.wizard._guided import _ask_next_action
 from hachi.cli.wizard._secret import read_secret
 from hachi.core.config import (
+    DEFAULT_MODEL,
     HachiPaths,
     MemorySettings,
     OnboardingService,
     ProviderProbeResult,
+    ResolvedConfig,
+    default_model_for,
     load_effective_config,
 )
 
@@ -222,21 +225,20 @@ def test_windows_arrow_menu_reads_console_keys_and_selects_option(
 
 def test_normalize_base_url_accepts_http_and_bare_hosts() -> None:
     assert (
-        wizard_providers._normalize_base_url("http://127.0.0.1:1234/v1")
+        wizard_providers.normalize_base_url("http://127.0.0.1:1234/v1")
         == "http://127.0.0.1:1234/v1"
     )
     assert (
-        wizard_providers._normalize_base_url("https://llm.internal/v1/")
-        == "https://llm.internal/v1"
+        wizard_providers.normalize_base_url("https://llm.internal/v1/") == "https://llm.internal/v1"
     )
     # A bare host:port is what people paste; default it to http for local use.
-    assert wizard_providers._normalize_base_url("127.0.0.1:11434/v1") == "http://127.0.0.1:11434/v1"
+    assert wizard_providers.normalize_base_url("127.0.0.1:11434/v1") == "http://127.0.0.1:11434/v1"
 
 
 @pytest.mark.parametrize("bad", ["file:///etc/passwd", "ftp://example.com/v1", "gopher://x", ""])
 def test_normalize_base_url_rejects_non_http_schemes(bad: str) -> None:
     with pytest.raises(ValueError):
-        wizard_providers._normalize_base_url(bad)
+        wizard_providers.normalize_base_url(bad)
 
 
 def test_custom_provider_entry_is_in_step_one() -> None:
@@ -496,7 +498,7 @@ def test_run_guided_setup_interactive_pastes_key_probes_and_saves_cap(
             message="Connected to gemini (120ms).",
             status_code=200,
             latency_ms=120,
-            models=["gemini-2.0-flash"],
+            models=[default_model_for("gemini")],
         )
 
     result = run_guided_setup(
@@ -731,6 +733,7 @@ def test_cli_doctor_fix_triggers_wizard_when_setup_needed(
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        limits=ResolvedConfig().limits,
     )
 
     class FakeService:
@@ -1058,6 +1061,42 @@ def test_the_wizard_confirms_a_received_key_and_where_it_went(
     assert result.key_storage == "keyring"
 
 
+@pytest.mark.parametrize(
+    ("offered", "expected"),
+    [
+        (["claude-next-1", "claude-next-2"], "claude-next-2"),  # The model is gone.
+        ([f"{DEFAULT_MODEL}-20991231", "claude-next-1"], DEFAULT_MODEL),  # Under a dated name.
+        ([], DEFAULT_MODEL),  # The provider names no models.
+    ],
+)
+def test_setup_asks_for_a_model_that_the_provider_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offered: list[str], expected: str
+) -> None:
+    """BB-478: setup saved a model that its provider had shut down."""
+    console, _out = _console()
+    _memory_secret_store(monkeypatch, {})
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    answers = {"Model id": "claude-next-2", "Paste": "sk-ant-key"}
+
+    def _ask(prompt: str = "", *_a: object, **_kw: object) -> str:
+        return next((answer for start, answer in answers.items() if start in str(prompt)), "")
+
+    monkeypatch.setattr("rich.prompt.Prompt.ask", _ask)
+
+    result = run_guided_setup(
+        console=console,
+        paths=_paths(tmp_path),
+        provider="anthropic",
+        tier="guided",
+        probe_fn=lambda **_kw: ProviderProbeResult(
+            ok=True, status_code=200, message="Connected.", models=offered
+        ),
+        interactive_arrows=False,
+    )
+
+    assert result.model == expected
+
+
 # ── the full-screen flow with arrow keys ────────────────────────────────────
 
 
@@ -1129,6 +1168,27 @@ def test_arrow_setup_can_change_access_and_spending_before_saving(
 
     assert result.permission_tier == "sandbox"
     assert result.next_action == "exit"
+    assert load_effective_config(paths=paths).limits.max_session_cost_usd == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize("typed", ["inf", "nan", "-5"])
+def test_setup_asks_again_for_a_spending_limit_that_limits_nothing(
+    typed: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-1348: these were accepted and left the session without a limit."""
+    paths = _paths(tmp_path)
+    console, _buf = _console()
+    _memory_secret_store(monkeypatch, {"ANTHROPIC_API_KEY": "sk-ant-saved"})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-saved")
+    monkeypatch.setattr("hachi.cli.wizard._guided.find_frontend_dist", lambda: None)
+    answers = iter([typed, "2.50"])
+    monkeypatch.setattr("rich.prompt.Prompt.ask", lambda *_a, **_kw: next(answers))
+    _press(monkeypatch, ["enter", "down", "enter", "up", "enter", "down", "down", "enter"])
+
+    run_guided_setup(
+        console=console, paths=paths, probe_fn=_accepting_probe, interactive_arrows=True
+    )
+
     assert load_effective_config(paths=paths).limits.max_session_cost_usd == pytest.approx(2.5)
 
 

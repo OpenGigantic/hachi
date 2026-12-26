@@ -8,6 +8,7 @@ import pytest
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
 from hachi.core.events import RuntimeEvent, RuntimeReadModelStore
 from hachi.gateway.control_plane import GatewayProtocolError
+from tests.settings_edits import edits
 
 
 class _FakeConfig:
@@ -31,9 +32,7 @@ def test_update_memory_rejects_non_boolean_values(monkeypatch) -> None:
     cfg = _FakeConfig()
 
     monkeypatch.setattr("hachi.cli.gateway_runtime._config.load_effective_config", lambda: cfg)
-    monkeypatch.setattr(
-        "hachi.cli.gateway_runtime._config.write_global_config", lambda _config: None
-    )
+    monkeypatch.setattr("hachi.cli.gateway_runtime._config.edit_saved_settings", edits(cfg))
 
     with pytest.raises(GatewayProtocolError, match="must be a boolean"):
         runtime.update_memory({"memory": {"enable_session_history": "false"}})
@@ -44,9 +43,7 @@ def test_update_memory_accepts_boolean_values(monkeypatch) -> None:
     cfg = _FakeConfig()
 
     monkeypatch.setattr("hachi.cli.gateway_runtime._config.load_effective_config", lambda: cfg)
-    monkeypatch.setattr(
-        "hachi.cli.gateway_runtime._config.write_global_config", lambda _config: None
-    )
+    monkeypatch.setattr("hachi.cli.gateway_runtime._config.edit_saved_settings", edits(cfg))
 
     result = runtime.update_memory(
         {"memory": {"enable_session_history": False, "enable_semantic_memory": False}}

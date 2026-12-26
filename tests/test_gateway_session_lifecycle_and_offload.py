@@ -180,6 +180,16 @@ class TestInFlightIdempotencyAndAsyncOffload:
     def test_async_routes_offload_control_plane_calls_off_event_loop(self) -> None:
         recorded_threads: dict[str, int] = {}
 
+        spent_today = {
+            "spent_usd": 0.0,
+            "daily_cap_usd": None,
+            "task_cap_usd": None,
+            "date": "2026-01-01",
+            "caps": {},
+            "cap_variables": {},
+            "caps_notice": None,
+        }
+
         def _record(name: str, result: Any) -> Any:
             recorded_threads[name] = threading.get_ident()
             return result
@@ -188,7 +198,7 @@ class TestInFlightIdempotencyAndAsyncOffload:
             get_memory=lambda: _record("memory", {"groups": {}}),
             get_memory_recall=lambda query, top_k: _record("recall", {"query": query, "hits": []}),
             get_spend=lambda session_id=None: _record("spend", {"turns": []}),
-            get_spend_daily=lambda: _record("spend_daily", {"today_usd": 0.0}),
+            get_spend_daily=lambda: _record("spend_daily", spent_today),
             get_capabilities=lambda: _record("capabilities", []),
             list_models=lambda: _record("models", [{"id": "claude-haiku-4-5"}]),
         )

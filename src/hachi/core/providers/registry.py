@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from hachi.core.config import read_env
+from hachi.core.config import ResolvedConfig, read_env
 from hachi.core.llm import Capability
 from hachi.core.providers.base import (
     AIProvider,
@@ -160,7 +160,7 @@ class ProviderRegistry:
             }
         )
 
-        def _register_provider_config(pcfg: Any) -> None:
+        def _register_provider_config(pcfg: Any, setting: str = "provider") -> None:
             """Register one ProviderSettings (or dict-like) entry."""
             if isinstance(pcfg, dict):
                 kind = str(pcfg.get("kind", "anthropic")).lower()
@@ -177,12 +177,15 @@ class ProviderRegistry:
                         if val is not None:
                             cfg_dict[attr] = val
 
+            # The first provider of a kind is registered under the kind's name. A later one
+            # gets its own name, or it would take over the first one's chats (BB-1366).
+            name = setting if reg.get_by_name(kind) else kind
             if kind == "anthropic":
-                reg.register(AnthropicProvider(provider_config=cfg_dict, secret_store=secret_store))
+                reg.register(AnthropicProvider(cfg_dict, secret_store, name))
             elif kind in _OPENAI_COMPAT_KINDS:
                 reg.register(
                     OpenAICompatProvider(
-                        kind=kind, provider_config=cfg_dict, secret_store=secret_store
+                        kind=kind, provider_config=cfg_dict, secret_store=secret_store, name=name
                     )
                 )
             else:
@@ -206,7 +209,7 @@ class ProviderRegistry:
 
         for _name, pcfg in additional.items():
             try:
-                _register_provider_config(pcfg)
+                _register_provider_config(pcfg, f"providers.{_name}")
             except Exception:
                 logger.warning(
                     "ProviderRegistry.from_config: failed to register provider %r",
@@ -222,7 +225,11 @@ class ProviderRegistry:
 
             _retry = RetryPolicy.from_config(config)
             _voice_cfg = getattr(config, "voice", None)
-            _speech = OpenAICompatibleSpeechProvider.from_config(_voice_cfg, retry_policy=_retry)
+            _speech = OpenAICompatibleSpeechProvider.from_config(
+                _voice_cfg,
+                retry_policy=_retry,
+                config=config if isinstance(config, ResolvedConfig) else None,
+            )
             if _speech.capabilities():
                 reg.register(_speech)
                 logger.debug(

@@ -15,7 +15,9 @@ from hachi.core.config._paths import (
     ensure_directories,
     get_hachi_paths,
 )
-from hachi.core.config._settings import ResolvedConfig, default_config
+from hachi.core.config._settings import DEFAULT_MODEL, ResolvedConfig, default_config
+from hachi.core.config._settings_problems import find_unknown_keys, load_settings
+from hachi.core.storage import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -87,16 +89,6 @@ def set_env_default(name: str, value: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Known top-level keys in ResolvedConfig (read from model fields, not hard-coded)
-# ---------------------------------------------------------------------------
-
-
-def _known_config_keys() -> frozenset[str]:
-    """Return the set of top-level key names declared on ResolvedConfig."""
-    return frozenset(ResolvedConfig.model_fields.keys())
-
-
-# ---------------------------------------------------------------------------
 # File-permission safety check
 # ---------------------------------------------------------------------------
 
@@ -137,22 +129,24 @@ def _check_file_permissions(path: Path, *, strict: bool = False) -> None:
 def _warn_unknown_keys(parsed: dict[str, Any], path: Path, *, strict: bool = False) -> None:
     """Compare *parsed* TOML against known ResolvedConfig fields and warn/raise on unknowns.
 
-    Only top-level keys are checked. Sub-section extra keys are silently
-    ignored by Pydantic's ``extra="ignore"`` setting on each nested model.
+    Keys inside a section are checked too, because a misspelled spending cap would
+    otherwise be dropped without a word (BB-1357).
 
     Args:
         parsed: The raw TOML dict just loaded from *path*.
         path: The file path (for error messages only).
         strict: When ``True``, raise :class:`ValueError` listing all unknown keys.
     """
-    known = _known_config_keys()
-    unknown = sorted(set(parsed.keys()) - known)
-    if not unknown:
+    problems = find_unknown_keys(parsed)
+    if not problems:
         return
+    in_sections = [problem for problem in problems if "." in problem.key]
+    kinds = ["top-level key(s)"] if len(in_sections) < len(problems) else []
+    kinds += ["key(s) inside a section"] if in_sections else []
     msg = (
-        f"settings file {path} contains unknown top-level key(s): "
-        f"{', '.join(unknown)}. "
-        "These keys are ignored. Check for typos or consult settings.example.toml."
+        f"settings file {path} contains unknown {' and '.join(kinds)}. Hachi ignores them.\n"
+        + "\n".join(f"  {problem.key}: {problem.suggestion}" for problem in problems)
+        + "\nRun hachi config-validate to check the file."
     )
     if strict:
         raise ValueError(msg)
@@ -182,7 +176,7 @@ def _read_toml(
         primary: When ``True``, a malformed file emits a louder, actionable
             error message (the user's session will run on defaults, so they need
             to know). Secondary/project files get the quieter path.
-        strict: When ``True``, raise on malformed TOML or unknown top-level keys
+        strict: When ``True``, raise on malformed TOML or unknown keys
             (can also be triggered by ``HACHI_CONFIG_STRICT=1``).
 
     Returns:
@@ -270,7 +264,7 @@ def _env_overrides(
             if explicit_model:
                 provider_payload["model"] = explicit_model
             elif not (has_openai or has_ollama) and base_kind != "anthropic":
-                provider_payload["model"] = "claude-haiku-4-5"
+                provider_payload["model"] = DEFAULT_MODEL
             result = _deep_merge(result, {"provider": provider_payload})
 
         if has_openai:
@@ -284,7 +278,7 @@ def _env_overrides(
             if explicit_model:
                 provider_payload["model"] = explicit_model
             elif not has_ollama and base_kind != "openai-compatible":
-                provider_payload["model"] = "gpt-4o-mini"
+                provider_payload["model"] = "gpt-6-luna"
             result = _deep_merge(result, {"provider": provider_payload})
 
         if has_ollama:
@@ -312,6 +306,18 @@ def _env_overrides(
     return result
 
 
+def detect_provider() -> dict[str, Any]:
+    """Return the provider that the environment names, for a user who saved none.
+
+    ``HACHI_MODEL`` is left out, because it is meant for one run. It changes only the
+    model of Anthropic, so a missing model is Hachi's default.
+    """
+    detected: dict[str, Any] = _env_overrides(None).get("provider", {})
+    if detected.get("kind") == "anthropic":
+        detected.pop("model", None)
+    return detected
+
+
 def _project_config(project_dir: Path | None, *, strict: bool = False) -> dict[str, Any]:
     if not project_dir:
         return {}
@@ -328,15 +334,19 @@ def load_effective_config(
     """Build the merged :class:`ResolvedConfig` from all config sources.
 
     Sources (lowest → highest precedence):
-        built-in defaults → global settings.toml → project .hachi/settings.toml
-        → environment variables / .env → cli_overrides.
+        built-in defaults → the user's settings.toml → environment variables / .env
+        → cli_overrides.
 
     Args:
-        project_dir: Optional project root; enables per-project config.
+        project_dir: A project whose ``.hachi/settings.toml`` goes before the user's file.
+            No command passes one, so that file has no effect (BB-608).
         cli_overrides: Ad-hoc overrides from CLI flags (highest precedence).
         paths: Override the resolved :class:`HachiPaths` (useful in tests).
         strict: When ``True`` (or ``HACHI_CONFIG_STRICT=1``), raise on unknown
             keys or world-writable settings file instead of logging a warning.
+
+    Raises:
+        SettingsFileError: A source holds a value that Hachi can't use.
     """
     strict = strict or bool(os.environ.get("HACHI_CONFIG_STRICT"))
     paths = paths or get_hachi_paths()
@@ -359,17 +369,27 @@ def load_effective_config(
     )
     cli = cli_overrides or {}
 
+    layers = {
+        str(paths.global_config_toml): global_config,
+        str((project_dir or Path()) / ".hachi" / "settings.toml"): project,
+        "The environment": env,
+        "The command's options": cli,
+    }
     merged = defaults
-    for layer in (global_config, project, env, cli):
+    for layer in layers.values():
         merged = _deep_merge(merged, layer)
 
-    return ResolvedConfig.model_validate(merged)
+    return load_settings(merged, layers)
 
 
 def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None) -> Path:
-    """Write the settings to the user's global settings file, keeping its comments.
+    """Write the settings to the user's global settings file.
 
-    Empty provider, channel, and limit tables are left out. The write is atomic.
+    A table that is written again loses its comments, and the keys in it that Hachi doesn't
+    know. A comment at the top of the file and tables that Hachi doesn't know stay.
+    Empty provider, channel, and limit tables are left out, and so is a provider that was
+    never set. The write is atomic. To change saved settings, use ``edit_saved_settings``,
+    which also keeps what others save at the same time.
 
     Args:
         config: The settings to write.
@@ -388,14 +408,27 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
         doc.add(tomlkit.comment("Hachi user settings"))
 
     payload = config.model_dump(mode="python", exclude_none=True)
+    _keep_saved_tier(payload["permissions"], doc)
+    # A default in the file would pass for a provider the user chose (BB-1347).
+    is_provider_set = "provider" in config.model_fields_set or config.provider.model_fields_set
+    if not is_provider_set and "provider" not in doc:
+        payload.pop("provider")
+    elif "kind" not in config.provider.model_fields_set:
+        # Without a kind in the file, the environment names the provider (BB-653).
+        del payload["provider"]["kind"]
     # Don't write an empty providers table: it's the default and would clutter the file.
+    # Drop the saved table too, or the last provider could never be removed (BB-575).
     if not payload.get("providers"):
         payload.pop("providers", None)
+        doc.pop("providers", None)
     # Same for channels: only persist once a channel actually has configuration
     # (e.g. a Telegram allowlist), otherwise it just adds an empty table.
     channels = payload.get("channels") or {}
-    if not channels.get("telegram", {}).get("allowlist"):
+    if not channels.get("telegram", {}).get("allowlist") and "channels" not in doc:
         payload.pop("channels", None)
+    # A default model in the file would count more than HACHI_STT_MODEL (BB-624).
+    if config.voice is not None:
+        payload["voice"] = config.voice.model_dump(exclude_none=True, exclude_unset=True)
     # Same for limits: only persist once a cap is actually set, else it's an empty table.
     # Drop the saved table too, or the last cap could never be cleared (BB-329).
     if not payload.get("limits"):
@@ -404,10 +437,16 @@ def write_global_config(config: ResolvedConfig, paths: HachiPaths | None = None)
     for key, value in payload.items():
         doc[key] = value
 
-    # Atomic write: serialize to a temp file then os.replace, so a crash mid-write
-    # can't truncate settings.toml (which would silently reset the user's config).
-    target: Path = paths.global_config_toml
-    tmp = target.with_name(f"{target.name}.tmp")
-    tmp.write_text(tomlkit.dumps(doc), encoding="utf-8")
-    os.replace(tmp, target)
-    return target
+    atomic_write_text(paths.global_config_toml, tomlkit.dumps(doc))
+    return paths.global_config_toml
+
+
+def _keep_saved_tier(permissions: dict[str, Any], doc: tomlkit.TOMLDocument) -> None:
+    """Leave out the default tier when the settings file names none.
+
+    Otherwise, saving any other setting would also save a tier that nobody chose, and it
+    would compete with the permissions file (BB-369).
+    """
+    is_named = "tier" in doc.get("permissions", {})
+    if not is_named and permissions["tier"] == ResolvedConfig().permissions.tier:
+        del permissions["tier"]

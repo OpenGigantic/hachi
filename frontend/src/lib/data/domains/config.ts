@@ -11,7 +11,7 @@
 //   permissions.tier unrestricted → safety "open"
 //   provider.kind → provider.name; provider.model → provider.model
 //   key always stays "" (never surface secrets)
-//   allowedFolders / allowedCommands → keep fixtures (no backing field)
+//   permissions.granted → grantedAccess, allowedFolders, allowedCommands
 //   askRules / opTools → keep fixtures (no backing field)
 // ============================================================
 
@@ -19,8 +19,13 @@ import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { dedupe } from '../dedupe';
 import { useStore } from '../../store/store';
+import { adaptSpendCap } from '../spendCap';
+import type { components } from '../schema';
 import { loadDailySpend } from './spend';
-import type { SafetyLevel, Provider, AskRule } from '../types';
+import type { SafetyLevel, Provider, AskRule, GrantedAccess } from '../types';
+
+type FolderAnswer = components['schemas']['AllowedFolderResponse'];
+type CommandAnswer = components['schemas']['AllowedCommandResponse'];
 
 // ---- Local types mirroring the gateway Python dataclasses ----
 
@@ -39,7 +44,11 @@ interface GatewayAskBeforeSettings {
 }
 
 interface GatewayPermissionsSettings {
+  /** The tier in force, which can be stricter than the saved one. */
   tier?: 'sandbox' | 'guided' | 'unrestricted';
+  tier_notice?: string | null;
+  /** What Hachi may use without asking, at the tier in force. */
+  granted?: GrantedAccess;
   ask_before?: GatewayAskBeforeSettings;
 }
 
@@ -126,9 +135,19 @@ function adaptAskRules(raw?: GatewayAskBeforeSettings): AskRule[] {
 function adaptProvider(raw?: GatewayProviderSettings): Provider {
   return {
     name: raw?.kind ?? 'anthropic',
-    model: raw?.model ?? 'claude-haiku-4-5',
+    model: raw?.model ?? 'claude-haiku-5-5',
     key: '', // intentionally blank: never expose secrets to the browser
   };
+}
+
+/** Show the folders and commands that are granted now, if the gateway named them. */
+function showGranted(granted: GrantedAccess | null | undefined): void {
+  if (!granted) return;
+  useStore.getState().hydrate({
+    grantedAccess: granted,
+    allowedFolders: granted.folders,
+    allowedCommands: granted.commands,
+  });
 }
 
 // ---- Loader ----
@@ -139,6 +158,29 @@ function adaptProvider(raw?: GatewayProviderSettings): Provider {
  */
 export async function loadConfig(): Promise<void> {
   return dedupe('config', _loadConfigImpl);
+}
+
+/**
+ * Return the gateway's message when it can't use the settings file, or null for any
+ * other error. It names the file and the key to fix (BB-373).
+ */
+export function settingsRefusal(err: unknown): string | null {
+  const isRefusal = err instanceof Error && 'code' in err && err.code === 'invalid_settings';
+  return isRefusal ? err.message : null;
+}
+
+/**
+ * Say why a change of what Hachi may do failed.
+ *
+ * The gateway also answers with an error when the change is saved but an open chat didn't take
+ * it over (BB-758). So its own words are shown, and the page reads again what is saved.
+ */
+async function reportAccessFailure(err: unknown, otherwise: string): Promise<void> {
+  const code = err instanceof Error && 'code' in err ? err.code : undefined;
+  const isAnswer = typeof code === 'string' && code !== 'network_error';
+  const message = isAnswer && err instanceof Error ? err.message : otherwise;
+  useStore.getState().showToast(message, 'blocked');
+  if (code === 'service_unavailable') await loadConfig();
 }
 
 async function _loadConfigImpl(): Promise<void> {
@@ -165,41 +207,36 @@ async function _loadConfigImpl(): Promise<void> {
     const askRules = adaptAskRules(rawConfig?.permissions?.ask_before);
     const provider = adaptProvider(rawConfig?.provider);
 
-    // Hydrate spend caps from gateway limits. Fall back to current store values
-    // when fields are absent/null so we never overwrite user-edited in-session values.
-    const currentState = useStore.getState();
-    const limitsRaw = rawConfig?.limits;
-    const taskCap =
-      typeof limitsRaw?.per_task_cap_usd === 'number' && limitsRaw.per_task_cap_usd > 0
-        ? limitsRaw.per_task_cap_usd
-        : currentState.taskCap;
-    const dailyCap =
-      typeof limitsRaw?.daily_cap_usd === 'number' && limitsRaw.daily_cap_usd > 0
-        ? limitsRaw.daily_cap_usd
-        : currentState.dailyCap;
-
-    // `budget` is the denominator shown in the governance bar / home / settings
-    // spend readouts. Keep it in lockstep with the persisted daily cap so the
-    // value survives a refresh (previously only `dailyCap` was hydrated, leaving
-    // `budget` at its 5.0 default → "of $5.00" instead of the saved cap).
+    // `budget` is the denominator in the sidebar and in Settings. Keep it in
+    // lockstep with the saved daily cap so the value survives a refresh.
+    const dailyCap = adaptSpendCap(rawConfig?.limits?.daily_cap_usd);
     useStore.getState().hydrate({
       safety,
+      safetyNotice: rawConfig?.permissions?.tier_notice ?? null,
       askRules,
       provider,
-      taskCap,
+      taskCap: adaptSpendCap(rawConfig?.limits?.per_task_cap_usd),
       dailyCap,
       budget: dailyCap,
       configLoaded: true,
+      settingsProblem: null,
     });
+    showGranted(rawConfig?.permissions?.granted);
 
     _hasEverSucceeded = true;
-  } catch {
+  } catch (err) {
+    const refusal = settingsRefusal(err);
+    if (refusal) {
+      useStore.getState().showToast(refusal, 'blocked');
+      useStore.getState().hydrate({ settingsProblem: refusal });
+    }
     if (!_hasEverSucceeded) {
       // First-load failure: reset to safe defaults so we never present
       // the fixture provider/safety config as if it were real gateway data.
       useStore.getState().hydrate({
         safety: 'standard',
-        provider: { name: 'anthropic', model: 'claude-haiku-4-5', key: '' },
+        safetyNotice: "Hachi's settings didn't load, so the safety level in force is unknown.",
+        provider: { name: 'anthropic', model: 'claude-haiku-5-5', key: '' },
         configLoaded: true,
       });
     }
@@ -253,10 +290,14 @@ export async function setSafetyLive(level: SafetyLevel): Promise<void> {
     // Re-read config to confirm the write landed and clear any stale dedupe
     // result from a concurrent loadConfig() that ran before the PUT committed.
     await loadConfig();
-    useStore.getState().showToast('Safety level updated', 'success');
-  } catch {
+    if (useStore.getState().safety === level) {
+      useStore.getState().showToast('Safety level updated', 'success');
+    } else {
+      useStore.getState().showToast('Saved, but a stricter safety level still applies.', 'blocked');
+    }
+  } catch (err) {
     useStore.getState().setSafety(previous);
-    useStore.getState().showToast('Permissions not saved. Check that Hachi is running.', 'blocked');
+    await reportAccessFailure(err, 'Permissions not saved. Check that Hachi is running.');
   }
 }
 
@@ -281,12 +322,10 @@ export async function setAskRuleLive(id: string, on: boolean): Promise<void> {
       permissions: { ask_before: { [id]: on } },
     });
     useStore.getState().showToast(`"${ruleLabel}" updated`, 'success');
-  } catch {
+  } catch (err) {
     // Roll back the optimistic flip, because a silently-failed write must not look saved.
     useStore.getState().hydrate({ askRules: previousRules });
-    useStore
-      .getState()
-      .showToast(`Could not update "${ruleLabel}". Check that Hachi is running.`, 'blocked');
+    await reportAccessFailure(err, `Could not update "${ruleLabel}". Check that Hachi is running.`);
   }
 }
 
@@ -312,22 +351,35 @@ export async function setProviderLive(patch: Partial<Provider>): Promise<void> {
 }
 
 /**
- * Persist the spend caps to the gateway via PUT /config/limits.
+ * Save one spend cap via PUT /config/limits, or clear it when `usd` is null.
  *
- * Unlike the optimistic setters above (which swallow network errors), this
- * PROPAGATES failures: the Settings "Save" button needs to distinguish success
- * from failure to keep the unsaved indicator and show the right toast. Pass a
- * non-positive value (or null) to clear a cap. No-ops in mock mode.
+ * Sends only the cap that changed: the gateway keeps a cap it isn't sent and
+ * clears one it is sent as 0. Shows the new cap at once, then reads back what the
+ * gateway stored. A failed save puts the previous cap back, because a cap that was
+ * never saved protects nobody (BB-1349).
  */
-export async function setLimitsLive(
-  perTaskCapUsd: number | null,
-  dailyCapUsd: number | null,
+export async function setSpendCapLive(
+  cap: 'taskCap' | 'dailyCap',
+  usd: number | null,
 ): Promise<void> {
-  if (USE_MOCKS) return;
-  await apiSend<GatewayConfig>('PUT', '/config/limits', {
-    per_task_cap_usd: perTaskCapUsd,
-    daily_cap_usd: dailyCapUsd,
-  });
+  const store = useStore.getState();
+  const showCap = cap === 'taskCap' ? store.setTaskCap : store.setDailyCap;
+  const previous = store[cap];
+  showCap(usd);
+  if (!USE_MOCKS) {
+    const saved = usd ?? 0;
+    const body: components['schemas']['LimitsRequest'] =
+      cap === 'taskCap' ? { per_task_cap_usd: saved } : { daily_cap_usd: saved };
+    try {
+      await apiSend('PUT', '/config/limits', body);
+    } catch (err) {
+      showCap(previous);
+      store.showToast(settingsRefusal(err) ?? 'Could not save limits. Try again', 'blocked');
+      return;
+    }
+    await loadDailySpend();
+  }
+  store.showToast('Spend limits saved', 'success');
 }
 
 /**
@@ -357,17 +409,18 @@ export async function validateProvider(
  * In mock mode, delegates directly to the store action (no network call).
  */
 export async function addFolderLive(path: string): Promise<void> {
-  const { addFolderWithPath, showToast } = useStore.getState();
+  const { addFolderWithPath } = useStore.getState();
   if (USE_MOCKS) {
     addFolderWithPath(path);
     return;
   }
   try {
-    await apiSend<unknown>('POST', '/config/permissions/folders', { path });
+    const answer = await apiSend<FolderAnswer>('POST', '/config/permissions/folders', { path });
     addFolderWithPath(path);
+    showGranted(answer?.granted);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Failed to add folder. Try again.';
-    showToast(msg, 'blocked');
+    const message = err instanceof Error ? err.message : 'Failed to add folder. Try again.';
+    await reportAccessFailure(err, message);
   }
 }
 
@@ -377,17 +430,20 @@ export async function addFolderLive(path: string): Promise<void> {
  * In mock mode, delegates directly to the store action (no network call).
  */
 export async function addCommandLive(command: string): Promise<void> {
-  const { addCommandWithText, showToast } = useStore.getState();
+  const { addCommandWithText } = useStore.getState();
   if (USE_MOCKS) {
     addCommandWithText(command);
     return;
   }
   try {
-    await apiSend<unknown>('POST', '/config/permissions/commands', { command });
+    const answer = await apiSend<CommandAnswer>('POST', '/config/permissions/commands', {
+      command,
+    });
     addCommandWithText(command);
+    showGranted(answer?.granted);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Failed to add command. Try again.';
-    showToast(msg, 'blocked');
+    const message = err instanceof Error ? err.message : 'Failed to add command. Try again.';
+    await reportAccessFailure(err, message);
   }
 }
 
@@ -402,10 +458,13 @@ export async function removeFolderLive(path: string): Promise<void> {
     return;
   }
   try {
-    await apiSend<unknown>('DELETE', '/config/permissions/folders', { path });
-    removeFolder(path);
-  } catch {
-    showToast('Could not update permissions. Nothing was changed.', 'blocked');
+    const answer = await apiSend<FolderAnswer>('DELETE', '/config/permissions/folders', { path });
+    // BB-768: the list on the page can be older than the file.
+    if (answer?.modified === false) showToast('That folder was not on the list.', 'blocked');
+    else removeFolder(path);
+    showGranted(answer?.granted);
+  } catch (err: unknown) {
+    await reportAccessFailure(err, 'Could not update permissions. Check that Hachi is running.');
   }
 }
 
@@ -414,16 +473,19 @@ export async function removeFolderLive(path: string): Promise<void> {
  * Only removes from the UI list on 2xx; shows an error toast on failure.
  */
 export async function removeCommandLive(command: string): Promise<void> {
-  const { removeCommand, showToast } = useStore.getState();
+  const { removeCommand } = useStore.getState();
   if (USE_MOCKS) {
     removeCommand(command);
     return;
   }
   try {
-    await apiSend<unknown>('DELETE', '/config/permissions/commands', { command });
+    const answer = await apiSend<CommandAnswer>('DELETE', '/config/permissions/commands', {
+      command,
+    });
     removeCommand(command);
-  } catch {
-    showToast('Could not update permissions. Nothing was changed.', 'blocked');
+    showGranted(answer?.granted);
+  } catch (err: unknown) {
+    await reportAccessFailure(err, 'Could not update permissions. Check that Hachi is running.');
   }
 }
 

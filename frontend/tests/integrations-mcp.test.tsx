@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mcpServers } from '../src/lib/data/fixtures';
+import { integrations, mcpServers } from '../src/lib/data/fixtures';
 import { useStore } from '../src/lib/store/store';
 import { Route } from '../src/routes/integrations';
 
@@ -75,5 +75,17 @@ describe('Integrations: MCP server remove button (BB-287)', () => {
     // The first path of the trash icon in Icon.tsx.
     expect(icon?.innerHTML).toContain('M3 6h18');
     expect(remove.textContent).toBe('');
+  });
+});
+
+describe('Integrations: web search without a provider (BB-451)', () => {
+  it('says that search is not set up, and claims no fallback', async () => {
+    show();
+    const tavily = { ...integrations[0], id: 'tavily', fallback_active: true };
+    act(() => useStore.setState({ integrations: [tavily] }));
+
+    expect((await screen.findByRole('status')).textContent).toBe(
+      "Web search isn't set up. Connect Tavily below so that Hachi can search the web.",
+    );
   });
 });

@@ -17,7 +17,7 @@
 import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
-import type { Run, FailedTask, FinishedTask, Routine } from '../types';
+import type { Run, FailedTask, FinishedTask, Routine, RoutineRun } from '../types';
 import { EMPTY_VALUE } from '../../ui/format';
 
 // ---- Gateway shapes (mirror Python dataclasses / dict exactly) ----
@@ -39,6 +39,13 @@ interface GatewayJobFailure {
   timestamp: string;
 }
 
+interface GatewayScheduleRun {
+  started_at: string;
+  outcome: string;
+  detail: string;
+  cost_usd: number | null;
+}
+
 interface GatewaySchedule {
   schedule_id: string;
   name: string;
@@ -52,6 +59,7 @@ interface GatewaySchedule {
   created_at: string;
   last_run?: string | null;
   next_run?: string | null;
+  runs?: GatewayScheduleRun[]; // Newest first.
 }
 
 interface GatewaySchedulesResponse {
@@ -74,6 +82,7 @@ interface GatewayRunStateView {
   wait_key?: string | null;
   wait_timeout_at?: string | null;
   resume_cursor?: number;
+  detail?: string;
   updated_at: string;
 }
 
@@ -123,7 +132,6 @@ function adaptJob(raw: GatewayJob): Run {
     status,
     progress: status === 'working' ? 0.5 : status === 'done' ? 1.0 : 0,
     spent: 0,
-    budget: 1.0,
     meta: raw.kind,
     when: 'running',
   };
@@ -164,8 +172,11 @@ function humanizeSchedule(raw: GatewaySchedule): string {
               : dow === '1,2,3,4,5'
                 ? 'weekdays'
                 : `day ${dow}`;
+        const zone = raw.timezone === 'utc' ? ' UTC' : '';
         const timeStr =
-          hour !== '*' && min !== '*' ? ` at ${hour.padStart(2, '0')}:${min.padStart(2, '0')}` : '';
+          hour !== '*' && min !== '*'
+            ? ` at ${hour.padStart(2, '0')}:${min.padStart(2, '0')}${zone}`
+            : '';
         return `${dayStr}${timeStr}`;
       }
     }
@@ -212,6 +223,16 @@ function humanizeLastRun(lastRun: string | null | undefined): string | undefined
   }
 }
 
+function adaptScheduleRun(raw: GatewayScheduleRun): RoutineRun {
+  const ok = raw.outcome === 'completed';
+  return {
+    when: humanizeLastRun(raw.started_at) ?? EMPTY_VALUE,
+    cost: raw.cost_usd,
+    ok,
+    problem: ok ? undefined : raw.detail || raw.outcome,
+  };
+}
+
 function adaptSchedule(raw: GatewaySchedule): Routine {
   const numId = _idCounter(raw.schedule_id);
   _scheduleIdMap.set(numId, raw.schedule_id);
@@ -224,6 +245,7 @@ function adaptSchedule(raw: GatewaySchedule): Routine {
     last: humanizeLastRun(raw.last_run),
     cost: 0,
     paused: !raw.enabled,
+    runHistory: raw.runs?.filter((run) => run.outcome !== 'running').map(adaptScheduleRun),
   };
 }
 
@@ -257,10 +279,10 @@ function adaptDurableRun(raw: GatewayRunStateView): Run | null {
     status: uiStatus,
     progress: uiStatus === 'done' ? 1 : uiStatus === 'working' ? 0.5 : 0,
     spent: 0,
-    budget: 1.0,
     meta: `durable/${raw.status}`,
     owner: raw.wait_kind ?? 'runtime',
     when,
+    problem: raw.detail || undefined,
   };
 }
 
@@ -285,7 +307,7 @@ function adaptDurableFailure(raw: GatewayRunStateView): FailedTask | null {
     status: raw.status,
     when,
     cost: 0,
-    error: raw.status === 'cancelled' ? 'Run cancelled' : 'Durable run failed',
+    error: raw.detail || (raw.status === 'cancelled' ? 'Run cancelled' : 'Durable run failed'),
     owner: raw.wait_kind ?? 'runtime',
     waitingOn: raw.wait_key ?? undefined,
   };
@@ -337,13 +359,20 @@ export async function loadWork(): Promise<void> {
       apiGet<GatewayRunsResponse>('/runs', { limit: 100 }),
     ]);
 
-    const runs: Run[] = (rawJobs ?? []).map(adaptJob);
     const failed: FailedTask[] = (rawFailed ?? []).map(adaptJobFailure);
     const routines: Routine[] = (rawSchedules?.schedules ?? []).map(adaptSchedule);
 
     const durableRuns = (rawRuns?.runs ?? [])
       .map(adaptDurableRun)
       .filter((r): r is Run => r !== null);
+    // The gateway names the job of a woken task after its run. If that run has a row of its
+    // own, a row for the job would show the task twice.
+    const wakes = new Set(
+      (rawRuns?.runs ?? [])
+        .filter((r) => adaptDurableRun(r) !== null)
+        .map((r) => `wake:${r.run_id.slice(0, 8)}`),
+    );
+    const runs: Run[] = (rawJobs ?? []).filter((job) => !wakes.has(job.label)).map(adaptJob);
     const durableFailed = (rawRuns?.runs ?? [])
       .map(adaptDurableFailure)
       .filter((r): r is FailedTask => r !== null);

@@ -1,8 +1,8 @@
 # settings.example.toml: Hachi configuration reference
 #
 # Copy to ~/.config/hachi/settings.toml (Linux/macOS) or
-#   %APPDATA%\hachi\settings.toml (Windows) for global settings, OR
-#   <project>/.hachi/settings.toml for project-local overrides.
+#   %APPDATA%\hachi\settings.toml (Windows).
+#   Hachi doesn't read a settings file in a project folder.
 #
 # Never commit the real settings.toml. It may contain API keys and is
 # listed in .gitignore. Commit this example file instead.
@@ -10,6 +10,7 @@
 # Keys marked [SENSITIVE] resolve credentials; treat them like passwords.
 # Keys marked [OPTIONAL] have safe built-in defaults and can be omitted.
 # All sections are optional. Absent sections use the documented defaults.
+# TOML has no null, so a key whose default is null is commented out here.
 
 # ---------------------------------------------------------------------------
 # [meta]: file identity
@@ -30,9 +31,9 @@ imported_from_legacy = false
 #          | "together" | "deepseek" | "ollama"
 kind = "anthropic"
 
-# type: str, default: "claude-haiku-4-5"
+# type: str, default: "claude-haiku-5-5"
 # effect: model id sent to the provider.
-model = "claude-haiku-4-5"
+model = "claude-haiku-5-5"
 
 # type: str | null, default: null
 # effect: base URL for OpenAI-compatible / self-hosted endpoints.
@@ -48,11 +49,16 @@ model = "claude-haiku-4-5"
 
 # type: list[str], default: []
 # effect: when non-empty, only these model ids are accepted via /model or --model.
-# allowed_models = ["claude-haiku-4-5", "claude-sonnet-4-5"]
+# allowed_models = ["claude-haiku-5-5", "claude-sonnet-5-6"]
 
 # type: dict[str, str], default: {}
 # effect: extra HTTP headers forwarded to the provider (e.g. tenant id, gateway auth).
 # [SENSITIVE] headers = { "X-Tenant-Id" = "acme", "Authorization" = "Bearer tok_…" }
+
+# type: bool, default: true
+# effect: asks an OpenAI-compatible server for the token count of a streamed reply.
+#         Spending caps need it. Set it to false only when the server rejects the request.
+# stream_usage = true
 
 # ---------------------------------------------------------------------------
 # [providers.<name>]: named additional providers for multi-model routing
@@ -60,7 +66,7 @@ model = "claude-haiku-4-5"
 # Register extra providers here; reference them in [routing.capabilities].
 # [providers.openai]
 # kind = "openai-compatible"
-# model = "gpt-4.1-mini"
+# model = "gpt-6-luna"
 # api_key_env = "OPENAI_API_KEY"   # [SENSITIVE]
 
 # [providers.ollama]
@@ -98,7 +104,7 @@ temperature = 0.0
 #         null = resolve from the host (/etc/localtime, /etc/timezone, then a
 #         UTC-offset match); an invalid name is ignored and the host is used.
 # env: HACHI_TIMEZONE overrides this value.
-timezone = null                    # e.g. "Asia/Kolkata"
+# timezone = "Asia/Kolkata"
 
 # ---------------------------------------------------------------------------
 # [permissions]: access-control tier
@@ -107,54 +113,69 @@ timezone = null                    # e.g. "Asia/Kolkata"
 # type: str, default: "guided"
 # effect: selects the PermissionGate enforcement level.
 # choices: "sandbox" | "guided" | "unrestricted"
-# "sandbox":      read-only; no shell or write access.
-# "guided":       agent may write inside workspace; shell commands need approval.
+# "sandbox":      read-only; can still search the web and open web addresses.
+# "guided":       changes files in the allowed folders and runs safe commands; asks
+#                 before other folders and commands, deleting a file, or sending an email.
 # "unrestricted": full tool access with no confirmation prompts.
+# device-permissions.og names a tier too, and Hachi uses the stricter one. Set both with
+# `hachi permissions --tier <tier>`.
 tier = "guided"
 
+# These add to what the tier asks about, in every tier. Turning one off allows nothing that
+# the tier asks about or refuses. When nobody can answer, Hachi refuses the action.
 [permissions.ask_before]
 # type: bool, default: true
-# effect: pause before a single task exceeds the per-task cost cap.
+# effect: none yet. A task always stops at its per-task cost cap.
 spend_over_threshold = true
 
 # type: bool, default: true
-# effect: pause before any tool sends data off-machine (network egress).
+# effect: ask before a tool or a command sends data off this machine. Opening a page or
+# searching the web doesn't count.
 network_egress = true
 
 # type: bool, default: true
-# effect: pause before deleting files.
+# effect: ask before a tool or a command deletes files.
 delete_files = true
 
 # ---------------------------------------------------------------------------
 # [limits]: cost and token safety caps (null = no cap)
+# Before each model call, Hachi adds the most the call could use (the prompt plus
+# agent.max_tokens of output) to what is already spent, and refuses the call if the
+# total would cross a cap. A cap smaller than one call refuses every call: with the
+# default agent.max_tokens, a first call can use about 18,000 tokens, which is about
+# $0.01 on claude-haiku-5-5 and $0.27 on claude-opus-4-8. The examples below suit
+# claude-haiku-5-5, so use higher cost caps for a model that costs more.
+# Cost caps need a model with a known price. Use a token cap for any other model.
 # ---------------------------------------------------------------------------
 [limits]
 # type: float | null, default: null
-# effect: rolling calendar-day total spend cap in USD; session is blocked when reached.
-max_daily_cost_usd = null          # e.g. 5.0
+# effect: calendar-day (UTC) total spend cap in USD across all sessions.
+# max_daily_cost_usd = 5.0
 
 # type: float | null, default: null
 # effect: per-session cumulative spend cap in USD.
-max_session_cost_usd = null        # e.g. 1.0
+# max_session_cost_usd = 1.0
 
 # type: float | null, default: null
-# effect: per-turn spend cap in USD; turn is aborted when exceeded.
-max_turn_cost_usd = null           # e.g. 0.10
+# effect: per-turn spend cap in USD, including the turn's sub-agents.
+# max_turn_cost_usd = 0.50
 
 # type: int | null, default: null
 # effect: per-session token limit (input + output combined).
-max_session_tokens = null          # e.g. 200000
+# max_session_tokens = 1000000
 
 # type: int | null, default: null
-# effect: per-turn token limit.
-max_turn_tokens = null             # e.g. 8192
+# effect: per-turn token limit (input + output of every call in the turn). Each call
+#         sends the conversation again, so 200000 is about 10 calls.
+# max_turn_tokens = 200000
 
 # ---------------------------------------------------------------------------
 # [memory]: session and semantic memory backends
 # ---------------------------------------------------------------------------
 [memory]
 # type: bool, default: true
-# effect: persist conversation transcripts in SQLite (sessions.db).
+# effect: none. Hachi always saves conversations in SQLite (sessions.db), because it needs
+#   them to resume a chat, to search, and for the web UI.
 enable_session_history = true
 
 # type: bool, default: true
@@ -190,11 +211,12 @@ stt_model = "whisper-1"
 
 # type: str | null, default: null (falls back to HACHI_STT_BASE_URL env var)
 # effect: base URL for the STT endpoint.
-stt_base_url = null
+# stt_base_url = "https://api.openai.com/v1"
 
 # [SENSITIVE] type: str | null, default: null
-# effect: env var name holding the STT API key.
-stt_api_key_env = "OPENAI_API_KEY"
+# effect: env var name holding the STT API key. Setting it sends your recordings to that server.
+# Without it, speech uses your OpenAI-compatible chat provider, if you have one.
+# stt_api_key_env = "OPENAI_API_KEY"
 
 # type: str, default: "openai"
 # effect: STT provider selector. Currently only "openai" (OpenAI-compat) is supported.
@@ -206,11 +228,12 @@ tts_model = "tts-1"
 
 # type: str | null, default: null
 # effect: base URL for the TTS endpoint.
-tts_base_url = null
+# tts_base_url = "https://api.openai.com/v1"
 
 # [SENSITIVE] type: str | null, default: null
-# effect: env var name holding the TTS API key.
-tts_api_key_env = "OPENAI_API_KEY"
+# effect: env var name holding the TTS API key. Setting it sends the text to that server.
+# Without it, speech uses your OpenAI-compatible chat provider, if you have one.
+# tts_api_key_env = "OPENAI_API_KEY"
 
 # type: str | null, default: null
 # effect: default TTS voice name (e.g. "alloy", "nova", "echo").
@@ -222,11 +245,11 @@ tts_provider = "openai"
 
 # [SENSITIVE] type: str | null, default: null
 # effect: env var holding the ElevenLabs API key (only used when tts_provider = "elevenlabs").
-elevenlabs_api_key_env = null
+# elevenlabs_api_key_env = "ELEVENLABS_API_KEY"
 
 # type: str | null, default: null
 # effect: ElevenLabs voice id (only used when tts_provider = "elevenlabs").
-elevenlabs_voice_id = null
+# elevenlabs_voice_id = "your-voice-id"
 
 # type: str, default: "eleven_turbo_v2_5"
 # effect: ElevenLabs model id. Defaults to the low-latency turbo model; use
@@ -240,7 +263,7 @@ elevenlabs_model = "eleven_turbo_v2_5"
 # type: str | null, default: null
 # effect: provider name. Set to "tavily" to enable web_search / extract_url tools.
 # Requires TAVILY_API_KEY in the environment.
-provider = null                    # e.g. "tavily"
+# provider = "tavily"
 
 # type: int, default: 10
 # effect: maximum outbound search/extract calls per agent turn (0 = unlimited).
@@ -285,9 +308,9 @@ scan_hook = "noop"
 # [routing]: multi-model capability routing
 # ---------------------------------------------------------------------------
 [routing]
-# type: str, default: "claude-haiku-4-5"
+# type: str, default: "claude-haiku-5-5"
 # effect: fallback model id when no capability-specific override matches.
-default_model = "claude-haiku-4-5"
+default_model = "claude-haiku-5-5"
 
 # type: bool, default: false
 # effect: when true, derive smart-default capability routing from the model registry.
@@ -296,9 +319,11 @@ auto = false
 # type: dict[str, list[str]], default: {}
 # effect: ordered candidate model-id lists per capability name.
 # [routing.capabilities]
-# reasoning   = ["claude-sonnet-4-5", "claude-haiku-4-5"]
-# code        = ["claude-sonnet-4-5"]
-# vision      = ["claude-haiku-4-5"]
+# reasoning   = ["claude-sonnet-5-6", "claude-haiku-5-5"]
+# code        = ["claude-sonnet-5-6"]
+# vision      = ["claude-haiku-5-5"]
+# title_generation = ["claude-haiku-5-5"]   # session titles; default: this model on Anthropic, else your [provider] model
+# compaction  = ["claude-haiku-5-5"]   # summaries and memory; same default
 
 # type: list, default: []
 # effect: extra ModelDescriptor dicts to register (highest precedence in the registry).
@@ -314,7 +339,9 @@ max_attempts = 3
 backoff_base_s = 0.5
 
 # type: float, default: 60.0
-# effect: per-attempt timeout in seconds.
+# effect: how long to wait for a model's server to start answering, in seconds.
+# Raise it for a local model that loads slowly. Once an answer has started, Hachi
+# waits up to 10 minutes for the next word.
 timeout_s = 60.0
 
 # type: int, default: 5
@@ -362,7 +389,7 @@ exporter = "console"
 
 # type: str | null, default: null
 # effect: OTLP exporter endpoint URL (falls back to OTEL_EXPORTER_OTLP_ENDPOINT env var).
-endpoint = null
+# endpoint = "http://localhost:4318/v1/traces"
 
 # type: bool, default: false
 # effect: also initialize the Prometheus-compatible metrics facade when tracing is on.
@@ -401,6 +428,23 @@ configured = false
 # effect: enable Slack messaging tools.
 enabled = false
 configured = false
+
+# ---------------------------------------------------------------------------
+# [eval_reports]: scheduled report on failed turns
+# ---------------------------------------------------------------------------
+[eval_reports]
+# type: bool, default: false
+# effect: while the gateway runs, writes a report on failed turns to the state folder,
+#         under eval-reports.
+enabled = false
+
+# type: int, default: 604800 (1 week)
+# effect: seconds between two reports.
+interval_seconds = 604800
+
+# type: int, default: 1000
+# effect: how many recorded turns each report reads at most.
+limit = 1000
 
 # ---------------------------------------------------------------------------
 # [mcp_servers]: Model Context Protocol server registrations

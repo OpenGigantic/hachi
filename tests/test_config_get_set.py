@@ -14,13 +14,16 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
-from hachi.core.config import HachiPaths
+from hachi.core.config import HachiPaths, load_effective_config
 from hachi.core.config._settings import ResolvedConfig, default_config
+from tests.settings_edits import edits
 
 runner = CliRunner()
+pytestmark = pytest.mark.usefixtures("isolated_hachi_home")
 
 _ENV_VARS = (
     "HACHI_MAX_SESSION_COST_USD",
@@ -44,12 +47,23 @@ def _real_cfg() -> ResolvedConfig:
     return cfg
 
 
+class _Settings:
+    @staticmethod
+    def write(cfg: ResolvedConfig) -> None:
+        """Take the settings that a command saves."""
+
+
 def _patch_cfg(cfg: ResolvedConfig | None = None):
-    return patch("hachi.cli.commands.config.load_effective_config", return_value=cfg or _real_cfg())
+    cfg = cfg or _real_cfg()
+    return patch.multiple(
+        "hachi.cli.commands.config",
+        load_effective_config=lambda: cfg,
+        edit_saved_settings=edits(cfg, lambda saved: _Settings.write(saved)),
+    )
 
 
 def _patch_write():
-    return patch("hachi.cli.commands.config.write_global_config")
+    return patch.object(_Settings, "write")
 
 
 def _patch_workspace():
@@ -185,6 +199,25 @@ class TestConfigSet:
         assert result.exit_code == 1
         assert ">= 0" in result.output or "session_cost_cap_usd" in result.output
 
+    @pytest.mark.parametrize("value", ["inf", "-inf", "nan", "1e999", "-0.01"])
+    @pytest.mark.parametrize("key", ["session_cost_cap_usd", "limits.max_session_cost_usd"])
+    def test_a_cap_that_caps_nothing_is_rejected(self, key: str, value: str) -> None:
+        """BB-1348: `inf` and `nan` were saved, and no call can ever cross them."""
+        cfg = _real_cfg()
+        with _patch_cfg(cfg), _patch_write() as write:
+            result = runner.invoke(app, ["config-set", key, "--", value])
+        assert result.exit_code == 1
+        assert key in result.output
+        assert cfg.limits.max_session_cost_usd == 5.0
+        write.assert_not_called()
+
+    def test_zero_turns_the_cost_cap_off(self) -> None:
+        cfg = _real_cfg()
+        with _patch_cfg(cfg), _patch_write():
+            result = runner.invoke(app, ["config-set", "session_cost_cap_usd", "0"])
+        assert result.exit_code == 0, result.output
+        assert not cfg.limits.max_session_cost_usd
+
     def test_set_unknown_key_exits_1(self) -> None:
         cfg = _real_cfg()
         with _patch_cfg(cfg), _patch_write():
@@ -209,6 +242,26 @@ class TestConfigSet:
 
 
 class TestConfigRoundTrip:
+    @pytest.mark.parametrize("saved", ["inf", "nan", "-1.0"])
+    def test_a_settings_file_with_a_cap_that_caps_nothing_still_loads(
+        self, saved: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An earlier version could save these, and they must not lock anyone out."""
+        for var in _ENV_VARS:
+            monkeypatch.delenv(var, raising=False)
+        paths = _tmp_paths(tmp_path)
+        paths.config_dir.mkdir(parents=True)
+        paths.global_config_toml.write_text(
+            f"[limits]\nmax_session_cost_usd = {saved}\n", encoding="utf-8"
+        )
+        with (
+            patch("hachi.cli.commands.config.get_hachi_paths", return_value=paths),
+            patch("hachi.core.config._loader.get_hachi_paths", return_value=paths),
+        ):
+            result = runner.invoke(app, ["config-set", "session_cost_cap_usd", "2.5"])
+            assert result.exit_code == 0, result.output
+            assert load_effective_config(paths=paths).limits.max_session_cost_usd == 2.5
+
     def test_cost_cap_persists_to_limits_section(self, tmp_path: Path, monkeypatch) -> None:
         """A cost cap set via the alias must land in the [limits] section the
         orchestrator actually reads (limits.max_session_cost_usd), so it is enforced."""
