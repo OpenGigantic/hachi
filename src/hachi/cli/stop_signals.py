@@ -38,9 +38,24 @@ def stop_as_with_ctrl_c() -> None:
         _handle(name, _interrupt)
 
 
-def _interrupt(_number: int, _frame: FrameType | None) -> None:
+def _interrupt(_number: int, frame: FrameType | None) -> None:
+    is_ending = _is_ending(frame)
     ignore_repeats()
-    raise KeyboardInterrupt
+    if not is_ending:
+        raise KeyboardInterrupt
+
+
+def _is_ending(frame: FrameType | None) -> bool:
+    """Return whether the signal came just as :func:`ignore_repeats` began.
+
+    A command calls it as the first step of its end. ``KeyboardInterrupt`` would skip the rest,
+    which saves the sessions (BB-1130).
+    """
+    while frame is not None:
+        if frame.f_code is ignore_repeats.__code__:
+            return True
+        frame = frame.f_back
+    return False
 
 
 @dataclass(slots=True)
