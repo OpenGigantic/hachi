@@ -11337,3 +11337,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1130: A signal in the moment in which Hachi began to end skipped the end
+
+- Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.
+- Root cause: A terminal that closes gives a chat the end of its input, and then a signal.
+  If the chat noticed the end of the input first, it called `ignore_repeats` and then saved the session.
+  A signal that came before `ignore_repeats` was through still raised `KeyboardInterrupt`, which skipped the saving.
+- Fix: `_interrupt` raises nothing when the signal comes while `ignore_repeats` runs, because Hachi is ending already.
+- Avoid: In a `finally` block, the first step can be interrupted too, so test a signal at exactly that moment.
+- Locked by: `test_a_signal_that_comes_as_the_end_begins_does_not_cut_it_short` in `tests/integration/test_stop_signals.py`.

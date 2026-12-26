@@ -21,7 +21,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from hachi.cli.stop_signals import stop_as_with_ctrl_c
+from hachi.cli.stop_signals import ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths, save_permission_tier
 from hachi.jobs.scheduler import Scheduler, ScheduleStore
 from tests.integration.gateway_restarts import sql
@@ -568,3 +568,24 @@ def test_a_signal_that_the_caller_ignores_stays_ignored() -> None:
     finally:
         signal.signal(signal.SIGHUP, before[0])
         signal.signal(signal.SIGTERM, before[1])
+
+
+@pytest.mark.parametrize("stop", [*STOPS, signal.SIGINT])
+def test_a_signal_that_comes_as_the_end_begins_does_not_cut_it_short(
+    stop: signal.Signals, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-1130: a chat that noticed first that its terminal had closed ended without a digest."""
+    stop_as_with_ctrl_c()
+
+    def _read_clock_as_the_signal_comes() -> float:
+        monkeypatch.undo()
+        signal.raise_signal(stop)
+        return time.monotonic()
+
+    monkeypatch.setattr(time, "monotonic", _read_clock_as_the_signal_comes)
+    try:
+        ignore_repeats()  # A command calls it first when it ends, and then saves its sessions.
+    except KeyboardInterrupt:
+        pytest.fail("the signal skipped the rest of the end")
+
+    signal.raise_signal(stop)  # Any further signal is a repeat.
