@@ -3077,3 +3077,19 @@ The person who starts Hachi in a project often didn't write its files.
 A list of dangerous variables would always miss some, so the whole file waits for a decision.
 If only the folder counted, `git pull` could bring the redirect after the user trusted the folder.
 The cost is one more command after each edit of the file.
+
+## Start tool servers in a folder of Hachi's own (2026-12-26)
+
+Found.
+A local tool server started in the folder where the user started Hachi.
+`npx` and `python -m` run a program of their current folder before the real one, so a downloaded project could replace a server (BB-1081).
+
+Decided.
+A server starts in `state/tool-servers`, and nothing of the start folder reaches it by itself.
+A server that needs another folder names it with `cwd`, as a full path, in `settings.toml` or in its `.og` file.
+The `add_mcp_server` tool doesn't take a `cwd`, so the agent can't choose one.
+Hachi refuses a program that it finds only by a relative path.
+
+Why.
+Asking at each new folder would repeat a question that few people can answer.
+The cost is that a server with a relative path in its arguments needs the full path or a `cwd` once.
