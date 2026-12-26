@@ -303,6 +303,10 @@ jobs:
       - name: Writing style
         run: uv run python scripts/check_prose.py
 
+      # One entry per number in docs/bug-bank.md (issue #991), the same check pre-commit runs.
+      - name: Bug bank
+        run: uv run python scripts/check_bug_bank.py
+
   skill-lint:
     runs-on: ubuntu-latest
     steps:
