@@ -12,7 +12,11 @@ from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
 
-from hachi.cli.commands._schedule_lookup import describe_next_run, find_schedule_id
+from hachi.cli.commands._schedule_lookup import (
+    describe_next_run,
+    find_schedule_id,
+    on_this_clock,
+)
 from hachi.cli.gateway_runtime import forget_late_writes
 from hachi.cli.stop_signals import PendingStop, finish_first, stop_as_with_ctrl_c
 from hachi.core.config import get_hachi_paths
@@ -67,9 +71,13 @@ def _get_scheduler() -> Scheduler:
 def schedule_add(
     name: str = typer.Argument(..., help="Short name for the schedule."),
     task: str = typer.Argument(..., help="Instruction the agent runs when it fires."),
-    cron: str | None = typer.Option(None, "--cron", help="5-field cron in UTC, as '0 9 * * 1-5'."),
+    cron: str | None = typer.Option(
+        None, "--cron", help="5-field cron, as '0 9 * * 1-5', on this computer's clock."
+    ),
     every: int | None = typer.Option(None, "--every", help="Interval in seconds."),
-    at: str | None = typer.Option(None, "--at", help="One-shot ISO datetime (UTC)."),
+    at: str | None = typer.Option(
+        None, "--at", help="One-shot ISO datetime, on this computer's clock."
+    ),
     deliver_to: str = typer.Option("chat", "--deliver-to", help="chat | webhook | log."),
     webhook_url: str | None = typer.Option(None, "--webhook-url", help="Webhook URL."),
 ) -> None:
@@ -91,7 +99,8 @@ def schedule_add(
             kind=kind,
             cron=cron,
             interval_seconds=every,
-            run_at=at,
+            run_at=on_this_clock(at) if at else at,
+            timezone="local",
             deliver_to=deliver_to,
             webhook_url=webhook_url,
         )
