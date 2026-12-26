@@ -211,8 +211,10 @@ class SessionStore(TranscriptRewindMixin):
         if "idx_msg_session_id" not in indexes:
             self._conn.execute("CREATE INDEX idx_msg_session_id ON messages(session_id, id)")
             self._conn.commit()
-        # When a rewind removed the turn; NULL for turns that stand.
-        apply_migrations(self._conn, "interaction_log", [("rewound_at", "TEXT")])
+        # When a rewind removed the turn, and its user's message; NULL for turns that stand.
+        apply_migrations(
+            self._conn, "interaction_log", [("rewound_at", "TEXT"), ("message_id", "INTEGER")]
+        )
         # NOTE(issue12): no automatic ghost-cleanup runs here. Silently deleting
         # message-less session rows on every DB open is dangerous (it would also
         # remove legacy rows a caller still expects). Cleanup is explicit instead,

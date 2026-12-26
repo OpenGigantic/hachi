@@ -19,6 +19,7 @@ from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
     from hachi.core.memory import MemoryProvider, Profile
+    from hachi.core.runtime.forgetting import Forgotten
 
 console = Console()
 
@@ -207,6 +208,7 @@ def memory_forget(
         found |= {"id": fact_id, "collection": from_}
         if forgotten and (still_saved := {**forgotten.same, **forgotten.left}):
             found["still_saved"] = still_saved
+        found |= _count_unfound(forgotten)
         print(json.dumps(found))
         return
 
@@ -222,11 +224,27 @@ def memory_forget(
         console.print("These facts are still saved. Forget each one that also says it:")
         for name, text in still_saved.items():
             console.print(f"  {escape(f'{name}: {text}')}", soft_wrap=True)
+    _say_unfound(forgotten)
     if forgotten.kept:
         console.print(
             f"Hachi no longer uses the {forgotten.kept} message(s) that say it, but you can"
             " still read them in their conversations."
             " Run `hachi memory erase-forgotten` to see them and erase their text."
+        )
+
+
+def _count_unfound(forgotten: Forgotten | None) -> dict[str, int]:
+    if forgotten is None or not forgotten.unfound:
+        return {}
+    return {"unfound_messages": forgotten.unfound}
+
+
+def _say_unfound(forgotten: Forgotten) -> None:
+    if forgotten.unfound:
+        console.print(
+            f"{forgotten.unfound} message(s) that taught it were edited, and Hachi can't tell"
+            " which entry of the interaction log holds them. Their text stays there until the"
+            " log is cleaned. To remove it now, delete the conversation."
         )
 
 

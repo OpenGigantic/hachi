@@ -11338,6 +11338,23 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1095: Erasing a fact's message left the text that you had edited
+
+- Symptom: You told Hachi something, edited the message, and forgot the fact with its messages.
+  `GET /interactions` still returned the first text and its answer, and `sessions.db` had them.
+  A finished job, a sub-agent's task, and the reason of a waiting task stayed too.
+  So did a later turn that the same edit removed, although its answer repeated the fact.
+- Root cause: A fact names its message by the id in the transcript.
+  An edit deletes that row and keeps the turn in `interaction_log`, which didn't have the id.
+  Forgetting found no message, so it changed nothing and reported that no message kept its text.
+  The search for repeats read only the transcript and its word index.
+- Fix: A rewind notes the message's id on the log row.
+  Forgetting reads an edited message from the log, and erases it like any other.
+  A row without an id is left, and the answer counts it in `unfound_messages`.
+  The search for repeats reads removed turns too, and counts their words when it weighs a fact's words.
+- Avoid: When you remove a row that other data points to, keep the pointer usable on whatever still holds its text.
+  When nothing says which row it was, say so instead of guessing.
+- Locked by: `tests/integration/test_forgetting_edited_messages.py`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.

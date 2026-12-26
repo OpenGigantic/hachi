@@ -11,6 +11,8 @@ import re
 from functools import cache
 from typing import TYPE_CHECKING
 
+from hachi.core.sessions import _edited_messages
+
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Collection, Iterator
@@ -40,14 +42,16 @@ ORDER BY id
 def forget_turn(conn: sqlite3.Connection, session_id: str, message_id: int, *, erase: bool) -> bool:
     """Forget a user's message and its answer, in one transaction, which the caller ends.
 
+    A message that an edit removed has its text only in the log, and is forgotten there.
+
     Args:
         conn: The connection to ``sessions.db``.
-        session_id: The session that must hold the message.
+        session_id: The session that holds the message, or held it before an edit.
         message_id: The user's message.
         erase: Also replace the text of both with :data:`ERASED`.
 
     Returns:
-        Whether the session holds that message.
+        Whether the session holds or held that message.
     """
     if not conn.in_transaction:
         # Another erasure must not change the text between the read and the write, because
@@ -61,7 +65,26 @@ def forget_turn(conn: sqlite3.Connection, session_id: str, message_id: int, *, e
         _erase_messages(conn, session_id, turn)
         _erase_title(conn, session_id, message_id)
         drop_replies(conn, session_id)
-    return bool(turn)
+    return bool(turn) or _forget_edited(conn, session_id, message_id, erase=erase)
+
+
+def _forget_edited(
+    conn: sqlite3.Connection, session_id: str, message_id: int, *, erase: bool
+) -> bool:
+    edited = _edited_messages.read_edited(conn, session_id, message_id)
+    if edited is None:
+        return False
+    conn.execute("INSERT OR IGNORE INTO forgotten_messages VALUES (?)", (message_id,))
+    if erase:
+        conn.execute(  # By its id, because another turn can have the same words.
+            "UPDATE interaction_log SET user_input = ?, agent_output = ?, memory_hits = '[]'"
+            " WHERE session_id = ? AND message_id = ?",
+            (ERASED, ERASED, session_id, message_id),
+        )
+        _merge_indexes(conn)  # The edit left the words in the indexes.
+        _erase_title(conn, session_id, message_id)
+        drop_replies(conn, session_id)
+    return True
 
 
 def read_kept(conn: sqlite3.Connection) -> list[tuple[int, str]]:
@@ -93,9 +116,7 @@ def _erase_messages(
             conn.execute("INSERT INTO turn_text(rowid, content) VALUES (?, ?)", (row_id, ERASED))
             conn.execute("DELETE FROM turn_pieces WHERE rowid = ?", (row_id,))
         conn.execute("UPDATE messages SET content = ? WHERE id = ?", (ERASED, row_id))
-    # Merging drops the words that belonged only to these messages.
-    conn.execute("INSERT INTO turn_text(turn_text) VALUES ('optimize')")
-    conn.execute("INSERT INTO turn_pieces(turn_pieces) VALUES ('optimize')")
+    _merge_indexes(conn)
     conn.execute(
         "UPDATE interaction_log SET user_input = ?, agent_output = ?, memory_hits = '[]'"
         " WHERE session_id = ? AND substr(user_input, 1, ?) = ?",  # Old rows have all of it.
@@ -103,12 +124,18 @@ def _erase_messages(
     )
 
 
+def _merge_indexes(conn: sqlite3.Connection) -> None:
+    # Merging drops the words that belonged only to messages that are gone.
+    conn.execute("INSERT INTO turn_text(turn_text) VALUES ('optimize')")
+    conn.execute("INSERT INTO turn_pieces(turn_pieces) VALUES ('optimize')")
+
+
 def _erase_title(conn: sqlite3.Connection, session_id: str, message_id: int) -> None:
     """Drop the title if this message started the conversation, because it sums it up."""
     conn.execute(
-        "UPDATE sessions SET title = NULL WHERE id = ? AND ? ="
-        " (SELECT min(id) FROM messages WHERE session_id = ? AND role = 'user')",
-        (session_id, message_id, session_id),
+        "UPDATE sessions SET title = NULL WHERE id = ?1 AND ?2 <= coalesce("
+        "(SELECT min(id) FROM messages WHERE session_id = ?1 AND role = 'user'), ?2)",
+        (session_id, message_id),
     )
 
 

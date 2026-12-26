@@ -3055,3 +3055,24 @@ The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (
 Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
+
+## Erase edited messages from the interaction log only when a person asks (2026-12-26)
+
+Found.
+An edit deletes the message from the transcript and keeps its row in `interaction_log`.
+A fact names its message by the id in the transcript, so erasing found nothing, and the first text stayed (BB-1095).
+
+Decided.
+The rows of edited turns stay as a record, as #842 decided.
+A rewind notes on each row the id of the message that it removes (`interaction_log.message_id`).
+Forgetting a fact reaches these rows by that id, and erases their text only when the person asks for that.
+A message with the same text that took the place of an edited one, as after Retry, counts as the same message.
+Rows that were rewound without an id are never matched by guessing.
+Hachi leaves them and says that it couldn't erase them.
+The turns that an edit removed are searched for repeats of the fact by the same rules as those in the transcript.
+A turn that repeats it is hidden, and its text is erased with the forgotten messages.
+A turn that only may repeat it is offered to the assistant, and keeps its text until then.
+
+Why.
+Erasing text that a person asked to erase matters more than the record.
+Matching by time or by likeness can pick the wrong row, and what is erased by mistake can't be brought back.

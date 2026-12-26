@@ -75,7 +75,8 @@ def build_memory_router(
                 of them must be in conversations that the caller may use.
 
         Returns: ``{"ok": true, "kept_messages": 1}``, where the second is how many of those
-        messages still have their text.
+        messages still have their text. ``unfound_messages`` is added if some were edited
+        before Hachi noted which entry of the interaction log holds them.
         """
         caller_hash = require_auth(request)
 

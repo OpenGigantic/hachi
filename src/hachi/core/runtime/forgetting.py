@@ -105,6 +105,8 @@ class Forgotten:
             because only the user knows whether they mean the same.
         possible: Past messages and answers that may say it too and are still used, each with
             the id of the user's message.
+        unfound: How many messages it came from were edited in a way that the log doesn't
+            say which of its entries holds them. Their text stays there.
     """
 
     text: str
@@ -116,6 +118,7 @@ class Forgotten:
     similar: frozenset[str]
     same: Mapping[str, str]
     possible: tuple[tuple[int, Turn], ...] = ()
+    unfound: int = 0
 
 
 def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgotten | None:
@@ -136,6 +139,8 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
         return None
     turns = stores.sessions.turns
     messages = _find_messages(stores.sessions, fact.sources)
+    unfound = _count_unfound(stores.sessions, fact.sources)
+    messages = _with_resent(stores.sessions, messages)
     taught = {turn.id for turn in messages}
     found = {turn.id: turn for text in fact.texts for turn in turns.find_repeats(text)}
     repeats = [found[message_id] for message_id in sorted(found.keys() - taught)]
@@ -161,6 +166,7 @@ def forget_fact(stores: Stores, fact_id: str, *, erase: bool = False) -> Forgott
         similar=frozenset(name for name, text in left.items() if _shares_a_word(text, fact)),
         same=_find_same(stores, fact),
         possible=tuple(turns.find_possible_repeats(fact.texts[0], _MOST_POSSIBLE)),
+        unfound=unfound,
     )
 
 
@@ -391,8 +397,33 @@ def _as_sources(turns: Iterable[Turn]) -> tuple[SourceMessage, ...]:
 
 
 def _find_messages(sessions: SessionStore, sources: Iterable[FactSource]) -> list[Turn]:
-    found = (sessions.turns.find(source.session_id, source.message_id) for source in sources)
+    found = (_find_message(sessions, source) for source in sources)
     return sorted((turn for turn in found if turn is not None), key=lambda turn: turn.id)
+
+
+def _find_message(sessions: SessionStore, source: FactSource) -> Turn | None:
+    """Return the message that a fact names, also if an edit removed it since."""
+    turns, key = sessions.turns, (source.session_id, source.message_id)
+    return turns.find(*key) or turns.find_edited(*key)
+
+
+def _with_resent(sessions: SessionStore, messages: list[Turn]) -> list[Turn]:
+    """Add the messages that are one of these, sent again by an edit or a retry."""
+    found = {turn.id: turn for turn in messages}
+    for message in messages:
+        found |= {turn.id: turn for turn in sessions.turns.find_same_text(message)}
+    return [found[message_id] for message_id in sorted(found)]
+
+
+def _count_unfound(sessions: SessionStore, sources: Iterable[FactSource]) -> int:
+    """Count the messages that a fact names and that may be in the log under no id."""
+    return sum(
+        1
+        for source in sources
+        if source.message_id
+        and _find_message(sessions, source) is None
+        and sessions.turns.has_unnamed_edits(source.session_id)
+    )
 
 
 def _renew_digest(stores: Stores, session_id: str) -> None:

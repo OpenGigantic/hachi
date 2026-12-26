@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from hachi.core.sessions._edited_messages import NOTE_MESSAGE_IDS
+
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Sequence
@@ -60,7 +62,7 @@ class TranscriptRewindMixin:
             session_id: The session.
             first_message_id: The row id of the first turn's user message.
             turn_ids: The ids of the turns being removed, whose ``interaction_log`` rows
-                get ``rewound_at`` and stay as the audit trail.
+                get ``rewound_at`` and the id of their message, and stay as the audit trail.
             rewound_at: The ISO 8601 time to record.
 
         Returns:
@@ -69,6 +71,9 @@ class TranscriptRewindMixin:
         with self._lock:
             self._flush_locked()
             with self._conn:
+                self._conn.execute(
+                    NOTE_MESSAGE_IDS, {"session": session_id, "first": first_message_id}
+                )
                 self._conn.execute(
                     "DELETE FROM messages WHERE session_id = ? AND id >= ?",
                     (session_id, first_message_id),
