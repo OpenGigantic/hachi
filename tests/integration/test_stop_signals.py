@@ -186,6 +186,7 @@ def _service(
         opened = gateway.post(
             "/sessions", json={"client_id": "t", "surface": "web", "protocol_version": "1.0"}
         )
+        assert opened.is_success, opened.text
         messages = f"/sessions/{opened.json()['session_id']}/messages"
         yield process, lambda: gateway.post(messages, json={"prompt": "Deploy on Thursdays."})
 
