@@ -314,24 +314,24 @@ class TurnStore:
         return found[0] if found else None
 
     def find_edited(self, session_id: str, message_id: int) -> Turn | None:
-        """Return a user's message that an edit removed from a session, or None.
+        """Return a message that an edit removed from a session, or None.
 
         Nothing recalls it, and only forgetting reads it.
 
         Args:
             session_id: The session.
-            message_id: The message.
+            message_id: The user's message, negated for the answer to it.
         """
         with self._lock:
-            edited = _edited_messages.read_edited(self._conn, session_id, message_id)
+            edited = _edited_messages.read_edited(self._conn, session_id, abs(message_id))
         if edited is None:
             return None
-        text, ended_at, _turn_id, is_forgotten = edited
+        question, answer, ended_at, _turn_id, is_forgotten = edited
         return Turn(
             id=message_id,
             session_id=session_id,
-            role="user",
-            text=text,
+            role="user" if message_id > 0 else "assistant",
+            text=question if message_id > 0 else answer,
             said_at=_read_time(ended_at),
             tools=None,
             from_user=False,
@@ -364,7 +364,7 @@ class TurnStore:
         with self._lock:
             edited = _edited_messages.read_edited(self._conn, message.session_id, message.id)
             if edited is not None:
-                return TurnSpan(message.session_id, edited[2], after="", after_any="", until="")
+                return TurnSpan(message.session_id, edited[3], after="", after_any="", until="")
             [(turn_id, previous, previous_any)] = self._conn.execute(
                 "SELECT (SELECT turn_id FROM message_turns WHERE id = ?1), (SELECT timestamp"
                 " FROM messages WHERE session_id = ?2 AND id < ?1 ORDER BY id DESC LIMIT 1),"
@@ -419,7 +419,10 @@ class TurnStore:
             if asked is None or asked.is_forgotten or limit <= 0:
                 continue
             limit -= 1
-            having = (self.find(repeat.session_id, message_id) for message_id in repeat.having)
+            having = (
+                self.find(repeat.session_id, each) or self.find_edited(repeat.session_id, each)
+                for each in repeat.having
+            )
             found += [(asked.id, turn) for turn in having if turn is not None]
         return found
 
@@ -438,9 +441,13 @@ class TurnStore:
         return [turn for turn in found if turn is not None and not turn.is_forgotten]
 
     def find_message(self, message_id: int) -> Turn | None:
-        """Return a message of the user by its id alone, or None if there is none."""
+        """Return a message of the user by its id alone, also one that an edit removed."""
         found = self._read(_USERS_BY_ID, (message_id,))
-        return found[0] if found else None
+        if found:
+            return found[0]
+        with self._lock:
+            session_id = _edited_messages.read_session(self._conn, message_id)
+        return None if session_id is None else self.find_edited(session_id, message_id)
 
     def read_forgotten(self) -> list[Turn]:
         """Return the messages the user took back that still have their text, oldest first.

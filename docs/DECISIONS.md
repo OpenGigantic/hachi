@@ -3069,7 +3069,9 @@ Forgetting a fact reaches these rows by that id, and erases their text only when
 A message with the same text that took the place of an edited one, as after Retry, counts as the same message.
 Rows that were rewound without an id are never matched by guessing.
 Hachi leaves them and says that it couldn't erase them.
-Later turns that the same edit removed aren't searched for repeats of the fact, so their rows stay until the log is cleaned.
+The turns that an edit removed are searched for repeats of the fact by the same rules as those in the transcript.
+A turn that repeats it is hidden, and its text is erased with the forgotten messages.
+A turn that only may repeat it is offered to the assistant, and keeps its text until then.
 
 Why.
 Erasing text that a person asked to erase matters more than the record.

@@ -37,7 +37,7 @@ ORDER BY 1
 
 def read_edited(
     conn: sqlite3.Connection, session_id: str, message_id: int
-) -> tuple[str, str, str, bool] | None:
+) -> tuple[str, str, str, str, bool] | None:
     """Return a user's message that an edit removed.
 
     Args:
@@ -46,16 +46,44 @@ def read_edited(
         message_id: The message.
 
     Returns:
-        Its text, when its turn ended, its turn's id, and whether it is forgotten, or None
-        if the log has no such message.
+        Its text, that of the answer, when the turn ended, the turn's id, and whether it is
+        forgotten, or None if the log has no such message.
     """
     row = conn.execute(
-        "SELECT user_input, ts, turn_id,"
+        "SELECT user_input, agent_output, ts, turn_id,"
         " EXISTS (SELECT 1 FROM forgotten_messages AS f WHERE f.message_id = l.message_id)"
         " FROM interaction_log AS l WHERE session_id = ? AND message_id = ?",
         (session_id, message_id),
     ).fetchone()
-    return None if row is None else (str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
+    if row is None:
+        return None
+    return (str(row[0]), str(row[1] or ""), str(row[2]), str(row[3]), bool(row[4]))
+
+
+def read_session(conn: sqlite3.Connection, message_id: int) -> str | None:
+    """Return the conversation that had a user's message before an edit, or None."""
+    row = conn.execute(
+        "SELECT session_id FROM interaction_log WHERE message_id = ?", (message_id,)
+    ).fetchone()
+    return None if row is None else str(row[0])
+
+
+def read_removed(conn: sqlite3.Connection, erased: str) -> list[tuple[str, int, str, str]]:
+    """Return every turn that an edit removed and that still has its text.
+
+    Args:
+        conn: The connection to ``sessions.db``.
+        erased: The text that an erased message has.
+
+    Returns:
+        Each turn's conversation, the id of its user's message, that message, and the answer.
+    """
+    rows = conn.execute(
+        "SELECT session_id, message_id, user_input, agent_output FROM interaction_log"
+        " WHERE message_id IS NOT NULL AND user_input IS NOT ?",
+        (erased,),
+    )
+    return [(str(row[0]), int(row[1]), str(row[2]), str(row[3] or "")) for row in rows]
 
 
 def find_same_text(

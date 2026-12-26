@@ -1,9 +1,12 @@
 """Find the past messages that say what a fact says, in other words.
 
 A person who makes Hachi forget something doesn't want it back because an answer in a later
-conversation repeated it. A turn repeats a fact when the question and the answer together hold
-most of the fact's rare words, or all of its names and numbers and some of the rest. Turns with
-fewer of the words are only possible repeats, which somebody has to judge.
+conversation repeated it. A turn that an edit removed counts too, as the interaction log keeps
+it. In such a turn the answer has the id of the user's message, negated.
+
+A turn repeats a fact when the question and the answer together hold most of the fact's rare
+words, or all of its names and numbers and some of the rest. Turns with fewer of the words are
+only possible repeats, which somebody has to judge.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from hachi.core.sessions import _edited_messages, _forgotten
 from hachi.core.storage import (
     find_excerpt,
     find_words,
@@ -82,13 +86,15 @@ def find_repeats(conn: sqlite3.Connection, fact: str) -> list[Repeat]:
         conn: The connection to ``sessions.db``.
         fact: The fact's text.
     """
-    weights = _weigh_words(conn, fact)
+    removed = _edited_messages.read_removed(conn, _forgotten.ERASED)
+    weights = _weigh_words(conn, fact, [text for turn in removed for text in turn[2:] if text])
     total = sum(weights.values())
     if not total:
         return []
     names = read_names(fact)
     turns: dict[tuple[str, int], dict[int, str]] = {}
-    for session_id, asked, message_id, passage in _read_passages(conn, fact):
+    passages_found = [*_read_passages(conn, fact), *_read_removed_passages(removed, fact)]
+    for session_id, asked, message_id, passage in passages_found:
         turns.setdefault((session_id, asked), {})[message_id] = passage
     found = []
     for (session_id, asked), passages in turns.items():
@@ -138,12 +144,27 @@ def _read_passages(conn: sqlite3.Connection, query: str) -> Iterator[tuple[str, 
             yield session_id, asked, message_id, find_excerpt(text, query, _PASSAGE)
 
 
-def _weigh_words(conn: sqlite3.Connection, fact: str) -> dict[str, float]:
-    """Return how rare each word of a fact is in past messages, without those in none."""
-    messages = conn.execute("SELECT count(*) FROM turn_origin").fetchone()[0]
+def _read_removed_passages(
+    removed: Sequence[tuple[str, int, str, str]], fact: str
+) -> Iterator[tuple[str, int, int, str]]:
+    """Yield, like :func:`_read_passages`, what removed turns have of the fact's words."""
+    words = [word for word in read_words(fact) if word not in _IGNORED]
+    for session_id, asked, question, answer in removed:
+        for message_id, text in ((asked, question), (-asked, answer)):
+            if find_words(text, words):
+                yield session_id, asked, message_id, find_excerpt(text, fact, _PASSAGE)
+
+
+def _weigh_words(conn: sqlite3.Connection, fact: str, removed: Sequence[str]) -> dict[str, float]:
+    """Return how rare each word of a fact is in past messages, without those in none.
+
+    *removed* holds the messages that edits took out of their conversations.
+    """
+    messages = conn.execute("SELECT count(*) FROM turn_origin").fetchone()[0] + len(removed)
     weights = {}
     for word in read_words(fact):
         holding = conn.execute(_COUNT_HOLDING, (match_any_word(word),)).fetchone()[0]
+        holding += sum(1 for text in removed if find_words(text, [word]))
         if holding and word not in _IGNORED:
             weights[word] = max(0.0, math.log((messages + 1) / (holding + 0.5)))
     return weights

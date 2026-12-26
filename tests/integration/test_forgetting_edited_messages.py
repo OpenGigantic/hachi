@@ -5,6 +5,7 @@ An edit takes the message out of its conversation, and the interaction log keeps
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -254,3 +255,62 @@ def test_a_caller_cannot_erase_anothers_edited_message(model: ModelServer, store
     assert refused.status_code == 403
     assert _fact_id(stores) == fact
     assert MESSAGE in [row["user_input"] for row in stores.sessions.get_interactions()]
+
+
+QUESTION = "What did I just say?"
+REPEAT = f"Your locker word is {SECRET}."
+
+
+def _say_it_back_and_edit(gateway: Gateway, model: ModelServer, stores: Stores, answer: str) -> str:
+    """Tell the fact, hear it back, then edit the first message, which removes both turns."""
+    chat = gateway.open_session()
+    first = _send(gateway, chat, MESSAGE)
+    fact = _fact_id(stores)
+    model.answer, model.facts = answer, {"nodes": []}
+    _send(gateway, chat, QUESTION)
+    _learns_nothing_more(model)
+    _send(gateway, chat, NEWER, rewind_to=first)
+    return fact
+
+
+def test_a_removed_turn_that_repeats_the_fact_is_hidden_and_can_be_erased(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
+) -> None:
+    """BB-1095: the turns that the same edit removed were never searched."""
+    with run_gateway() as gateway:
+        fact = _say_it_back_and_edit(gateway, model, stores, REPEAT)
+
+        assert _forget(gateway, fact, erase=True) == {"ok": True, "kept_messages": 1}
+
+        listed = gateway.http.get("/memory/forgotten").json()["items"]
+        assert [message["text"] for message in listed] == [QUESTION]
+        assert gateway.http.delete("/memory/forgotten").json() == {"erased": 1}
+        assert _logged(gateway) == [(ERASED, ERASED), (ERASED, ERASED), (NEWER, "Nothing yet.")]
+        assert _files_with_the_secret(isolated_hachi_home) == []
+
+
+def test_a_removed_turn_that_may_repeat_the_fact_is_offered_to_the_assistant(
+    isolated_hachi_home: Path, model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        set_active_runtime(gateway.runtime)
+        fact = _say_it_back_and_edit(gateway, model, stores, f"It is {SECRET}.")
+        asked = gateway.open_session()
+        # Other talk of lockers, so that these words of the fact count for less.
+        _send(gateway, asked, "Is the locker by the gym free?")
+        _send(gateway, asked, "Is a word needed for that locker?")
+        model.calls = [{"name": "core_delete_memory", "input": {"fact_id": fact}}]
+        model.requests.clear()
+        _send(gateway, asked, "Forget my locker word.")
+        [offered] = [r["body"] for r in model.requests if "in other words" in r["body"]]
+        number = re.search(r"\(ID: message:(\d+)\)[^\\]*You answered: It is", offered)
+        assert number, offered
+
+        model.calls = [{"name": "core_delete_memory", "input": {"fact_id": f"message:{number[1]}"}}]
+        _send(gateway, asked, "That one too.")
+
+        listed = gateway.http.get("/memory/forgotten").json()["items"]
+        assert QUESTION in [message["text"] for message in listed]
+        gateway.http.delete("/memory/forgotten").raise_for_status()
+        assert (ERASED, ERASED) == _logged(gateway)[1]
+        set_active_runtime(None)
