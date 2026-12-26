@@ -145,7 +145,24 @@ Hachi sorts, compares, and adds them up by their value.
 - If a column has several currencies, ask for one total for each of them, because Hachi doesn't convert them there.
 
 Word, Excel, and PDF files can be read with the [`files` extra](configuration.md#optional-features-extras).
-Hachi doesn't write them: it saves a web page that Word opens, or a CSV file that Excel opens.
+With it, Hachi also writes new Word and Excel files:
+
+```text
+Write a letter to my landlord about the heating and save it as ~/letters/heating.docx.
+Make a budget for 2027 in ~/budget.xlsx, with a sheet for each quarter and a total under each.
+```
+
+- A Word document has headings, paragraphs, lists, and tables, and an Excel workbook has one or more sheets.
+  Hachi can't change a Word or Excel file that is there: it makes a new one, or replaces the whole file after you allow it.
+- A text in a workbook stays a text, also if it begins with `=` or looks like a number, such as `007`.
+  Excel can hold 15 digits of a number, so Hachi saves a longer one as text.
+- Formulas calculate with the cells of their own workbook.
+  Hachi refuses those that fetch or send something, such as `WEBSERVICE`, and links to other files.
+- Excel calculates the formulas when it opens the file.
+  Until you save it there, Hachi reads those cells as empty.
+
+Hachi doesn't write PDFs.
+It saves a web page instead, which a browser prints as a PDF.
 
 Hachi keeps a copy of each file before its file tools change it, so you can ask it to undo the change.
 A terminal command that changes a file, such as `cp` or `sed -i`, leaves no copy.

@@ -235,7 +235,8 @@ Until 1.0, a minor version can include breaking changes.
 - The waits for one model call take about a minute at most.
   When a wait doesn't fit in the turn's time, the answer names the provider's limit.
 - `/v1/chat/completions` tells a client not to repeat a request after Hachi has waited for a rate limit, or for as long as the provider asked.
-- Asked for a Word document, a PDF, or an Excel file, Hachi now saves a web page or a CSV file that Word, a browser, or Excel opens, and says so.
+- Asked for a PDF, Hachi now saves a web page that a browser prints as a PDF, and says so.
+  Without the `files` extra, it does the same for a Word document, and saves a CSV file for Excel.
   Before, it tried one program after the other until it reached its token limit.
 - `write_file` and `edit_file` no longer replace a document or a picture with plain text.
 - Hachi sorts, filters, cleans, and converts tables and lists of any length itself, and every value that you don't ask to change stays as it was.
@@ -297,6 +298,10 @@ Until 1.0, a minor version can include breaking changes.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
+- Hachi writes new Word (`.docx`) and Excel (`.xlsx`) files with the new tools `write_word_document` and `write_excel_workbook`.
+  They need the `files` extra.
+  Hachi asks you before it replaces a file, and can undo it.
+  A text that begins with `=` stays a text, and formulas that reach outside the workbook are refused.
 
 ## 0.4.1 - 2026-12-25
 

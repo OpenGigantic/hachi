@@ -55,7 +55,7 @@ You can also install with `uv tool install hachi-og` or `pipx install hachi-og`.
 ### Read PDFs and other documents
 
 Hachi reads text files and looks at pictures without anything else.
-For PDF, Word, and Excel files, add the `files` extra (about 25 MB), then restart Hachi:
+To read PDF, Word, and Excel files, and to write new Word and Excel files, add the `files` extra (about 25 MB), then restart Hachi:
 
 ```bash
 uv tool install 'hachi-og[files]'

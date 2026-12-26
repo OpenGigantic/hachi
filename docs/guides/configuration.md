@@ -355,7 +355,7 @@ Chats and sub-agents that work at the same time can therefore pass a cap togethe
 
 You can attach up to 5 files to a message, or name a file by its path.
 Hachi reads any text file, whatever its name, and looks at PNG, JPEG, GIF, and WebP pictures.
-PDF, Word (`.docx`), and Excel (`.xlsx`) files need the [`files` extra](#optional-features-extras).
+PDF, Word (`.docx`), and Excel (`.xlsx`) files need the [`files` extra](#optional-features-extras), also to write new Word and Excel files.
 If Hachi can't read an attached file, the reason is shown below it before you send the message.
 
 The text of all files of one message can be up to 32,000 characters long.
@@ -784,7 +784,7 @@ Some capabilities ship as optional dependency groups so the base install stays l
 | Extra | Install | Enables |
 |-------|---------|---------|
 | `browser` | `pip install 'hachi-og[browser]'` then `playwright install chromium` | Headless browser tools (`browse_web`, `browser_act`, `browser_screenshot`). Disabled in the `sandbox` permission tier; URLs are validated like other outbound calls. |
-| `files` | `pip install 'hachi-og[files]'` | The text of PDF, Word (`.docx`), and Excel (`.xlsx`) files, both attached and named by path. |
+| `files` | `pip install 'hachi-og[files]'` | The text of PDF, Word (`.docx`), and Excel (`.xlsx`) files, both attached and named by path, and new Word and Excel files (`write_word_document`, `write_excel_workbook`). |
 | `tracing` | `pip install 'hachi-og[tracing]'` | OpenTelemetry tracing. Enable at runtime with `HACHI_TRACING=true` (console exporter); emits spans for LLM and tool calls. No-op when the extra is absent or the flag is unset. |
 
 `pip install` fits an installation in your own Python environment.
