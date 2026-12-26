@@ -67,7 +67,7 @@ def plan_plain_moves(gate: FolderRules, command: str, cwd: str) -> tuple[Transfe
 def _names_allowed_places(
     gate: FolderRules, program: str, arguments: Sequence[str], folder: Path
 ) -> bool:
-    """Return whether the files could go from where they are into the last place, by the rules.
+    """Return whether the files could go from where they are to the last place, by the rules.
 
     This comes before the plan, whose errors say what is in a folder.
     """
@@ -77,4 +77,8 @@ def _names_allowed_places(
         return False  # Such as `folder/.`, which means everything in the folder.
     target = locate_entry(operands[-1], folder)
     sources = [locate_entry(name, folder) for name in names]
-    return all(gate.keeps_in_folders(source, target / source.name) for source in sources)
+    is_folder = target.is_dir()
+    return all(
+        gate.keeps_in_folders(source, target / source.name if is_folder else target)
+        for source in sources
+    )

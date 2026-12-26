@@ -15,6 +15,7 @@ import stat
 import sys
 import unicodedata
 import uuid
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -30,7 +31,7 @@ from hachi.tools._native_commands import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
 MOVES = frozenset({"mv", "move"})
 _MOST_SECONDS = 3_600
@@ -72,12 +73,15 @@ def plan_transfers(program: str, words: Sequence[str], folder: Path) -> list[Tra
     target = new_entry(goal, folder)
     if is_move and len(sources) == 1 and _is_new_spelling(sources[0], target):
         return [Transfer(sources[0], target)]
+    needs_folder = goal.endswith(("/", "\\"))
+    # As with the real `mv`, a folder can get a name that is written with a slash at its end.
+    is_folder_move = is_move and sources[0].is_dir() and not sources[0].is_symlink()
     if target.is_dir():
         unnamed = next((name for name in names if names_no_entry(name)), None)
         if unnamed is not None:
             raise NativeCommandError(f"'{unnamed}' has no name in '{target}'. Name the files.")
         pairs = [(source, target.resolve() / source.name) for source in sources]
-    elif len(sources) > 1 or goal.endswith(("/", "\\")) or names_no_entry(goal):
+    elif len(sources) > 1 or names_no_entry(goal) or (needs_folder and not is_folder_move):
         raise NativeCommandError(f"'{target}' isn't a folder.")
     else:
         pairs = [(sources[0], target)]
@@ -107,18 +111,34 @@ def carry_out(transfers: Sequence[Transfer], *, is_move: bool) -> str:
     done: list[str] = []
     for transfer in transfers:
         try:
-            transfer.destination.parent.mkdir(parents=True, exist_ok=True)
             with hold_files(transfer.source, transfer.destination):
                 if is_move:
-                    _move(transfer)
-                else:
-                    _copy(transfer, follow=True)
+                    _check_folders(transfer)
+                with _new_folders(transfer.destination):
+                    if is_move:
+                        _move(transfer)
+                    else:
+                        _copy(transfer, follow=True)
         except (OSError, NativeCommandError, FileBusyError) as exc:
             before = f" Done before that:\n{chr(10).join(done)}" if done else ""
             raise NativeCommandError(f"{_explain(exc)}{before}") from exc
         verb = "Moved" if is_move else "Copied"
         done.append(f"{verb} '{transfer.source}' → '{transfer.destination}'")
     return "--- STDOUT ---\n" + "\n".join(done) + "\n\nExit Code: 0"
+
+
+@contextmanager
+def _new_folders(path: Path) -> Iterator[None]:
+    """Create the missing folders above *path*, and remove them again if nothing gets there."""
+    missing = [folder for folder in path.parents if not os.path.lexists(folder)]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        yield
+    finally:
+        if not os.path.lexists(path):
+            with suppress(OSError):  # Another program can already keep something there.
+                for folder in missing:
+                    folder.rmdir()
 
 
 def _explain(exc: Exception) -> str:
@@ -226,7 +246,6 @@ def _check_folders(transfer: Transfer) -> None:
 
 
 def _move(transfer: Transfer) -> None:
-    _check_folders(transfer)
     try:
         _rename(transfer.source, transfer)
         return

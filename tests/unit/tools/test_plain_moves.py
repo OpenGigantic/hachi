@@ -151,6 +151,8 @@ def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Computer:
         ("mv a.txt b.txt old", {"a.txt": "old/a.txt", "b.txt": "old/b.txt"}),
         ("mv a.txt 2026/may/plan.txt", {"a.txt": "2026/may/plan.txt"}),
         ("mv old older", {"old/c.txt": "older/c.txt"}),
+        ("mv old older/", {"old/c.txt": "older/c.txt"}),
+        ("mv old/ 2026/may/", {"old/c.txt": "2026/may/c.txt"}),
         ("mv a.txt A.txt", {"a.txt": "A.txt"}),
         ("mv old OLD", {"old/c.txt": "OLD/c.txt"}),
         ("mv -f a.txt new.txt", {"a.txt": "new.txt"}),
@@ -173,6 +175,31 @@ def test_a_move_within_the_allowed_folders_needs_nobody(
         for old, new in moved.items()
     }
     assert computer.files() == {names.get(name, name): text for name, text in before.items()}
+
+
+def test_an_ordinary_folder_that_is_called_trash_can_get_another_name(computer: _Computer) -> None:
+    """BB-1142: the places were judged for ``papers/trash``, which looks like a trash."""
+    computer.write("Desktop/trash/list.txt")
+
+    assert "Exit Code: 0" in computer.run("mv trash papers")
+    assert (computer.desk / "papers" / "list.txt").exists()
+
+
+@NEEDS_LINKS
+def test_only_a_real_folder_gets_a_name_with_a_slash(computer: _Computer) -> None:
+    (computer.desk / "l").symlink_to("old")
+
+    assert "isn't a folder" in computer.run("mv l new/")
+    assert (computer.desk / "l").is_symlink()
+
+
+def test_a_move_that_fails_leaves_no_new_folder(computer: _Computer) -> None:
+    """BB-1148: the folders were made before the move, and stayed after it failed."""
+    before = sorted(os.listdir(computer.desk))
+
+    assert computer.run(f"mv a.txt 2026/may/{'x' * 300}").startswith("Error")
+
+    assert sorted(os.listdir(computer.desk)) == before
 
 
 def test_an_allowed_folder_can_be_named_in_another_spelling(computer: _Computer) -> None:
@@ -336,6 +363,7 @@ def test_a_move_needs_the_permission_to_write(
         ("mv a.txt b.txt old", "already exists"),
         ("mv a.txt missing.txt old", "does not exist"),
         ("mv a.txt b.txt nowhere", "isn't a folder"),
+        ("mv a.txt nowhere/", "isn't a folder"),
         ("mv old old/older", "can't go into itself"),
         ("mv *.txt old", "wildcards"),
     ],
@@ -412,6 +440,23 @@ def test_a_folder_that_becomes_a_link_after_the_check_moves_nothing(
     assert (computer.desk / "old").is_symlink()
     assert {name: text for name, text in after.items() if "private" in name} == private
     assert "Desktop/a.txt" in after
+
+
+@NEEDS_LINKS
+@pytest.mark.parametrize("checks", range(4))
+def test_no_folder_is_made_behind_a_link_that_appears_after_the_check(
+    computer: _Computer, checks: int
+) -> None:
+    """BB-1148: the move was refused, but the folders for it were in the private one."""
+
+    def _swap() -> None:
+        (computer.desk / "old").rename(computer.home / "elsewhere")
+        (computer.desk / "old").symlink_to(computer.home / "private")
+
+    computer.meanwhile, computer.checks_before = _swap, checks
+
+    assert not computer.run("mv a.txt old/2026/may/a.txt").endswith("Exit Code: 0")
+    assert os.listdir(computer.home / "private") == ["diary.txt"]
 
 
 @pytest.mark.parametrize("option", ["", "-f "])

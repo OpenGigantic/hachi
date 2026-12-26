@@ -3079,6 +3079,7 @@ A blocked folder stays closed.
 Why.
 The maintainer chose it: a file that moves within these folders is still there and can go back, and a question about each one stops exactly the work that people want to hand over.
 A second look at the command's text could disagree with what then happens, as BB-488 and BB-489 showed.
+
 ## Undo file changes per conversation (2026-12-26)
 
 Found.

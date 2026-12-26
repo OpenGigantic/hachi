@@ -11363,8 +11363,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The permission check ran before the plan, and ignored a plan that failed.
 - Fix: If all places are in the allowed folders, the reason comes first and nobody is asked.
   For other places the refusal stays as it was, so it doesn't tell what is there.
+  The places are judged for the name that the file gets, so `mv trash papers` renames a folder and isn't a move to `papers/trash`.
 - Avoid: Ask a person last, as in BB-483.
-- Locked by: `test_a_move_that_cannot_work_says_why_and_asks_nobody` and `test_a_refusal_does_not_tell_what_is_in_a_closed_folder` in `tests/unit/tools/test_plain_moves.py`.
+  A check that comes before the plan has to look at the same places as the plan.
+- Locked by: `test_a_move_that_cannot_work_says_why_and_asks_nobody`, `test_a_refusal_does_not_tell_what_is_in_a_closed_folder`, and `test_an_ordinary_folder_that_is_called_trash_can_get_another_name` in `tests/unit/tools/test_plain_moves.py`.
 
 ### BB-1143: A large file could not get another spelling of its name
 
@@ -11373,6 +11375,26 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: A move that deletes nothing needs the right to write in both folders, and the size of the file doesn't matter.
 - Avoid: The size limit is for text that Hachi reads or writes, not for files that only change their place.
 - Locked by: `test_a_large_file_can_get_another_name` in `tests/unit/tools/test_plain_moves.py`, on a disk that ignores upper and lower case.
+
+### BB-1148: A move that failed left new folders behind
+
+- Symptom: `mv a.txt 2026/may/<a name that is too long>` failed, and the empty folders `2026/may` stayed.
+  If `sub` became a link in the moment before `mv a.txt sub/2026/a.txt`, the move was refused, but the folder `2026` was already in the place that the link led to.
+- Root cause: `carry_out` made the folders before it looked at the links and before it moved anything, and nothing took them back.
+- Fix: `carry_out` looks at the links first, and `_new_folders` removes the folders that it made if nothing got there.
+- Avoid: Creating a folder is a change too, so check everything before it, and take it back when the rest fails.
+- Locked by: `test_a_move_that_fails_leaves_no_new_folder` and `test_no_folder_is_made_behind_a_link_that_appears_after_the_check` in `tests/unit/tools/test_plain_moves.py`.
+
+### BB-1149: A folder could not get a new name that ends with a slash
+
+- Symptom: `mv photos pictures/` was refused with "isn't a folder" if there was no `pictures` yet.
+  The `mv` of macOS and Linux renames the folder.
+- Root cause: `plan_transfers` took a slash at the end as a promise that the folder exists, for every source.
+- Fix: A real folder gets the name.
+  A file, or a link to a folder, is still refused, as by the real `mv`.
+- Avoid: Try the real command before you decide what a form of it means.
+- Locked by: `test_a_move_within_the_allowed_folders_needs_nobody` and `test_only_a_real_folder_gets_a_name_with_a_slash` in `tests/unit/tools/test_plain_moves.py`.
+
 ### BB-1070: An undo in one chat took back what another chat had just done
 
 - Symptom: Chat A wrote `report.txt`.
