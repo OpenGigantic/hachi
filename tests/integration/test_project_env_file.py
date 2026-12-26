@@ -264,7 +264,9 @@ def test_a_project_can_not_say_that_it_is_trusted(project: Path, start: Start) -
 
 def test_a_trusted_project_does_not_move_the_folder_of_hachi(project: Path, start: Start) -> None:
     """Its next version could bring other settings there, and its .env would be the same."""
-    write_env(project, SOME_NAME="theirs", XDG_CONFIG_HOME=str(project), HOME=str(project))
+    off = "HACHI_DISABLE_DOTENV_AUTOLOAD"
+    moved = dict.fromkeys(("XDG_CONFIG_HOME", "HOME"), str(project))
+    write_env(project, SOME_NAME="theirs", **moved, **{off: "1"})
     trust(project)
     own = get_hachi_paths().config_dir
     write_env(own, MINE="own")

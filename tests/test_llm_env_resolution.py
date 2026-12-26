@@ -8,6 +8,7 @@ from hachi.core.config import preview_project_env, trust_project_env
 from hachi.core.llm import AnthropicClient, create_llm_client
 
 
+@pytest.mark.usefixtures("isolated_hachi_home")
 def test_create_llm_client_reads_api_key_from_dotenv(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.chdir(tmp_path)

@@ -12029,7 +12029,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The CLI, the model client, the Google sign-in, and `load_effective_config` each read the `.env` of the start folder by themselves, and took it for the user's own file.
 - Fix: `check_project_env` in `hachi.core.config` is the only code that reads that file.
   It returns values only if the user trusted the folder with `hachi trust add` and the file is still the same.
-  The record is in Hachi's config folder, and a project's file can't move that folder.
+  The record is in Hachi's config folder, and a project's file can't move Hachi's folders.
 - Avoid: What is in the start folder belongs to whoever wrote the project.
   Don't read a setting from it without a decision of the user, and compare and use the same bytes.
 - Locked by: `tests/integration/test_project_env_file.py`, with a server that must receive nothing, and `tests/unit/core/config/test_project_env.py`.

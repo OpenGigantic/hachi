@@ -3065,11 +3065,13 @@ This narrows BB-2: the CLI entry point still loads `.env`, but a project's file 
 Hachi always loads the `.env` in its own config folder, and the order of the sources stays the same.
 `check_project_env` in `hachi.core.config` is the one reader of a project's file.
 `hachi trust add`, `list`, and `remove` change the record, `trusted-folders.json` in the config folder.
-Trust is for the real path of one folder, and for the content of the file: the record holds a hash, and a changed file needs trust again.
+Trust is for the real path of one folder.
+The record also holds a hash of the file, and for now a changed file needs trust again.
+The maintainer hasn't decided yet whether that stays; it is the default because it is the safer one.
 Nothing asks at the start.
 Hachi prints one line on stderr with the command, because a question would block scripts and the full-screen chat.
-A project's file can't set the variables that say where Hachi's config folder is, even in a trusted folder.
-Otherwise a later version of the project could bring other settings there without a change of its `.env`.
+A project's file can't set the variables that say where Hachi's own folders are, or whether it loads its own `.env`, even in a trusted folder.
+Otherwise a later version of the project could bring other settings or skills there without a change of its `.env`.
 
 Why.
 The person who starts Hachi in a project often didn't write its files.

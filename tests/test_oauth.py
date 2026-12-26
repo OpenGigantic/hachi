@@ -127,6 +127,7 @@ def test_client_id_set_after_import_is_resolved(monkeypatch) -> None:
     assert OAuthManager._require_google_client_id() == "configured-late-123"
 
 
+@pytest.mark.usefixtures("isolated_hachi_home")
 def test_env_var_takes_precedence_over_dotenv(monkeypatch, tmp_path) -> None:
     from hachi.integrations import oauth
 
@@ -137,6 +138,7 @@ def test_env_var_takes_precedence_over_dotenv(monkeypatch, tmp_path) -> None:
     assert oauth._resolve_env("GOOGLE_CLIENT_ID") == "from-environ"
 
 
+@pytest.mark.usefixtures("isolated_hachi_home")
 def test_resolve_falls_back_to_project_dotenv(monkeypatch, tmp_path) -> None:
     from hachi.integrations import oauth
 

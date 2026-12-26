@@ -25,6 +25,9 @@ Environment variables and `.env` files override the file, and CLI flags override
 Hachi doesn't read a `.hachi/settings.toml` in a project folder.
 It loads a `.env` file in the folder where you start it only if you trust that folder.
 
+`.gitignore` lists the file.
+Use `settings.example.toml` (repo root) as a template: copy and rename it, and never commit the real file.
+
 ## Project `.env` files
 
 A `.env` file can name another address for your provider, or a proxy.
@@ -39,14 +42,15 @@ hachi trust remove           # stops trusting the current folder, or the one tha
 ```
 
 `hachi trust add` never shows a value.
-It marks the variables whose names say that they can send your traffic to another server, but one without a mark can matter too.
+It marks the variables that can let your chats and keys go somewhere else, such as an address or a proxy, but one without a mark can matter too.
+With an API key of somebody else, for example, your chats go through that person's account.
 If you didn't write the file, read it before you trust it.
 
 - Trust is for one folder, not for the folders above or inside it.
 - Trust ends when the file changes in any way.
   Run `hachi trust add` again after you edit it, or after an update of the project changed it.
 - Hachi keeps the list in `trusted-folders.json` in its config folder, with a hash of each file.
-- A project's file can't set `HOME`, `XDG_CONFIG_HOME`, or another variable that says where that config folder is.
+- A project's file can't set `HOME`, `XDG_CONFIG_HOME`, or another variable that says where Hachi's own folders are, and it can't set `HACHI_DISABLE_DOTENV_AUTOLOAD`.
   Hachi ignores such a line, also in a trusted folder.
 - When a variable is set in more than one place, the environment of the process wins, then the trusted project's file, then the `.env` file in your Hachi config folder.
   Hachi always loads the last one.
@@ -55,9 +59,6 @@ In a script, `hachi trust add --yes` doesn't ask.
 For a container, a CI job, or a service, set the variables in its environment instead.
 
 Set `HACHI_DISABLE_DOTENV_AUTOLOAD=1` to load neither file at the start.
-
-`.gitignore` lists the file.
-Use `settings.example.toml` (repo root) as a template: copy and rename it, and never commit the real file.
 
 ## Automatic setup
 

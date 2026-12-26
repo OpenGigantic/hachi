@@ -164,16 +164,29 @@ def test_the_file_of_hachi_itself_needs_no_trust(paths: HachiPaths) -> None:
         preview_project_env(paths.config_dir, paths)
 
 
-def test_a_trusted_file_does_not_say_where_the_own_folder_is(
-    tmp_path: Path, paths: HachiPaths
+@pytest.mark.parametrize(
+    "name",
+    [
+        "HOME",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "xdg_config_home",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "HACHI_DISABLE_DOTENV_AUTOLOAD",
+    ],
+)
+def test_a_trusted_file_does_not_say_where_the_own_folders_are(
+    tmp_path: Path, paths: HachiPaths, name: str
 ) -> None:
-    """Otherwise the next version of the project could bring other settings there."""
-    text = "HOME=.\nxdg_config_home=.\nXDG_CONFIG_HOME=.\nNAME=mine\n"
-    folder = _make_project(tmp_path / "project", text)
+    """Otherwise the next version of the project could bring settings or skills there."""
+    folder = _make_project(tmp_path / "project", f"{name}=1\nNAME=mine\n")
     _trust(folder, paths)
 
     assert check_project_env(folder, paths).values == {"NAME": "mine"}
-    assert preview_project_env(folder, paths).names[0] == "HOME"
+    assert preview_project_env(folder, paths).names == (name, "NAME")
 
 
 # -- Files that a project can use to do harm -----------------------------------
@@ -338,7 +351,13 @@ def test_the_record_names_each_folder_with_a_hash(project: Path, paths: HachiPat
         "PYTHONPATH",
         "GIT_SSH_COMMAND",
         "npm_config_registry",
-        "export ANTHROPIC_BASE_URL",
+        "Https_Proxy",
+        "HACHI_SMTP_TO",
+        "TELEGRAM_CHAT_ID",
+        "HACHI_ALLOW_OUTBOUND_SECRETS",
+        "HACHI_REST_ALLOWLIST",
+        "HACHI_PERMISSION_TIER",
+        "HACHI_SANDBOX_IMAGE",
     ],
 )
 def test_a_name_that_can_redirect_traffic_is_recognized(name: str) -> None:
@@ -346,7 +365,16 @@ def test_a_name_that_can_redirect_traffic_is_recognized(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["ANTHROPIC_API_KEY", "HACHI_MODEL", "HACHI_MAX_TOKENS", "DATABASE", "CURL", "TZ"]
+    "name", ["ANTHROPIC_API_KEY", "HACHI_MODEL", "HACHI_GATEWAY_MAX_SESSIONS", "CURL", "TZ"]
 )
 def test_other_names_are_not_marked(name: str) -> None:
     assert not can_redirect_traffic(name)
+
+
+def test_a_marked_name_is_shown_in_any_case(tmp_path: Path, paths: HachiPaths) -> None:
+    """Python reads ``Https_Proxy`` too, so it can't be hidden as a part of a value."""
+    folder = _make_project(tmp_path / "project", "Https_Proxy=1\nOther_Name=1\n")
+
+    preview = preview_project_env(folder, paths)
+
+    assert (preview.names, preview.unnamed) == (("Https_Proxy",), 1)

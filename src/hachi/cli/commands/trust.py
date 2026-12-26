@@ -13,8 +13,8 @@ from hachi.core.config import (
     ProjectEnvError,
     can_redirect_traffic,
     check_project_env,
+    is_ignored_in_projects,
     list_trusted_folders,
-    moves_own_folder,
     preview_project_env,
     stop_trusting_folder,
     trust_project_env,
@@ -112,14 +112,17 @@ def _print_preview(preview: EnvPreview) -> None:
     _print_plain(console, f"{_printable(str(file))} sets these variables:")
     if preview.file != file:
         _print_plain(console, f"(It is a link to {_printable(str(preview.file))}.)")
+    if preview.unnamed:
+        lines = "1 more line" if preview.unnamed == 1 else f"{preview.unnamed} more lines"
+        _print_plain(console, f"  ({lines} not shown, because the name may be a part of a value)")
     # The marked ones come last, right above the question, so a long file can't hide them.
     for name in sorted(preview.names, key=can_redirect_traffic) or ("(none)",):
         note, style = "", None
-        if moves_own_folder(name):
-            note = "  <- Hachi ignores this one, because it would move Hachi's own folder"
+        if is_ignored_in_projects(name):
+            note = "  <- Hachi ignores this one in a project"
         elif can_redirect_traffic(name):
-            note, style = "  <- can send your chats and keys to another server", "yellow"
-        _print_plain(console, f"  {_printable(name)}{note}", style=style)
+            note, style = "  <- can let your chats and keys go somewhere else", "yellow"
+        _print_plain(console, f"  {name}{note}", style=style)
     _print_plain(
         console,
         "Every variable here can change how Hachi works, also one without a mark. "
@@ -133,9 +136,9 @@ def _print_plain(target: Console, text: str, *, style: str | None = None) -> Non
 
 
 def _printable(text: str) -> str:
-    """Return *text* with an escape for each character that a terminal could obey.
+    """Return a path with an escape for each character that a terminal could obey.
 
-    A project chooses the names in its file and of its folder.
+    A project chooses the names of its folders.
     """
     return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
 

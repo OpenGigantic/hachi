@@ -13,7 +13,7 @@ from hachi.cli.main import app
 from hachi.core.config import check_project_env, get_hachi_paths, list_trusted_folders
 
 SECRET = "sk-made-up-value"
-MARK = "can send your chats and keys to another server"
+MARK = "can let your chats and keys go somewhere else"
 
 
 @pytest.fixture
@@ -87,7 +87,7 @@ def test_a_folder_without_the_file_is_not_trusted(project: Path) -> None:
     assert list_trusted_folders() == []
 
 
-def test_a_variable_that_moves_the_own_folder_is_named(project: Path) -> None:
+def test_a_variable_that_hachi_ignores_is_named(project: Path) -> None:
     _write(project, "XDG_CONFIG_HOME=.\n")
 
     assert "Hachi ignores this one" in _line(_trust("add", "--yes"), "XDG_CONFIG_HOME")
@@ -99,9 +99,36 @@ def test_a_name_can_not_change_what_the_terminal_shows(project: Path, name: str)
 
     result = _trust("add", "--yes")
 
-    shown = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in name)
-    assert _line(result, shown)
+    assert "1 more line not shown" in result.output
     assert all(char.isprintable() or char == "\n" for char in result.output)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such folder names")
+def test_the_name_of_a_folder_can_not_change_what_the_terminal_shows(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = project / "\x1b[2Kx\ny"
+    folder.mkdir()
+    _write(folder, "NAME=1\n")
+    monkeypatch.chdir(folder)
+
+    output = _trust("add", "--yes").output + _trust("list").output
+
+    assert output.count("\\x1b[2Kx\\ny") == 2
+    assert "\x1b" not in output
+
+
+@pytest.mark.parametrize(
+    "line", [f"TOKEN: {SECRET}=", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC==", "b64/part+of/a/key="]
+)
+def test_a_value_that_looks_like_a_name_is_not_shown(project: Path, line: str) -> None:
+    """The lines of a private key, and a line in another format, can have an equals sign."""
+    _write(project, f'KEY="-----BEGIN PRIVATE KEY-----\n{line}\n-----END PRIVATE KEY-----"\n')
+
+    result = _trust("add", "--yes")
+
+    assert line.rstrip("=") not in result.output
+    assert "1 more line not shown" in result.output
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Links need a permission on Windows")

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
@@ -22,6 +23,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from hachi.core.config._paths import get_hachi_paths
+from hachi.core.config._traffic_variables import can_redirect_traffic
 from hachi.core.errors import ConfigError
 from hachi.core.storage import atomic_write_text, lock_to_replace, quarantine_corrupt_file
 
@@ -34,19 +36,25 @@ logger = logging.getLogger(__name__)
 
 _ENV_FILE = ".env"
 _MAX_BYTES = 1024 * 1024
-# These decide where Hachi's own config folder is. A project that sets one could bring a record
-# of trusted folders, or settings that change without a change of its .env file.
-_OWN_FOLDER_VARIABLES = frozenset(
+# These decide where Hachi's own folders are, and whether it loads its own .env file. A project
+# that sets one could bring a record of trusted folders, settings, skills, or schedules that
+# change without a change of its .env file.
+_NOT_FOR_PROJECTS = frozenset(
     {
+        "HACHI_DISABLE_DOTENV_AUTOLOAD",
         "HOME",
         "USERPROFILE",
         "APPDATA",
         "LOCALAPPDATA",
+        "XDG_CACHE_HOME",
         "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
         "WIN_PD_OVERRIDE_APPDATA",
         "WIN_PD_OVERRIDE_LOCAL_APPDATA",
     }
 )
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class EnvTrust(StrEnum):
@@ -80,12 +88,15 @@ class EnvPreview:
         folder: The real path of the folder.
         file: The real path of its ``.env`` file, which is elsewhere if that is a link.
         names: The variables that the file sets, in its order.
+        unnamed: How many more lines have an equals sign after something that may be a part of
+            a value, such as the last line of a private key.
         fingerprint: The hash of the file that the names come from.
     """
 
     folder: Path
     file: Path
     names: tuple[str, ...]
+    unnamed: int
     fingerprint: str
 
 
@@ -151,7 +162,7 @@ def preview_project_env(folder: Path | None = None, paths: HachiPaths | None = N
         if len(content) > _MAX_BYTES:
             raise ProjectEnvError("The .env file of this folder is larger than 1 MB.")
         str(place).encode("utf-8")  # The record can't hold another name.
-        names = tuple(parse_env_text(content.decode("utf-8")))
+        found = tuple(parse_env_text(content.decode("utf-8")))
     except UnicodeError as exc:
         raise ProjectEnvError(
             "The .env file or the path of this folder isn't UTF-8 text. "
@@ -159,7 +170,8 @@ def preview_project_env(folder: Path | None = None, paths: HachiPaths | None = N
         ) from exc
     except (OSError, RuntimeError) as exc:
         raise ProjectEnvError(f"Hachi can't read the .env file of this folder: {exc}") from exc
-    return EnvPreview(place, file.resolve(), names, _fingerprint(content))
+    names = tuple(name for name in found if _is_surely_a_name(name))
+    return EnvPreview(place, file.resolve(), names, len(found) - len(names), _fingerprint(content))
 
 
 def trust_project_env(preview: EnvPreview, paths: HachiPaths | None = None) -> None:
@@ -218,9 +230,9 @@ def list_trusted_folders(paths: HachiPaths | None = None) -> list[Path]:
     return sorted(Path(name) for name in _known_folders(paths or get_hachi_paths()))
 
 
-def moves_own_folder(name: str) -> bool:
-    """Return whether a variable says where Hachi's own folder is, so a project can't set it."""
-    return name.upper() in _OWN_FOLDER_VARIABLES
+def is_ignored_in_projects(name: str) -> bool:
+    """Return whether Hachi ignores a variable in a project's file, even in a trusted folder."""
+    return name.upper() in _NOT_FOR_PROJECTS
 
 
 def parse_env_text(text: str) -> dict[str, str]:
@@ -236,6 +248,16 @@ def parse_env_text(text: str) -> dict[str, str]:
     return values
 
 
+def _is_surely_a_name(text: str) -> bool:
+    """Return whether *text* is the name of a variable, and not a part of a value.
+
+    A line of a private key has upper and lower case, and names seldom do.
+    """
+    if not _NAME.fullmatch(text):
+        return False
+    return text in {text.upper(), text.lower()} or can_redirect_traffic(text)
+
+
 def _is_still_trusted(trusted: _TrustedFile, content: bytes) -> bool:
     """Return whether trust in a file covers *content*. Any change of the file ends it."""
     return trusted.sha256 == _fingerprint(content)
@@ -247,7 +269,7 @@ def _is_own_folder(place: Path, paths: HachiPaths) -> bool:
 
 def _usable_values(content: bytes) -> dict[str, str]:
     values = parse_env_text(content.decode("utf-8"))
-    return {name: value for name, value in values.items() if not moves_own_folder(name)}
+    return {name: value for name, value in values.items() if not is_ignored_in_projects(name)}
 
 
 def _read_bytes(place: Path) -> bytes:
