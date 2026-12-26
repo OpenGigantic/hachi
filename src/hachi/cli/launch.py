@@ -256,10 +256,7 @@ def _launch_assistant(
         pass
 
     if repl:
-        if resume_id is not None:
-            _run_repl(resume_session_id=resume_id)
-        else:
-            _run_repl()
+        _run_repl(resume_session_id=resume_id)
         return
 
     _launch_cockpit(resume_session_id=resume_id)
