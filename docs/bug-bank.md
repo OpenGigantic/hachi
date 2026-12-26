@@ -11338,6 +11338,20 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1105: After a restart, an earlier message couldn't be edited any more
+
+- Symptom: You edited an earlier message, and Hachi answered "Hachi can't go back to that message anymore".
+  This happened after a restart, and in a chat that had been quiet and whose agent was closed to make room.
+  The conversation itself had come back whole.
+  In the web UI, Edit was also gone for every message after you had reloaded the page.
+- Root cause: `TurnLog` knows only the turns that the agent itself ran, and a new agent starts with an empty one.
+  The web UI knew the turn only of messages that were sent from the same page.
+- Fix: If the log doesn't have the turn, `TurnRewindMixin` finds it and every later one in the transcript, and builds the history again from what was said before it.
+  The new agent starts without an active skill, as after any restart.
+  The web UI takes the turn of a message from the saved history.
+- Avoid: What an agent remembers only in memory is gone with the agent.
+  Look in the database before you say that something doesn't exist.
+- Locked by: `tests/integration/test_edits_of_saved_chats.py`, and `names the turns of a conversation from before the page was opened` in `frontend/src/lib/data/domains/chat.edit.test.ts`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.

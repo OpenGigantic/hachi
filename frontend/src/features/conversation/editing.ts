@@ -11,7 +11,7 @@ export interface EditView {
 }
 
 /**
- * Whether you can edit a message: one you sent in this tab's live session, so the
+ * Whether you can edit a message: one of yours in the open conversation, so the
  * gateway can rewind to its turn. An edit resends only text, so a message with
  * attachments would lose them, and can't be edited.
  */

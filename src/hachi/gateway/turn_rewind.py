@@ -5,6 +5,9 @@ how an edited message replaces the turn it came from. The rewind runs inside
 ``AgentSession.chat`` while it holds the session's chat lock, right before the new
 turn, so no other turn can start in between.
 
+The turn can be one that an earlier agent of the conversation ran, before a restart for
+example. The transcript knows those.
+
 It checks everything that can refuse it first, so a refused rewind changes nothing.
 Then it deletes the transcript rows, cuts the in-memory history, and clears what the
 removed turns left behind: the memory prefetch, runs waiting on them, and the title
@@ -25,7 +28,7 @@ from hachi.core.agent import without_declined
 from hachi.core.errors import RewindError
 from hachi.core.events import SESSION_REWOUND, now_iso
 from hachi.core.llm import Message
-from hachi.core.memory import separate_questions
+from hachi.core.memory import TurnCheckpoint, separate_questions
 from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
 from hachi.core.runtime.waits import get_wait_registry
@@ -34,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from collections.abc import Set as AbstractSet
 
-    from hachi.core.memory import MemoryManager, TurnCheckpoint
+    from hachi.core.memory import MemoryManager
     from hachi.core.sessions import SessionStore
     from hachi.gateway.turns import TurnRequest
 
@@ -44,6 +47,15 @@ logger = logging.getLogger(__name__)
 # messages a rebuilt history keeps (the same as resuming a session).
 _MAX_TURNS = 500
 _REBUILD_MESSAGES = 40
+# What a new agent for a saved conversation starts with.
+_NEW_AGENT = TurnCheckpoint(
+    active_skill=None,
+    pending_compaction=False,
+    pending_old_skill=None,
+    skill_start_index=0,
+    ledger_length=0,
+    last_user_query="",
+)
 
 
 @dataclass(frozen=True)
@@ -88,8 +100,11 @@ class TurnLog:
         return []
 
     def drop(self, marks: Sequence[TurnMark]) -> None:
-        """Forget *marks*, the last turns in the log, and remember they were rewound."""
-        del self._marks[len(self._marks) - len(marks) :]
+        """Forget *marks*, the session's last turns, and remember they were rewound.
+
+        There can be more of them than the log has, if another agent ran the first ones.
+        """
+        del self._marks[max(0, len(self._marks) - len(marks)) :]
         for mark in marks:
             self._rewound[mark.turn_id] = None
         for turn_id in list(self._rewound)[: -self._max_turns]:
@@ -142,9 +157,9 @@ class TurnRewindMixin:
         """
         if turn is None or turn.rewind_to is None:
             return
-        removed = self._turn_log.from_turn(turn.rewind_to)
+        removed = self._turns_from(turn.rewind_to)
         if not removed:
-            if self._turn_log.was_rewound(turn.rewind_to):
+            if self._was_rewound(turn.rewind_to):
                 return  # A retried send whose rewind already happened.
             raise RewindError(
                 "Hachi can't go back to that message anymore. Send your change as a new message.",
@@ -190,6 +205,26 @@ class TurnRewindMixin:
             store_session_id,
             target.turn_id,
             len(removed),
+        )
+
+    def _turns_from(self, turn_id: str) -> list[TurnMark]:
+        """Return the turn *turn_id* and every later one, or [] if the session hasn't got it.
+
+        The transcript knows the turns that an earlier agent of this session ran (BB-1105).
+        Their messages aren't in this agent's history, so that is built again.
+        """
+        store, session_id = self._session_store, self._session_id
+        if (marks := self._turn_log.from_turn(turn_id)) or store is None or session_id is None:
+            return marks
+        return [
+            TurnMark(turn, Message(role="user", content=""), row_id, _NEW_AGENT)
+            for turn, row_id in store.read_turns_from(session_id, turn_id)
+        ]
+
+    def _was_rewound(self, turn_id: str) -> bool:
+        store, session_id = self._session_store, self._session_id
+        return self._turn_log.was_rewound(turn_id) or (
+            store is not None and session_id is not None and store.was_rewound(session_id, turn_id)
         )
 
     def _earlier_turns(
