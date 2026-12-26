@@ -22,16 +22,14 @@ _FORMS = (
     re.compile(rf"{_DAY}\s+(?:of\s+)?{_MONTH}{_YEAR}", re.IGNORECASE),
     re.compile(rf"\b{_MONTH}\s+{_DAY}{_YEAR}", re.IGNORECASE),
 )
-_NUMBERS = ("a", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
-_SPAN = rf"(?P<count>{'|'.join(_NUMBERS)}|[0-9]{{1,2}})\s+(?P<unit>day|week)s?\b"
-# How far away the task says that its date is, such as "in one week" and "7 days left".
-_CLAIMS = (
-    re.compile(rf"\b(?:in|exactly|only|just)\s+{_SPAN}", re.IGNORECASE),
-    re.compile(
-        rf"\b{_SPAN}\s+(?:\w+\s+)?"
-        r"(?:before|prior|away|left|remain\w*|ahead|to go|until|from now)\b",
-        re.IGNORECASE,
-    ),
+_NUMBERS = (
+    *("a", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"),
+    *("eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen"),
+    *("nineteen", "twenty"),
+)
+# Such as "in one week", "7 days left", and "the five-day-before reminder".
+_SPAN = re.compile(
+    rf"\b(?P<count>{'|'.join(_NUMBERS)}|[0-9]{{1,2}})[\s-]+(?P<unit>day|week)s?\b", re.IGNORECASE
 )
 # How long before a date people mostly want to be reminded, by the number of days.
 _USUAL = {
@@ -65,9 +63,9 @@ def find_doubt(day: date, text: str, today: date) -> str:
     if len(later) != 1:
         return ""  # Which of the dates it is about isn't clear.
     distance, from_today = (later[0] - day).days, (day - today).days
-    claims = {_read_days(found) for form in _CLAIMS for found in form.finditer(text)}
+    named = {_read_days(found) for found in _SPAN.finditer(text)}
     is_usual = distance in _USUAL or distance > max(_USUAL) or from_today <= _SOON
-    if is_usual or {distance, from_today} & claims:
+    if is_usual or {distance, from_today} & named:
         return ""
     others = (f"{name} before is {later[0] - timedelta(days=n)}" for n, name in _USUAL.items())
     return (
@@ -82,10 +80,10 @@ def _describe(day: date, other: date) -> str:
     return f"{_count_days(other - day)} {side} {other:%A, %Y-%m-%d}"
 
 
-def _read_days(claim: re.Match[str]) -> int:
-    count = claim["count"].lower()
+def _read_days(span: re.Match[str]) -> int:
+    count = span["count"].lower()
     number = int(count) if count.isdigit() else max(1, _NUMBERS.index(count))
-    return number * (7 if claim["unit"].lower() == "week" else 1)
+    return number * (7 if span["unit"].lower() == "week" else 1)
 
 
 def _count_days(distance: timedelta) -> str:

@@ -197,6 +197,23 @@ def test_a_day_that_the_user_named_is_kept(scheduler: Scheduler, task: str) -> N
 
 
 @pytest.mark.parametrize(
+    "task",
+    [
+        "Your visa ends on 1 March 2050, five days from this reminder (24 February 2050).",
+        "Your visa ends on 1 March 2050, 5 days from today.",
+        "Pack for the flight on 1 March 2050. Today is the five-day-before reminder.",
+        "Order a cake. The birthday is on 8 March 2050, which is 12 days after this reminder.",
+        "Order a cake. The birthday is on 8 March 2050, twelve days later.",
+    ],
+)
+def test_the_number_of_days_counts_in_any_words(scheduler: Scheduler, task: str) -> None:
+    """BB-1093: the model named the days as the refusal asked, and was refused again."""
+    asked = {"name": "visa", "task": task, "kind": "once", "run_at": "2050-02-24T09:00:00"}
+
+    assert json.loads(_call(scheduler, "create_schedule", **asked))["status"] == "scheduled"
+
+
+@pytest.mark.parametrize(
     ("days", "said"),
     [(1, "The visa ends on"), (3, "The user asked for this in 3 days. It ends on")],
 )

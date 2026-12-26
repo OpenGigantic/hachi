@@ -297,6 +297,7 @@ Until 1.0, a minor version can include breaking changes.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
+- A reminder on a day that you name yourself, such as 24 February for a visa that ends on 1 March, isn't refused any more after the model has said how many days before it is.
 
 ## 0.4.1 - 2026-12-25
 
