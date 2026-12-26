@@ -19,8 +19,10 @@ import math
 import random
 import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict
@@ -49,6 +51,42 @@ _TRANSIENT_EXCEPTION_NAMES: tuple[str, ...] = (
     "OverloadedError",
     "ServiceUnavailable",
 )
+
+
+_MAX_RETRY_AFTER_S: float = 60.0
+
+
+def extract_retry_after_seconds(
+    exc: BaseException, *, max_wait_s: float = _MAX_RETRY_AFTER_S
+) -> float | None:
+    """Parse HTTP ``Retry-After`` seconds or HTTP-date from *exc*, clamped to *max_wait_s*."""
+    headers = getattr(exc, "headers", None) or getattr(
+        getattr(exc, "response", None), "headers", None
+    )
+    if not isinstance(headers, Mapping):
+        return None
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if not raw:
+        return None
+    text = str(raw).strip()
+    try:
+        return max(0.0, min(max_wait_s, float(text)))
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(text)
+            dt = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
+            return max(0.0, min(max_wait_s, (dt - datetime.now(UTC)).total_seconds()))
+        except (TypeError, ValueError):
+            return None
+
+
+def _retry_sleep_seconds(exc: BaseException, policy: RetryPolicy, attempt: int) -> float:
+    """Return delay before next retry, honoring ``Retry-After`` when present (BB-373)."""
+    retry_after = extract_retry_after_seconds(exc)
+    if retry_after is not None:
+        return retry_after
+    base_wait = policy.backoff_base_s * (2 ** (attempt - 1))
+    return base_wait * random.uniform(0.5, 1.5) if base_wait > 0.0 else 0.0  # noqa: S311 - retry jitter, not crypto
 
 
 def _is_transient(exc: BaseException) -> bool:
@@ -155,6 +193,8 @@ class HealthRecorder:
     """
 
     _WINDOW = 20  # calls retained for error-rate calculation
+
+    _handles_stream_retries: bool = True
 
     def __init__(
         self,
@@ -299,8 +339,7 @@ def resilient_call(
             recorder.record_failure()
             if not _is_transient(exc) or attempt >= policy.max_attempts:
                 raise
-            base_wait = policy.backoff_base_s * (2 ** (attempt - 1))
-            wait = base_wait * random.uniform(0.5, 1.5) if base_wait > 0.0 else 0.0  # noqa: S311 - retry jitter, not crypto
+            wait = _retry_sleep_seconds(exc, policy, attempt)
             logger.debug(
                 "resilient_call: attempt %d/%d failed (%s); retrying in %.2fs",
                 attempt,
@@ -338,6 +377,8 @@ class ResilientClient(BaseLLMClient):
         recorder: Health recorder for the primary provider.
         fallbacks: Optional ordered list of ``(client, recorder)`` fallback pairs.
     """
+
+    _handles_stream_retries: bool = True
 
     def __init__(
         self,
@@ -449,6 +490,34 @@ class ResilientClient(BaseLLMClient):
             yield response.content
         return response
 
+    def _stream_primary_once(
+        self,
+        messages: list[Message],
+        system_prompt: str | None,
+        tools: list[dict[str, Any]] | None,
+        dynamic_system: str | None,
+        emitted_flag: list[bool],
+    ) -> Generator[str, None, LLMResponse]:
+        """Stream one attempt from ``self._inner``, tracking whether any chunk was emitted."""
+        inner_gen = self._inner.generate_stream(
+            messages=messages,
+            system_prompt=system_prompt,
+            tools=tools,
+            dynamic_system=dynamic_system,
+        )
+        while True:
+            try:
+                chunk = next(inner_gen)
+            except StopIteration as stop:
+                response: LLMResponse = stop.value
+                return response
+            emitted_flag[0] = True
+            try:
+                yield chunk
+            except GeneratorExit:
+                inner_gen.close()
+                raise
+
     def generate_stream(
         self,
         messages: list[Message],
@@ -470,59 +539,43 @@ class ResilientClient(BaseLLMClient):
                 )
             raise RuntimeError(f"Provider {self._recorder._provider} circuit breaker is open")
 
-        # Streaming complicates the retry/fallback story; we use the primary directly
-        # for streaming and fall back to generate() on failure.
-        t0 = time.monotonic()
-        # BB-118: track whether any text reached the caller; after that, failing
-        # over would append the fallback's full answer to the partial output.
-        emitted = False
-        try:
-            # Capture and RETURN the inner generator's value (the final LLMResponse).
-            # Delegate by hand (instead of `yield from`) so we can see whether a chunk
-            # was yielded, while still capturing StopIteration.value; dropping it makes
-            # this generator return None, so callers that read the streamed
-            # response (loop.run -> response.usage) crash on a successful stream.
-            inner_gen = self._inner.generate_stream(
-                messages=messages,
-                system_prompt=system_prompt,
-                tools=tools,
-                dynamic_system=dynamic_system,
-            )
-            while True:
-                try:
-                    chunk = next(inner_gen)
-                except StopIteration as stop:
-                    response: LLMResponse = stop.value
-                    break
-                emitted = True
-                try:
-                    yield chunk
-                except GeneratorExit:
-                    # BB-118: the consumer abandoned the stream (e.g. a user Stop);
-                    # close the provider stream now, as `yield from` used to.
-                    inner_gen.close()
-                    raise
-            latency_ms = (time.monotonic() - t0) * 1000
-            self._recorder.record_success(latency_ms)
-            self._active_client = self._inner
-            self.model = getattr(self._inner, "model", self.model)
-            return response
-        except Exception as exc:
-            self._recorder.record_failure()
-            if emitted or not self._fallbacks:
-                # BB-118: mid-stream failure; never retry/fail over (matches
-                # ExecutionLoop._stream_generate).
-                raise
-            logger.warning(
-                "ResilientClient.generate_stream: primary failed (%s); "
-                "falling back to generate() via chain",
-                type(exc).__name__,
-            )
-            return (
-                yield from self._fallback_stream_generate(
-                    messages, system_prompt, tools, dynamic_system
+        last_exc: Exception | None = None
+        for attempt in range(1, max(1, self._policy.max_attempts) + 1):
+            if attempt > 1 and not self._recorder.snapshot().is_usable():
+                break
+            t0 = time.monotonic()
+            emitted_flag = [False]
+            try:
+                response = yield from self._stream_primary_once(
+                    messages, system_prompt, tools, dynamic_system, emitted_flag
                 )
+                self._recorder.record_success((time.monotonic() - t0) * 1000)
+                self._active_client = self._inner
+                self.model = getattr(self._inner, "model", self.model)
+                return response
+            except Exception as exc:
+                self._recorder.record_failure()
+                if emitted_flag[0]:
+                    raise
+                last_exc = exc
+                if _is_transient(exc) and attempt < self._policy.max_attempts:
+                    time.sleep(_retry_sleep_seconds(exc, self._policy, attempt))
+                    continue
+                break
+
+        if not self._fallbacks:
+            assert last_exc is not None  # noqa: S101 - loop ran at least once
+            raise last_exc
+        logger.warning(
+            "ResilientClient.generate_stream: primary failed (%s); "
+            "falling back to generate() via chain",
+            type(last_exc).__name__,
+        )
+        return (
+            yield from self._fallback_stream_generate(
+                messages, system_prompt, tools, dynamic_system
             )
+        )
 
     def list_models(self) -> list[str]:
         """Delegate to the inner client (no retry needed for model listing)."""
