@@ -3815,6 +3815,14 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-1400: Search returned duplicate skill names that peek and load rejected
+
+- Symptom: Two files defined the same skill name and both search hits led to a missing skill error.
+- Root cause: Search dropped the file stem that the resolver needs to distinguish the two skills.
+- Fix: Search returns `stem:name` for ambiguous hits, and peek and load suggest only visible matches.
+- Avoid: Return qualified IDs for ambiguous names and suggest only visible skills.
+- Locked by: `tests/unit/og_engine/test_engine_passes.py::test_duplicate_skill_names_round_trip`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
