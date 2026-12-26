@@ -773,7 +773,7 @@ Each tab signs in on its own, and closing the tab forgets the token.
 | `HACHI_SMTP_PASSWORD` | unset | SMTP password or app-specific password. |
 | `HACHI_SMTP_FROM` | `SMTP_USER` | Override the From: address (defaults to `SMTP_USER`). |
 | `HACHI_SMTP_TO` | unset | Default recipient for `send_email_digest` and digest flushes. |
-| `HACHI_REST_ALLOWLIST` | unset | Comma list of hosts the Universal REST Adapter may call. A request whose headers carry a vault secret must use `https://`; plain `http://` is allowed only to `localhost` or a loopback address. |
+| `HACHI_REST_ALLOWLIST` | unset | Comma list of hosts that the web tools of your skills may call. If it is unset, only the skills that ship with Hachi can call the address that is written in them, such as the weather. If you set it, only this list counts, so name their hosts too, or write `none` to refuse them all. A request whose headers carry a vault secret must use `https://`; plain `http://` is allowed only to `localhost` or a loopback address. |
 | `HACHI_REST_ALLOW_PRIVATE` | `false` | Allow REST/webhook and browser calls to private/loopback hosts (use with care). |
 | `HACHI_ALLOW_OUTBOUND_SECRETS` | `false` | When `true`, disables automatic redaction of API keys/tokens/private keys in outbound Slack/Discord/WhatsApp/Telegram messages. Leave off so secrets can't be accidentally leaked. |
 

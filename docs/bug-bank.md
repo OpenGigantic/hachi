@@ -11337,3 +11337,33 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1100: Weather and the other bundled web skills were blocked on a new installation
+
+- Symptom: "What is the weather in Chennai?" ended with "Blocked by outbound policy", because `HACHI_REST_ALLOWLIST` wasn't set.
+  All 15 bundled skills with a web address had the problem.
+  The address of the currency skill had moved too, so that one failed even with the setting.
+- Root cause: BB-53 closed the way for every address, and nobody made an exception for the ones that ship with Hachi.
+  The tests of the skills only read the files and never made a call.
+- Fix: `find_bundled_host` returns the host of a web tool whose whole definition is the one in the package, and only that host is allowed without the setting.
+  A changed tool, any other skill, and everybody who has set a list are treated as before.
+- Avoid: Test a bundled skill the way that a new user gets it, without any setting.
+- Locked by: `tests/integration/test_bundled_web_skills.py`.
+
+### BB-1101: The translator translated only "salt" of "salt & pepper"
+
+- Symptom: The words after `&`, `#`, or `?` were missing in a web tool's request.
+  Nothing told the model or the person.
+- Root cause: `_fill_path_params` put the words into the address as they were, and these characters end a part of it.
+- Fix: The words are escaped.
+  A `/` stays in the path, because `owner/project` has two steps, and words that are escaped already stay as they are.
+- Avoid: Escape everything that goes into an address, for the part in which it stands.
+- Locked by: `test_words_with_special_characters_arrive_whole` in `tests/integration/test_bundled_web_skills.py`.
+
+### BB-1102: A key in the address of a web tool was sent along
+
+- Symptom: Hachi removes API keys from what a web tool sends, but not if the words stand in the address, as in the translator.
+- Root cause: The keys were removed from the parameters after the address was built.
+- Fix: `_without_secrets` cleans all arguments before anything is built from them.
+- Avoid: Clean data where it comes in, not at one of the places where it is used.
+- Locked by: `test_a_key_in_the_address_is_not_sent` in `tests/integration/test_bundled_web_skills.py`.
