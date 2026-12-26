@@ -43,6 +43,9 @@ _READINESS_REQUEST_TIMEOUT_SECONDS = 2.0
 #: How long to wait between readiness requests, in seconds.
 _READINESS_POLL_INTERVAL_SECONDS = 0.05
 
+#: The longest that a running service takes to notice a stop signal, in seconds.
+_LONGEST_SLEEP_SECONDS = 1.0
+
 
 def _gateway_readiness_probe() -> tuple[bool, list[str], dict[str, str]]:
     """Derive readiness blockers for the gateway with per-check detail.
@@ -148,10 +151,12 @@ def _wait_until_interrupted() -> None:
     """Keep the process alive until Ctrl+C, or a signal that asks it to stop.
 
     On Windows, Ctrl+C interrupts ``time.sleep`` but not a wait on a lock or an event (BB-332).
+    On Linux, another thread can get the signal. Then nothing interrupts the sleep, and Python
+    raises here once it is over, so each one is short (BB-1131).
     """
     stop_as_with_ctrl_c()
     while True:
-        time.sleep(60.0)
+        time.sleep(_LONGEST_SLEEP_SECONDS)
 
 
 def _is_loopback_host(host: str) -> bool:
