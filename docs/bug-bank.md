@@ -11354,5 +11354,5 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The end of a turn was a fixed moment, and only the question about the cost cap moved it.
 - Fix: `TurnTime` has the end of a turn, which moves by the time that the turn has waited for a person.
   The loop, its tool calls, and its model calls all read it there.
-- Avoid: Don't copy a deadline that can move. Ask its owner each time.
+- Avoid: Don't copy a deadline that can move, but ask its owner each time.
 - Locked by: `test_the_wait_for_a_person_does_not_use_up_the_turn` in `tests/integration/test_gateway_approvals.py`.
