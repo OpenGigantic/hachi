@@ -256,6 +256,9 @@ The command asks Google to end the access, and deletes the sign-in from this com
 That includes a sign-in that you made on the Integrations screen of the web UI.
 It works without `GOOGLE_CLIENT_ID`.
 
+Google ends the access of every program that uses the same Google Cloud project, so Hachi on your other computers loses it too.
+It can take some time until that has [full effect](https://developers.google.com/identity/protocols/oauth2/native-app).
+
 | Exit status | Meaning |
 |-------------|---------|
 | 0 | Google confirmed that the access ended, or no sign-in was saved. |
