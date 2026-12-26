@@ -148,6 +148,7 @@ Word, Excel, and PDF files can be read with the [`files` extra](configuration.md
 Hachi doesn't write them: it saves a web page that Word opens, or a CSV file that Excel opens.
 
 Hachi keeps a copy of each file before its file tools change it, so you can ask it to undo the change.
+A chat takes back only its own changes, also after a restart, and Hachi names the file before it asks you.
 A terminal command that changes a file, such as `cp` or `sed -i`, leaves no copy.
 What it may read and change depends on your [permission tier](#permissions--security-tiers).
 

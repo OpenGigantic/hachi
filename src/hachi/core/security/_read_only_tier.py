@@ -167,10 +167,24 @@ class ToolAccess:
         concern = self._open_concern(tool_name, handler, tool_input or {})
         if concern is None:
             return None
+        return self._ask(tool_name, describe_call(tool_name, tool_input or {}), concern)
+
+    def undo_refusal(self, summary: str, *, removes_file: bool) -> str | None:
+        """Return why a change of a file may not be taken back, or None if it may.
+
+        This asks the user, and waits for the answer, if a switch covers it.
+
+        Args:
+            summary: The file, and what happens to it.
+            removes_file: Whether that deletes the file, instead of restoring what was in it.
+        """
+        concern = self._ask_before.undo_concern(removes_file=removes_file)
+        return None if concern is None else self._ask("rollback_changes", summary, concern)
+
+    def _ask(self, tool_name: str, summary: str, concern: str) -> str | None:
         if self._approver is None:
             return f"Permission Denied: {concern}"
-        call = describe_call(tool_name, tool_input or {})
-        approved, reason = self._approver.require(tool_name, call, concern)
+        approved, reason = self._approver.require(tool_name, summary, concern)
         return None if approved else f"Permission Denied: {reason}"
 
     def _only_reads(self, tool: str, handler: Callable[..., object]) -> bool:

@@ -23,6 +23,7 @@ from hachi.core.llm import repair_text
 from hachi.core.security import (
     InteractivePermissionGate,
     PermissionGate,
+    ToolAccess,
     command_words,
     run_contained,
 )
@@ -53,6 +54,7 @@ from hachi.tools._native_commands import (
 )
 from hachi.tools._terminal_path_guard import build_terminal_env
 from hachi.tools._text_formats import find_format_problem
+from hachi.tools._undo import undo_change
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 _SHOWN_NAME_CHARS = 80
@@ -382,7 +384,9 @@ def _make_edit_file(
     return edit_file
 
 
-def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
+def _make_rollback_changes(
+    checkpoints: CheckpointManager, access: ToolAccess
+) -> Callable[..., str]:
     """Create the rollback tool that undoes the most recent file change."""
 
     def rollback_changes(path: str = "") -> str:
@@ -390,13 +394,7 @@ def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
             target = _normalize_user_path(path) if path.strip() else None
         except UnusableNameError as exc:
             return f"Error: {exc}"
-        result = checkpoints.rollback(target)
-        status = result.get("status")
-        if status == "restored":
-            return f"Restored previous version of {result['path']}."
-        if status == "removed":
-            return f"Removed {result['path']} (it did not exist before the change)."
-        return "Nothing to roll back."
+        return undo_change(checkpoints, access, target)
 
     return rollback_changes
 
@@ -595,4 +593,6 @@ def register_os_tools(
 
     registry.register(EDIT_FILE_SCHEMA, _make_edit_file(gate, checkpoints))
     if checkpoints is not None:
-        registry.register(ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints))
+        registry.register(
+            ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints, registry.access)
+        )
