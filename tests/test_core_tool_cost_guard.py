@@ -9,8 +9,8 @@ This test is deterministic (no API call, no live provider) and runs as part
 of the standard pytest suite.  A deliberate brain.og bloat will cause it to
 fail; reverting the bloat will fix it.
 
-Baseline: 5 673 tokens (offline measurement, 2026-06-28,
-18 core tools, 1-byte-≈-4-chars heuristic).
+Baseline: ``OFFLINE_BASELINE_TOKENS`` in the harness (2026-12-26, 24 core tools,
+1-token-≈-4-bytes heuristic).
 """
 
 from __future__ import annotations
@@ -27,11 +27,10 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 
 # ---------------------------------------------------------------------------
-# Recorded baseline (offline run, 2026-06-28)
+# Recorded baseline (offline run, 2026-12-26)
 # ---------------------------------------------------------------------------
 
-_BASELINE_TOTAL_TOKENS = 5_673
-_TOOL_JSON_BYTES_BASELINE = 26_835  # core-tool schema size at baseline
+_TOOL_JSON_BYTES_BASELINE = 14_804  # core-tool schema size at baseline
 _TOLERANCE = 0.10  # 10 % growth ceiling
 
 
@@ -64,10 +63,11 @@ class TestCoreToolCostGuard:
         result = harness.count_prompt_tokens()
 
         total = result["total_tokens"]
-        ceiling = int(_BASELINE_TOTAL_TOKENS * (1 + _TOLERANCE))
+        baseline = harness.OFFLINE_BASELINE_TOKENS
+        ceiling = int(baseline * (1 + _TOLERANCE))
         assert total <= ceiling, (
             f"Prompt grew too large: {total} tokens > {ceiling} ceiling "
-            f"({_BASELINE_TOTAL_TOKENS} baseline + {int(_TOLERANCE * 100)}% tolerance). "
+            f"({baseline} baseline + {int(_TOLERANCE * 100)}% tolerance). "
             f"Breakdown: system:{result['system_tokens']} "
             f"tool:{result['tool_tokens']} user:{result['user_tokens']}. "
             "Reduce brain.og or core-tool schemas to bring it back under budget."

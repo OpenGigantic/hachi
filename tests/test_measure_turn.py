@@ -4,11 +4,8 @@ Tests for the offline measurement harness.
 Asserts that ``count_prompt_tokens`` is:
   1. Deterministic (same result on repeated calls with the same registry).
   2. Structurally correct (all expected keys present, reasonable types).
-  3. Within ±20 % of the recorded offline baseline from ``COST_BASELINE.json``
-     (the existing measurement at brain.og revision + lazy-tool trim, ~5 037 tokens
-     from the live run).  20 % tolerance handles the char-based estimator vs a real
-     tokenizer.
-  4. Reports at least the 18 known core tools (OS + OG + memory + session + use_tools).
+  3. Within ±10 % of ``OFFLINE_BASELINE_TOKENS``.
+  4. Counts every core tool.
 
 No live API calls.  The HACHI_DISABLE_DOTENV_AUTOLOAD guard is set by the script
 module on import, so conftest's existing guard is not double-applied.
@@ -21,14 +18,8 @@ from typing import Any
 
 import pytest
 
-_REPO_ROOT = Path(__file__).parent.parent
-_BASELINE_FILE = _REPO_ROOT / "benchmarks" / "COST_BASELINE.json"
-
-# The live "after" baseline captured on 2026-06-28: 5 037 input tokens for a trivial
-# turn (brain.og + 19 core tool schemas + 10-token user message).
-# Offline estimator uses 4 bytes/token, so the estimated total will differ; allow ±20 %.
-_LIVE_BASELINE_TOKENS = 5_037
-_TOLERANCE = 0.20
+_SHIPPED_BRAIN_FILE = Path(__file__).parent.parent / "src/hachi/default_skills/brain.og"
+_TOLERANCE = 0.10
 
 
 @pytest.fixture(scope="module")
@@ -41,11 +32,8 @@ def registry():
 
 @pytest.fixture(scope="module")
 def brain_content() -> str:
-    """brain.og text (empty string when the file is absent, so unit tests still pass)."""
-    from hachi.core.config import get_hachi_paths
-
-    p = get_hachi_paths().brain_file
-    return p.read_text(encoding="utf-8") if p.exists() else ""
+    """The system prompt that Hachi ships."""
+    return _SHIPPED_BRAIN_FILE.read_text(encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
@@ -111,6 +99,15 @@ def test_offline_is_deterministic(brain_content: str, registry) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_every_core_tool_is_counted(registry) -> None:
+    """BB-1145: the script left out 5 of 24 core tools, so the limit on the size didn't hold."""
+    from hachi.gateway.orchestrator import _CORE_TOOL_NAMES
+
+    counted = {schema["name"] for schema in registry.get_schemas(active_groups=set())}
+
+    assert counted == _CORE_TOOL_NAMES
+
+
 def test_offline_core_tool_count_at_least_18(offline_metrics: dict[str, Any]) -> None:
     """OS (4) + OG (6-8) + use_tools (1) + memory (6) + session (1) = ≥18 core tools."""
     count = offline_metrics["core_tool_count"]
@@ -118,33 +115,20 @@ def test_offline_core_tool_count_at_least_18(offline_metrics: dict[str, Any]) ->
 
 
 # ---------------------------------------------------------------------------
-# Tolerance vs the live baseline
+# Tolerance vs the recorded baseline
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(
-    not _BASELINE_FILE.exists(),
-    reason="COST_BASELINE.json not present; tolerance check skipped",
-)
-def test_offline_total_within_tolerance_of_live_baseline(
-    offline_metrics: dict[str, Any],
-    brain_content: str,
-) -> None:
-    """Offline estimate must be within ±20 % of the live 5037-token baseline.
-
-    The estimator is rough (4 bytes/token), but the canonical query + brain.og + 19
-    core tools produce a stable total.  A >20 % deviation signals that either the
-    brain.og grew significantly or the tool set changed substantially.
-    """
-    if not brain_content:
-        pytest.skip("brain.og absent in this environment; tolerance check skipped")
+def test_offline_total_within_tolerance_of_the_baseline(offline_metrics: dict[str, Any]) -> None:
+    """A larger deviation means that brain.og or the set of core tools changed a lot."""
+    from scripts.measure_turn import OFFLINE_BASELINE_TOKENS
 
     total = offline_metrics["total_tokens"]
-    lo = _LIVE_BASELINE_TOKENS * (1 - _TOLERANCE)
-    hi = _LIVE_BASELINE_TOKENS * (1 + _TOLERANCE)
+    lo = OFFLINE_BASELINE_TOKENS * (1 - _TOLERANCE)
+    hi = OFFLINE_BASELINE_TOKENS * (1 + _TOLERANCE)
     assert lo <= total <= hi, (
-        f"Offline token estimate {total:,} is outside ±{_TOLERANCE:.0%} of live "
-        f"baseline {_LIVE_BASELINE_TOKENS:,} (expected {lo:.0f}–{hi:.0f})"
+        f"Offline token estimate {total:,} is outside ±{_TOLERANCE:.0%} of the "
+        f"baseline {OFFLINE_BASELINE_TOKENS:,} (expected {lo:.0f}–{hi:.0f})"
     )
 
 
