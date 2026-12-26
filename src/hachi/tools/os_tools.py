@@ -494,8 +494,8 @@ def _make_guarded_run_shell_script(gate: Any) -> Callable[..., str]:
 WRITE_FILE_SCHEMA = {
     "name": "write_file",
     "description": "Write string content to a local file. Will overwrite the file if it already "
-    "exists, and will create parent directories if needed. For .docx and .xlsx files, call "
-    'use_tools(group="documents"). For a PDF, write .html instead.',
+    "exists, and will create parent directories if needed. For .docx and .xlsx, "
+    'use_tools(group="documents"). For PDF, write .html.',
     "input_schema": {
         "type": "object",
         "properties": {
