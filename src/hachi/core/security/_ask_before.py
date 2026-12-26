@@ -109,7 +109,7 @@ class AskBeforePolicy:
         """Return why *action*, which a tool asks for, needs approval in every tier, or None."""
         if self.delete_files and _deletes_files(action):
             is_undo = action == "rollback_changes"
-            effect = "It takes back a change of a file" if is_undo else "It deletes files"
+            effect = "It deletes files" + (" or puts back older versions" if is_undo else "")
             return f"{effect}, {_because(_DELETING)}."
         return f"It sends data out, {_because(_SENDING)}." if self.network_egress else None
 

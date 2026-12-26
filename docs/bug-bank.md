@@ -11376,10 +11376,10 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The tool finds the change first, and `ToolAccess.undo_refusal` asks with the file and what happens to it.
   `CheckpointManager.take_back` then takes back exactly that change by its id, or nothing if it is gone.
   Nobody is asked when there is nothing to undo.
-  `AskBeforePolicy.action_concern`, which knows only the name of the tool, says that it takes back a change.
+  `AskBeforePolicy.action_concern`, which knows only the name of the tool, says that it deletes files or puts back older versions.
 - Avoid: Ask about what will happen, not about the input of the call.
   If time passes between the question and the action, act on the thing that was shown.
-- Locked by: `test_the_question_names_the_file_and_what_happens_to_it` in `tests/integration/test_undo_in_two_chats.py`, `test_a_change_that_is_gone_after_the_question_is_not_replaced_by_another` in `tests/unit/tools/test_undo.py`, and `test_a_refused_undo_does_not_claim_that_it_deletes_a_file` in `tests/unit/core/security/test_ask_before.py`.
+- Locked by: `test_the_question_names_the_file_and_what_happens_to_it` in `tests/integration/test_undo_in_two_chats.py`, `test_a_change_that_is_gone_after_the_question_is_not_replaced_by_another` in `tests/unit/tools/test_undo.py`, and `test_a_refused_undo_says_that_it_can_also_restore_a_file` in `tests/unit/core/security/test_ask_before.py`.
 
 ### BB-1073: An undo reported success although the saved copy was gone
 
