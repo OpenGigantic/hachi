@@ -13,7 +13,9 @@ import stat
 import time
 import unicodedata
 from contextlib import ExitStack, contextmanager, suppress
-from typing import TYPE_CHECKING
+from functools import wraps
+from pathlib import Path
+from typing import TYPE_CHECKING, ParamSpec
 
 from hachi.core.config import get_hachi_paths
 from hachi.core.errors import HachiError
@@ -21,12 +23,12 @@ from hachi.core.security import is_unneeded
 from hachi.core.storage._file_lock import file_lock
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+    from collections.abc import Callable, Iterator
 
 # A call holds a file for a moment. Only the copy of something large takes longer.
 _WAIT_SECONDS = 30.0
 _STEP_SECONDS = 0.02
+_Arguments = ParamSpec("_Arguments")
 
 
 class FileBusyError(HachiError):
@@ -38,6 +40,19 @@ class FileBusyError(HachiError):
             code="io.file_busy",
             http_status=409,
         )
+
+
+def answer_if_busy(tool: Callable[_Arguments, str]) -> Callable[_Arguments, str]:
+    """Let *tool* answer with the reason when it stops waiting for a file."""
+
+    @wraps(tool)
+    def _answer(*args: _Arguments.args, **kwargs: _Arguments.kwargs) -> str:
+        try:
+            return tool(*args, **kwargs)
+        except FileBusyError as exc:
+            return f"Error: {exc}"
+
+    return _answer
 
 
 @contextmanager
@@ -84,7 +99,7 @@ def _name_locks(path: Path) -> list[str]:
     folded = unicodedata.normalize("NFC", unicodedata.normalize("NFC", real).casefold())
     names = [hashlib.sha256(folded.encode("utf-8", "surrogatepass")).hexdigest()]
     with suppress(OSError):
-        info = os.stat(real)
+        info = Path(real).stat()
         if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:  # A hard link has another path.
             names.append(f"{info.st_dev}-{info.st_ino}")
     return names

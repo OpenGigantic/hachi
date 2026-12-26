@@ -27,7 +27,7 @@ from hachi.core.security import (
     command_words,
     run_contained,
 )
-from hachi.core.storage import CheckpointManager, FileBusyError, hold_files
+from hachi.core.storage import CheckpointManager, FileBusyError, answer_if_busy, hold_files
 from hachi.tools._file_editing import (
     EDIT_FILE_SCHEMA,
     EditError,
@@ -297,6 +297,7 @@ def _make_guarded_read_file(gate: Any) -> Callable[..., str]:
 def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[..., str]:
     """Create a permission-gated write_file tool (snapshots before overwriting)."""
 
+    @answer_if_busy
     def guarded_write_file(path: str, content: str) -> str:
         try:
             normalized = _normalize_user_path(path)
@@ -305,8 +306,7 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
         content = repair_text(content)
         if (refusal := find_write_refusal(gate, normalized)) is not None:
             return refusal
-        content_bytes = len(content.encode("utf-8"))
-        if content_bytes > gate.max_file_size_bytes:
+        if len(content.encode("utf-8")) > gate.max_file_size_bytes:
             return _TOO_LARGE_TO_WRITE
         with hold_files(normalized):
             failure = take_snapshot(checkpoints, normalized, "write_file")

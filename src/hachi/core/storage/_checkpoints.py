@@ -213,7 +213,11 @@ class CheckpointManager:
         raise NoChangeError(f"{lost} Another chat made it, so undo it there first.")
 
     def rollback(self, path: str | Path | None = None) -> dict[str, Any]:
-        """Take back the change that :meth:`find_change` returns, without a question."""
+        """Take back the change that :meth:`find_change` returns, without a question.
+
+        Raises:
+            FileBusyError: If another call keeps changing the file.
+        """
         try:
             change = self.find_change(path)
             self.take_back(change)

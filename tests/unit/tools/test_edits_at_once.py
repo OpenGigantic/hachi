@@ -263,16 +263,25 @@ def test_an_answer_is_not_saved_over_a_change_made_meanwhile(chat: Chat) -> None
     assert table.read_text(encoding="utf-8") == "item,count\nMilk,1\nEggs,12\n"
 
 
-def test_a_stopped_call_stops_waiting_and_changes_nothing(chat: Chat, shopping: Path) -> None:
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("edit_file", {"old_text": "Eggs", "new_text": "12 eggs"}),
+        ("write_file", {"content": "nothing left"}),
+    ],
+)
+def test_a_stopped_call_stops_waiting_and_changes_nothing(
+    chat: Chat, shopping: Path, tool: str, arguments: dict[str, str]
+) -> None:
     stop = threading.Event()
 
-    def _edit_until_stopped() -> str:
+    def _call_until_stopped() -> str:
         with commands_end_when(stop.is_set):  # As around each tool call of a turn.
-            return chat.edit(shopping, "Eggs", "12 eggs")
+            return chat.call(tool, path=str(shopping), **arguments)
 
     with ThreadPoolExecutor(1) as pool:
         with held(chat, lambda: chat.edit(shopping, "Milk", "Oat milk")):
-            waiting = pool.submit(_edit_until_stopped)
+            waiting = pool.submit(_call_until_stopped)
             wait([waiting], timeout=0.2)
             stop.set()
             assert "Nothing was changed" in waiting.result(timeout=10)

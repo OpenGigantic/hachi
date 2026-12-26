@@ -74,7 +74,11 @@ if TYPE_CHECKING:
     )
     from hachi.core.storage._live_marks import LiveMarks
     from hachi.core.storage._migrations import apply_migrations
-    from hachi.core.storage._user_file_lock import FileBusyError, hold_files
+    from hachi.core.storage._user_file_lock import (
+        FileBusyError,
+        answer_if_busy,
+        hold_files,
+    )
     from hachi.core.storage._word_forms import (
         find_words,
         has_same_words,
@@ -97,6 +101,7 @@ _EXPORTS = {
     "is_damaged_database": "_damaged_databases",
     "set_aside_database": "_damaged_databases",
     "FileBusyError": "_user_file_lock",
+    "answer_if_busy": "_user_file_lock",
     "hold_files": "_user_file_lock",
     "NotWritableError": "_file_lock",
     "file_lock": "_file_lock",
@@ -172,6 +177,7 @@ __all__ = [
     "UnreadableFileError",
     "VirusScanHook",
     "_build_extractor_chain",
+    "answer_if_busy",
     "apply_migrations",
     "atomic_write_chunks",
     "atomic_write_json",

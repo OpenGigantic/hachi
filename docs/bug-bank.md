@@ -11404,7 +11404,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Each chat has its own `ToolRegistry` and `CheckpointManager`, so nothing in one of them could keep the others out.
 - Fix: Every tool that changes a file holds it with `hold_files` in `src/hachi/core/storage/_user_file_lock.py`, from the read to the write.
   That is `edit_file`, `write_file`, the undo, `query_file` with `save_as`, `cp`, `mv`, and `rm`.
-  The locks are files in Hachi's state folder, so all chats and processes share them.
+  The locks are files in Hachi's state folder, so all chats share them, and so do processes with the same folder.
   One lock stands for the real file, without regard to links or upper and lower case.
   A call with two files takes both in one order, and a call that nobody waits for any more stops waiting and changes nothing.
 - Avoid: A tool that reads or copies a file and then changes it holds it with `hold_files` for all of that time.
