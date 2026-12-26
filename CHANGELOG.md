@@ -309,6 +309,8 @@ Until 1.0, a minor version can include breaking changes.
 - Your changes to a Google, Slack, or Notion skill stay.
   Before, the next chat overwrote them.
 - `hachi doctor --json` has the path of your skills folder in `skills_dir`, which the cookbook uses.
+- The bundled skills that repeat by themselves (Inbox Sentinel, DND Coordinator, and Urgent Escalator) now stop at midnight on your computer's clock (#1011).
+  Before, each went on with a paid model call every few minutes until you canceled it or a spending cap ended it.
 
 ## 0.4.1 - 2026-12-25
 

@@ -1,6 +1,6 @@
 ::meta
   title: Urgent Escalator
-  version: 1.0.0
+  version: 1.1.0
   domain: slack|monitoring|alerting
 
 ::index
@@ -16,14 +16,15 @@
 Monitors Slack for urgent messages; escalates via alert/SMS when user is away from keyboard.
 
 ::steps
-1. Enter a continuous monitoring loop checking specific Slack channels or Direct Messages.
-2. Use the LLM to parse incoming messages for critical flags:
+1. The Slack watch ends at the first midnight on the user's clock after the user started it, or earlier if the user says so. Each time the task goes on, first compare the current time with the end that the last wait names. If the end is over, stop: tell the user that the Slack watch is over and that they can start it again, and do nothing else.
+2. Enter a continuous monitoring loop checking specific Slack channels or Direct Messages.
+3. Use the LLM to parse incoming messages for critical flags:
    - Contains "@[User's Name]".
    - Contains keywords like "URGENT", "P0", "Production down", or "Blocker".
    - Originates from a designated VIP list (e.g., the CEO's Slack ID).
-3. If a critical message is detected, immediately trigger an escalation alert to the user.
-4. If the user doesn't respond in the terminal within 2 minutes, optionally trigger a secondary action (e.g., sending an SMS if an SMS tool is available).
-5. Suspend the workflow briefly before resuming the monitoring loop.
+4. If a critical message is detected, immediately trigger an escalation alert to the user.
+5. If the user doesn't respond in the terminal within 2 minutes, optionally trigger a secondary action (e.g., sending an SMS if an SMS tool is available).
+6. Suspend the workflow briefly (`core_suspend_workflow`, `wait_kind` "time") before resuming the monitoring loop, and put the end into the reason, as "Slack watch until <date> 00:00". If less time than that is left until the end, don't wait: stop as in step 1.
 
 ::assertions
 assert monitor_targets != "" "Specify which channels or users to monitor."
