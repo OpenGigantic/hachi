@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
+from hachi.cli.waiting_notice import WaitingNotice
 from hachi.core.config import get_hachi_paths
 from hachi.core.llm import Message, create_llm_client
 from hachi.gateway.errors import register_provider_error_handlers
@@ -61,6 +63,9 @@ def use_provider(
     """Return a function that saves a provider, with a key for it in the environment."""
     monkeypatch.setenv("OWN_KEY", "a-key")
     monkeypatch.setattr("hachi.core.agent._loop._LLM_RETRY_BASE_DELAY", 0.0)
+    # On a busy computer, the line about a long wait would be on stderr beside the error.
+    late = partial(WaitingNotice, first_after=3600.0, server_after=3600.0)
+    monkeypatch.setattr("hachi.cli.launch.WaitingNotice", late)
 
     def _save(kind: str, address: str) -> None:
         settings = get_hachi_paths().global_config_toml
