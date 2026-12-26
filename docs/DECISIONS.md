@@ -3089,3 +3089,21 @@ A type for each cell would double what the model has to write, and the JSON type
 A list of forbidden functions would miss the next one that can send data out, so the list names what is allowed.
 A refused formula costs one more call, while data that was sent can't be taken back.
 A person who loses a document loses more than with a text file, because the tools can't show what changes in it.
+## Undo file changes per conversation (2026-12-26)
+
+Found.
+All chats share one list of file changes that can be undone, and an entry didn't say which chat made it.
+So an undo in one chat took back what another chat had just done (BB-1070).
+
+Decided.
+Each entry has the saved id of the conversation that made the change, and a chat takes back only its own changes.
+The changes of a sub-agent belong to the chat that asked it, because it runs with the tools of that chat and has no conversation of its own.
+The changes of a scheduled run belong to the conversation of its schedule, which all its runs share, and "Run now" in a chat counts as that chat.
+An entry without an id, from version 0.4.1 or before, is taken back only if the call names its file, and the question then says that the chat isn't known.
+If somebody else changed the same file later, Hachi refuses the undo, because restoring the older text would take back that change too.
+This holds for another chat, for you, and for every other program.
+Hachi still asks before every undo while `delete_files` is on, also when it restores a file.
+
+Why.
+A person expects "undo your last change" to mean the chat that they are in.
+Guessing the chat of an old entry could delete the work of another one, and a named file with a question can't.

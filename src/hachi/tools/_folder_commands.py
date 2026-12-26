@@ -10,7 +10,7 @@ import io
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from hachi.core.storage import decode_text
+from hachi.core.storage import FileBusyError, decode_text, hold_files
 from hachi.tools._copy_or_move import copy_or_move, remove_entry
 from hachi.tools._native_commands import (
     NativeCall,
@@ -180,7 +180,7 @@ def _apply(paths: Sequence[Path], change: Callable[[Path], None], verb: str) -> 
     for path in paths:
         try:
             change(path)
-        except (OSError, NativeCommandError) as exc:
+        except (OSError, NativeCommandError, FileBusyError) as exc:
             before = f" {verb} before that: {', '.join(done)}." if done else ""
             problem = f"'{path}': {exc}." if isinstance(exc, OSError) else str(exc)
             raise NativeCommandError(f"{problem}{before}") from exc
@@ -232,7 +232,8 @@ def _remove(program: str, call: NativeCall, folder: Path) -> str:
 
 def _remove_whole(path: Path) -> None:
     try:
-        remove_entry(path)
+        with hold_files(path):
+            remove_entry(path)
     except OSError as exc:
         if not path.is_dir():
             raise

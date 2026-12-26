@@ -165,6 +165,7 @@ Hachi doesn't write PDFs.
 It saves a web page instead, which a browser prints as a PDF.
 
 Hachi keeps a copy of each file before its file tools change it, so you can ask it to undo the change.
+A chat takes back only its own changes, also after a restart, and Hachi names the file before it asks you.
 A terminal command that changes a file, such as `cp` or `sed -i`, leaves no copy.
 What it may read and change depends on your [permission tier](#permissions--security-tiers).
 

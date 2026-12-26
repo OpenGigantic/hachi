@@ -8,6 +8,8 @@ Until 1.0, a minor version can include breaking changes.
 
 ### Fixed
 
+- When two chats or sub-agents write one file at the same moment, the undo copy of each holds what its write replaced.
+  Before, the copy could miss the other write, so an undo couldn't bring it back.
 - Chats, `hachi run` processes, and sub-agents that work at the same time share one daily cap: each call counts for all of them as soon as it ends.
   A call counts on the UTC day on which it ends, no longer on the day its turn ends.
 - A price that you gave a model also counts for titles, facts, and summaries, so a cost cap stops them too.
@@ -302,6 +304,13 @@ Until 1.0, a minor version can include breaking changes.
   They need the `files` extra.
   Hachi asks you before it replaces a file, and can undo it.
   A text that begins with `=` stays a text, and formulas that reach outside the workbook are refused.
+- An undo in one chat no longer takes back what another chat, a schedule, or an older version of Hachi did.
+  To undo a change from version 0.4.1 or before, name the file.
+- Before an undo, Hachi names the file and says whether it restores or removes it, and then takes back exactly that change.
+  If the saved copy is gone or the file can't be written, Hachi says so, instead of "Restored" or only an error.
+- Two chats that write files at the same moment no longer get "Could not create a rollback checkpoint", and every change can be undone.
+- An undo no longer deletes or replaces a file that was changed, moved, or replaced after Hachi's change.
+  Before, "undo" could delete your own file that had the same name by then, or what you had added.
 
 ## 0.4.1 - 2026-12-25
 

@@ -23,10 +23,11 @@ from hachi.core.llm import repair_text
 from hachi.core.security import (
     InteractivePermissionGate,
     PermissionGate,
+    ToolAccess,
     command_words,
     run_contained,
 )
-from hachi.core.storage import CheckpointManager
+from hachi.core.storage import CheckpointManager, FileBusyError, answer_if_busy, hold_files
 from hachi.tools._file_editing import (
     EDIT_FILE_SCHEMA,
     EditError,
@@ -53,6 +54,7 @@ from hachi.tools._native_commands import (
 )
 from hachi.tools._terminal_path_guard import build_terminal_env
 from hachi.tools._text_formats import find_format_problem
+from hachi.tools._undo import note_result, take_snapshot, undo_change
 
 _HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
 _SHOWN_NAME_CHARS = 80
@@ -295,6 +297,7 @@ def _make_guarded_read_file(gate: Any) -> Callable[..., str]:
 def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[..., str]:
     """Create a permission-gated write_file tool (snapshots before overwriting)."""
 
+    @answer_if_busy
     def guarded_write_file(path: str, content: str) -> str:
         try:
             normalized = _normalize_user_path(path)
@@ -303,11 +306,15 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
         content = repair_text(content)
         if (refusal := find_write_refusal(gate, normalized)) is not None:
             return refusal
-        content_bytes = len(content.encode("utf-8"))
-        if content_bytes > gate.max_file_size_bytes:
+        if len(content.encode("utf-8")) > gate.max_file_size_bytes:
             return _TOO_LARGE_TO_WRITE
-        failure = take_snapshot(checkpoints, normalized, "write_file")
-        return failure or _raw_write_file(str(normalized), content)
+        with hold_files(normalized):
+            failure = take_snapshot(checkpoints, normalized, "write_file")
+            if failure is not None:
+                return failure
+            answer = _raw_write_file(str(normalized), content)
+            note_result(checkpoints, normalized)
+            return answer
 
     return guarded_write_file
 
@@ -325,26 +332,6 @@ def find_write_refusal(
     return f"Error: {problem}" if problem else None
 
 
-def take_snapshot(checkpoints: CheckpointManager | None, path: Path, label: str) -> str | None:
-    """Keep the file as it is before a tool changes it, or return why that failed.
-
-    A failed checkpoint must NOT be silently ignored. If we cannot take a snapshot, we refuse
-    the destructive write so that rollback remains possible. Only skip the snapshot when
-    checkpoints is None (not registered).
-    """
-    if checkpoints is None:
-        return None
-    try:
-        checkpoints.snapshot(path, label=label)
-    except Exception as exc:
-        return (
-            f"Write aborted: Could not create a rollback checkpoint for '{path}': "
-            f"{exc}. The file has NOT been modified. "
-            "Resolve the checkpoint storage issue and retry."
-        )
-    return None
-
-
 def _make_edit_file(
     gate: PermissionGate | InteractivePermissionGate | None, checkpoints: CheckpointManager | None
 ) -> Callable[..., str]:
@@ -360,20 +347,22 @@ def _make_edit_file(
             verdict = gate.check_path(str(target), "write") if gate else None
             if verdict is not None and not verdict.allowed:
                 return f"Permission Denied: {verdict.reason}"
-            if not target.is_file():
-                what = "is not a regular file" if target.exists() else "does not exist"
-                return f"Error: '{target}' {what}."
-            everywhere = str(replace_all).lower() == "true"  # A model may send it as text.
-            text, places = repeated.replace(
-                target, repair_text(old_text), repair_text(new_text), everywhere=everywhere
-            )
-            data = text.encode("utf-8")
-            if gate and len(data) > gate.max_file_size_bytes:
-                return _TOO_LARGE_TO_WRITE
-            failure = take_snapshot(checkpoints, target, "edit_file")
-            if failure is None:
-                target.write_bytes(data)
-        except (UnusableNameError, EditError) as exc:
+            with hold_files(target):
+                if not target.is_file():
+                    what = "is not a regular file" if target.exists() else "does not exist"
+                    return f"Error: '{target}' {what}."
+                everywhere = str(replace_all).lower() == "true"  # A model may send it as text.
+                text, places = repeated.replace(
+                    target, repair_text(old_text), repair_text(new_text), everywhere=everywhere
+                )
+                data = text.encode("utf-8")
+                if gate and len(data) > gate.max_file_size_bytes:
+                    return _TOO_LARGE_TO_WRITE
+                failure = take_snapshot(checkpoints, target, "edit_file")
+                if failure is None:
+                    target.write_bytes(data)
+                    note_result(checkpoints, target)
+        except (UnusableNameError, EditError, FileBusyError) as exc:
             return f"Error: {exc}"
         except OSError as exc:
             return f"Error editing file: {exc}"
@@ -382,7 +371,9 @@ def _make_edit_file(
     return edit_file
 
 
-def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
+def _make_rollback_changes(
+    checkpoints: CheckpointManager, access: ToolAccess
+) -> Callable[..., str]:
     """Create the rollback tool that undoes the most recent file change."""
 
     def rollback_changes(path: str = "") -> str:
@@ -390,13 +381,7 @@ def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
             target = _normalize_user_path(path) if path.strip() else None
         except UnusableNameError as exc:
             return f"Error: {exc}"
-        result = checkpoints.rollback(target)
-        status = result.get("status")
-        if status == "restored":
-            return f"Restored previous version of {result['path']}."
-        if status == "removed":
-            return f"Removed {result['path']} (it did not exist before the change)."
-        return "Nothing to roll back."
+        return undo_change(checkpoints, access, target)
 
     return rollback_changes
 
@@ -595,4 +580,6 @@ def register_os_tools(
 
     registry.register(EDIT_FILE_SCHEMA, _make_edit_file(gate, checkpoints))
     if checkpoints is not None:
-        registry.register(ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints))
+        registry.register(
+            ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints, registry.access)
+        )
