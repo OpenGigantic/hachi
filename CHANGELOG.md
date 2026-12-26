@@ -297,7 +297,7 @@ Until 1.0, a minor version can include breaking changes.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
-- When a task may go over its own cost cap, speech and images that a tool pays for can go over it too (#962).
+- When a task may go over its own cost cap, speech and images that a tool pays for can go over it too, and Hachi asks before speech crosses it (#962).
 
 ## 0.4.1 - 2026-12-25
 

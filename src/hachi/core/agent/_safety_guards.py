@@ -6,10 +6,11 @@ import concurrent.futures
 import contextvars
 import functools
 import json
+import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from hachi.core.agent._direct_calls import run_with_turn_cap
+from hachi.core.agent._direct_calls import run_for_turn
 from hachi.core.agent._spend_guard import Refusal, judge_caps, reached_cap_reason
 from hachi.core.agent._tool_results import TOOL_THREAD_PREFIX
 from hachi.core.agent._tool_time import ToolTime, tool_time
@@ -23,7 +24,6 @@ from hachi.core.security import (
 )
 
 if TYPE_CHECKING:
-    import threading
     from collections.abc import Callable, Sequence
     from typing import Protocol
 
@@ -80,6 +80,7 @@ class AskBeforeGuard:
         self._policy = policy
         self._approver = approver
         self._turn_spend_approved: bool = False
+        self._tool_asks = threading.Lock()
 
     def reset_turn(self) -> None:
         """Reset per-turn confirmation state at the start of each ``run()``."""
@@ -119,6 +120,26 @@ class AskBeforeGuard:
         if loop._wall_deadline is not None:
             loop._wall_deadline += time.monotonic() - asked_at
         return Refusal(reason) if reason else None
+
+    def ask_for_tool(self, refusal: Refusal) -> Refusal | None:
+        """Return why a paid call of a tool must not be sent, or None if a person allows it.
+
+        This waits on the tool's thread, which can ask through its turn. Two tools that need an
+        answer at the same time ask one after the other, and an approval counts for both.
+        """
+        if not refusal.can_be_passed:
+            return refusal
+        with self._tool_asks:
+            if self.may_pass_cost_cap:
+                return None
+            is_approved, reason = confirm_spend_over_threshold(
+                self._policy,
+                self._approver,
+                turn_budget_reason=refusal.reason,
+                is_cost_limit=True,
+            )
+            self._turn_spend_approved = self._turn_spend_approved or is_approved
+        return None if is_approved else Refusal(reason)
 
     def confirm_turn_budget(
         self,
@@ -309,8 +330,7 @@ class TurnToolGuard:
 
         stops = (*current_stops(), self._cancel_event)
         in_turn = functools.partial(_run_in_turn, self._approvals, current_changes(), stops)
-        may_pass = self._ask_before is not None and self._ask_before.may_pass_cost_cap
-        capped = functools.partial(run_with_turn_cap, executor, may_pass_cost_cap=may_pass)
+        paid_by_turn = functools.partial(run_for_turn, self._ask_before, executor)
         futures: dict[str, concurrent.futures.Future[ToolOutcome]] = {}
         uses_the_files = False
         for tool_call in tool_calls:
@@ -319,7 +339,7 @@ class TurnToolGuard:
                 futures[tool_call.id] = _resolved_error_future(reason)
             else:
                 limit = self._new_limit()
-                run = functools.partial(in_turn, limit, capped)
+                run = functools.partial(in_turn, limit, paid_by_turn)
                 start = functools.partial(pool.submit, run, tool_call, otel_ctx, trace_ctx)
                 if uses_the_files and tool_call.name in _USE_THE_FILES:
                     futures[tool_call.id] = concurrent.futures.Future()
