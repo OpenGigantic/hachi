@@ -133,6 +133,73 @@ def test_nothing_is_taken_back_after_the_file_changed_again(
     assert file.read_text(encoding="utf-8") == "2"
 
 
+def _lose_copies(root: Path) -> None:
+    for copy in (root / "checkpoints" / "snapshots").iterdir():
+        copy.unlink()
+
+
+def test_an_undo_without_its_saved_copy_leaves_the_file_as_it_is(
+    open_chat: OpenChat, tmp_path: Path
+) -> None:
+    """BB-1073: it said that the file was restored."""
+    file = tmp_path / "report.txt"
+    file.write_text("old", encoding="utf-8")
+    _write(open_chat("a"), file, "new")
+    _lose_copies(tmp_path)
+
+    with pytest.raises(NoChangeError, match="saved copy .* is gone"):
+        open_chat("a").find_change()
+    assert open_chat("a").rollback()["status"] == "no_checkpoint"
+    assert file.read_text(encoding="utf-8") == "new"
+
+
+def test_a_copy_that_goes_after_the_change_was_found_is_missed_too(
+    open_chat: OpenChat, tmp_path: Path
+) -> None:
+    file = tmp_path / "report.txt"
+    file.write_text("old", encoding="utf-8")
+    chat = open_chat("a")
+    _write(chat, file, "new")
+    shown = chat.find_change()
+    _lose_copies(tmp_path)
+
+    for _attempt in range(2):  # Two undos can wait for an answer about the same change.
+        with pytest.raises(NoChangeError, match="saved copy .* is gone"):
+            chat.take_back(shown)
+    assert file.read_text(encoding="utf-8") == "new"
+
+
+def test_a_change_without_its_copy_does_not_block_the_older_ones(
+    open_chat: OpenChat, tmp_path: Path
+) -> None:
+    file, other = tmp_path / "report.txt", tmp_path / "other.txt"
+    chat = open_chat("a")
+    _write(chat, other, "other")
+    _write(chat, file, "1")
+    _write(chat, file, "2")
+    _lose_copies(tmp_path)
+
+    assert chat.rollback()["status"] == "no_checkpoint"
+    assert chat.rollback() == {"status": "removed", "path": str(file.resolve())}
+    assert chat.rollback() == {"status": "removed", "path": str(other.resolve())}
+    with pytest.raises(NoChangeError, match="this chat has no change of"):
+        chat.find_change(file)
+
+
+def test_a_change_without_its_copy_is_still_safe_from_other_chats(
+    open_chat: OpenChat, tmp_path: Path
+) -> None:
+    file = tmp_path / "shared.txt"
+    _write(open_chat("a"), file, "1")
+    _write(open_chat("b"), file, "2")
+    _lose_copies(tmp_path)
+    assert open_chat("b").rollback()["status"] == "no_checkpoint"
+
+    with pytest.raises(NoChangeError, match="newer change"):
+        open_chat("a").find_change()
+    assert file.read_text(encoding="utf-8") == "2"
+
+
 def test_chats_that_write_together_lose_no_entry(open_chat: OpenChat, tmp_path: Path) -> None:
     """BB-1071: snapshots failed, and entries were missing afterwards."""
     failures: list[Exception] = []

@@ -11378,3 +11378,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Ask about what will happen, not about the input of the call.
   If time passes between the question and the action, act on the thing that was shown.
 - Locked by: `test_the_question_names_the_file_and_what_happens_to_it` in `tests/integration/test_undo_in_two_chats.py`, and `test_a_change_that_is_gone_after_the_question_is_not_replaced_by_another` in `tests/unit/tools/test_undo.py`.
+
+### BB-1073: An undo reported success although the saved copy was gone
+
+- Symptom: The copy of a file in `checkpoints/snapshots/` was missing.
+  The undo answered "Restored previous version", but the file still had the new text, and the entry was used up.
+  When the disk was full, the answer was only the error, not that the file was now incomplete.
+- Root cause: `CheckpointManager.rollback` skipped the restore if there was no copy, and reported success anyway.
+  Nothing handled an error while the file was written.
+- Fix: `find_change` looks for the copy before anybody is asked, and `take_back` looks again.
+  Without the copy, the undo says so and leaves the file as it is.
+  The entry stays with the mark `copy_lost`: the next undo of its chat goes on to an older change, and the entry still keeps other chats from undoing what is below it.
+  After a failed write, the entry and the copy stay, and the answer says that the file may be incomplete and that the undo can be repeated.
+- Avoid: Don't skip a step that can't be done and then report success.
+  Say what was done to the file, also after an error.
+- Locked by: `test_an_undo_without_its_saved_copy_leaves_the_file_as_it_is`, `test_a_change_without_its_copy_does_not_block_the_older_ones`, and `test_a_change_without_its_copy_is_still_safe_from_other_chats` in `tests/unit/core/storage/test_checkpoints.py`, and `test_an_undo_that_stops_halfway_says_so_and_can_be_repeated` in `tests/unit/tools/test_undo.py`.

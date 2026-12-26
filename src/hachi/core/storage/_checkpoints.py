@@ -81,13 +81,6 @@ class CheckpointManager:
     def _save_index(self, index: list[dict[str, Any]]) -> None:
         atomic_write_json(self._index_path, index)
 
-    def _read_index(self) -> list[dict[str, Any]]:
-        """Return the records. Hold no lock, because this takes it."""
-        if not self._index_path.exists():
-            return []
-        with file_lock(self._index_path):
-            return self._load_index()
-
     def snapshot(self, path: str | Path, *, label: str = "") -> str | None:
         """Record the current state of ``path`` before it is mutated.
 
@@ -128,29 +121,36 @@ class CheckpointManager:
                 version 0.4.1 and before wrote them, counts only then.
 
         Raises:
-            NoChangeError: If there is none, or if its file has a newer change on top.
+            NoChangeError: If there is none, if its file has a newer change on top, or if its
+                saved copy is gone. The next call then looks for an older change.
         """
-        index = self._read_index()
         file = None if path is None else str(Path(path).resolve())
         owners = {self.owner} if file is None else {self.owner, None}
-        for record in reversed(index):
-            if file in {None, record["path"]} and record.get("owner") in owners:
-                self._refuse_older(record, index)
-                return FileChange(
-                    checkpoint_id=record["id"],
-                    path=record["path"],
-                    file_existed=bool(record["existed"] and record["content_ref"]),
-                    changed_at=datetime.fromisoformat(record["ts"]),
-                    has_known_chat=record.get("owner") is not None,
-                )
-        raise NoChangeError(_explain_nothing(index, file))
+        if not self._index_path.exists():
+            raise NoChangeError(_explain_nothing([], file))
+        with file_lock(self._index_path):
+            index = self._load_index()
+            usable = [record for record in index if not record.get("copy_lost")]
+            for record in reversed(usable):
+                if file in {None, record["path"]} and record.get("owner") in owners:
+                    self._refuse_older(record, index)
+                    self._find_copy(record, index)
+                    return FileChange(
+                        checkpoint_id=record["id"],
+                        path=record["path"],
+                        file_existed=bool(record["existed"] and record["content_ref"]),
+                        changed_at=datetime.fromisoformat(record["ts"]),
+                        has_known_chat=record.get("owner") is not None,
+                    )
+        raise NoChangeError(_explain_nothing(usable, file))
 
     def take_back(self, change: FileChange) -> None:
         """Restore the file as it was before *change*, and consume its record.
 
         Raises:
-            NoChangeError: If the record is gone, or if the file has a newer change on top.
-                Nothing else is taken back instead.
+            NoChangeError: If the record or its saved copy is gone, or if the file has a newer
+                change on top. Nothing else is taken back instead.
+            OSError: If the file can't be written. The record stays, so this can be repeated.
         """
         with file_lock(self._index_path):
             index = self._load_index()
@@ -161,27 +161,51 @@ class CheckpointManager:
                     "expired in the meantime."
                 )
             self._refuse_older(record, index)
-            file, copy = Path(change.path), None
-            if change.file_existed:
-                copy = self._snaps_dir / record["content_ref"]
-                if copy.exists():
-                    file.parent.mkdir(parents=True, exist_ok=True)
-                    file.write_bytes(copy.read_bytes())
-            else:
+            copy = self._find_copy(record, index)
+            file = Path(change.path)
+            if copy is None:
                 file.unlink(missing_ok=True)
-            index.remove(record)
-            self._save_index(index)
+            else:
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(copy.read_bytes())
+            # Newer records of the file have lost their copy, and this undoes their changes too.
+            place = index.index(record)
+            newer = [item for item in index[place + 1 :] if item["path"] != change.path]
+            self._save_index(index[:place] + newer)
             if copy is not None:
                 copy.unlink(missing_ok=True)
 
+    def _find_copy(self, record: dict[str, Any], index: list[dict[str, Any]]) -> Path | None:
+        """Return the saved copy of a change, or None if the file didn't exist before it.
+
+        A record whose copy is gone stays, with a mark. Its chat goes on to older changes, and
+        other chats still can't undo what is below it (BB-1073).
+        """
+        if not record["existed"] or not record["content_ref"]:
+            return None
+        copy: Path = self._snaps_dir / record["content_ref"]
+        if copy.exists():
+            return copy
+        record["copy_lost"] = True
+        self._save_index(index)
+        raise NoChangeError(
+            f"Nothing was rolled back: the saved copy of '{record['path']}' from before the "
+            "change is gone, so the file was left as it is."
+        )
+
     def _refuse_older(self, record: dict[str, Any], index: list[dict[str, Any]]) -> None:
         """Refuse to take back a change that has a newer one of the same file on top."""
-        path = record["path"]
-        newest = next(item for item in reversed(index) if item["path"] == path)
+        path, own = record["path"], {self.owner, None}
+        given_up = [item for item in index if item.get("copy_lost") and item.get("owner") in own]
+        newest = next(
+            item
+            for item in reversed(index)
+            if item is record or (item["path"] == path and item not in given_up)
+        )
         if newest is record:
             return
         lost = f"Nothing was rolled back: a newer change of '{path}' would be lost."
-        if newest.get("owner") in {self.owner, None}:
+        if newest.get("owner") in own:
             raise NoChangeError(f"{lost} To undo that one first, name the file.")
         raise NoChangeError(f"{lost} Another chat made it, so undo it there first.")
 
@@ -195,7 +219,10 @@ class CheckpointManager:
         return {"status": "restored" if change.file_existed else "removed", "path": change.path}
 
     def count(self) -> int:
-        return len(self._read_index())
+        if not self._index_path.exists():
+            return 0
+        with file_lock(self._index_path):
+            return len(self._load_index())
 
     def prune_old_snapshots(self, older_than_days: int = 30) -> int:
         """Remove checkpoint entries (and their snapshot files) older than ``older_than_days``.

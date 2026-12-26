@@ -26,7 +26,13 @@ def undo_change(checkpoints: CheckpointManager, access: ToolAccess, file: Path |
         refusal = access.undo_refusal(_describe(change), removes_file=not change.file_existed)
         if refusal is not None:
             return refusal
-        checkpoints.take_back(change)
+        try:
+            checkpoints.take_back(change)
+        except OSError as exc:
+            return (
+                f"Error: {exc}. The undo didn't finish, and '{change.path}' may be incomplete "
+                "now. It can be repeated once the cause is fixed."
+            )
     except NoChangeError as exc:
         return str(exc)
     if change.file_existed:

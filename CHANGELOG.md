@@ -300,6 +300,7 @@ Until 1.0, a minor version can include breaking changes.
 - An undo in one chat no longer takes back what another chat, a schedule, or an older version of Hachi did.
   To undo a change from version 0.4.1 or before, name the file.
 - Before an undo, Hachi names the file and says whether it restores or removes it, and then takes back exactly that change.
+  If the saved copy is gone or the file can't be written, Hachi says so, instead of "Restored" or only an error.
 - Two chats that write files at the same moment no longer get "Could not create a rollback checkpoint", and every change can be undone.
 
 ## 0.4.1 - 2026-12-25

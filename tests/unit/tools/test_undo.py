@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -131,3 +133,59 @@ def test_the_question_says_when_the_chat_of_a_change_is_not_known(
     [(_action, summary, _detail)] = chat.person.asked
     assert "It isn't known which chat made that change." in summary
     assert not old.exists()
+
+
+def _lose_copies(root: Path) -> None:
+    for copy in (root / "checkpoints" / "snapshots").iterdir():
+        copy.unlink()
+
+
+def test_nobody_is_asked_about_an_undo_whose_saved_copy_is_gone(chat: Chat, tmp_path: Path) -> None:
+    """BB-1073: the answer was "Restored previous version", and the file still had the new text."""
+    file = chat.write("report.txt", "old")
+    chat.write("report.txt", "new")
+    _lose_copies(tmp_path)
+
+    answer = chat.call("rollback_changes")
+
+    assert "saved copy" in answer
+    assert "the file was left as it is" in answer
+    assert chat.person.asked == []
+    assert file.read_text(encoding="utf-8") == "new"
+
+
+def test_a_copy_that_goes_while_the_person_decides_is_not_called_restored(
+    chat: Chat, tmp_path: Path
+) -> None:
+    file = chat.write("report.txt", "old")
+    chat.write("report.txt", "new")
+    chat.person.meanwhile = lambda: _lose_copies(tmp_path)
+
+    answer = chat.call("rollback_changes")
+
+    assert len(chat.person.asked) == 1
+    assert "the file was left as it is" in answer
+    assert file.read_text(encoding="utf-8") == "new"
+
+
+def test_an_undo_that_stops_halfway_says_so_and_can_be_repeated(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-1073: the answer had only the error, not that the file was incomplete."""
+    file = chat.write("report.txt", "the old text")
+    chat.write("report.txt", "new")
+
+    def fill_the_disk(path: Path, data: bytes) -> int:
+        with path.open("wb") as half:
+            half.write(data[:3])
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    with monkeypatch.context() as disk:
+        disk.setattr(Path, "write_bytes", fill_the_disk)
+        answer = chat.call("rollback_changes")
+
+    assert os.strerror(errno.ENOSPC) in answer
+    assert f"'{file.resolve()}' may be incomplete" in answer
+    assert "can be repeated" in answer
+    assert "Restored" in chat.call("rollback_changes")
+    assert file.read_text(encoding="utf-8") == "the old text"
