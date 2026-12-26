@@ -756,6 +756,10 @@ tests/unit/tools/test_times_beside_lengths.py,Files & Workspace
 tests/unit/tools/test_advice_about_times.py,Files & Workspace
 tests/unit/tools/test_one_number_in_two_columns.py,Files & Workspace
 tests/integration/test_calls_between_providers.py,LLM & Providers
+tests/unit/tools/test_saving_documents.py,Files & Workspace
+tests/unit/tools/test_word_documents.py,Files & Workspace
+tests/unit/tools/test_workbook_formulas.py,Files & Workspace
+tests/unit/tools/test_workbooks.py,Files & Workspace
 tests/unit/core/storage/test_checkpoints.py,Files & Workspace
 tests/unit/tools/test_undo.py,Files & Workspace
 tests/unit/tools/test_edits_at_once.py,Files & Workspace

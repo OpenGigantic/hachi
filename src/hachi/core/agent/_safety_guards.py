@@ -60,7 +60,9 @@ _USE_THE_FILES = frozenset(
         "rollback_changes",
         "run_shell_script",
         "run_terminal_command",
+        "write_excel_workbook",
         "write_file",
+        "write_word_document",
     }
 )
 

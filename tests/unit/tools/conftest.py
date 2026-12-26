@@ -1,4 +1,4 @@
-"""What the tests about questions to files share."""
+"""What the tests about questions to files and about new documents share."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import PermissionGate, generate_permissions_og
 from hachi.core.storage import CheckpointManager
+from hachi.tools.document_tools import register_document_tools
 from hachi.tools.file_query import register_file_query
+from hachi.tools.os_tools import register_os_tools
 
 _COUNT = re.compile(r"\([0-9]+ rows?\) ?|Only the first ")
 
@@ -39,3 +41,21 @@ def ask(tmp_path: Path) -> Callable[..., str]:
         return " / ".join([*rows[:end], *([remark] if is_about_values else [])])
 
     return _ask
+
+
+@pytest.fixture
+def call(tmp_path: Path) -> Callable[..., str]:
+    """Call a file tool in the guided tier, which may use *tmp_path* and nothing else."""
+    rules = tmp_path.parent / f"{tmp_path.name}-permissions.og"
+    rules.write_text(generate_permissions_og("guided", custom_paths=[str(tmp_path)]), "utf-8")
+    gate = PermissionGate(rules)
+    checkpoints = CheckpointManager(tmp_path.parent / f"{tmp_path.name}-undo")
+    registry = ToolRegistry()
+    register_os_tools(registry, gate, checkpoints)
+    register_file_query(registry, gate, checkpoints)
+    register_document_tools(registry, gate, checkpoints)
+
+    def _call(tool: str, **arguments: object) -> str:
+        return str(registry.execute(ToolCall(id="1", name=tool, input=arguments)))
+
+    return _call

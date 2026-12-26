@@ -3056,6 +3056,39 @@ Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
 
+## Write new office files without a guess at what a value means (2026-12-26)
+
+Found.
+Hachi read `.docx` and `.xlsx` files but couldn't write them, so people got a web page or a CSV file (issue #958).
+The extra `files` already installs `python-docx` and `openpyxl`, which can write both.
+Rows often come from web pages, mails, or CSV files, and `openpyxl` takes every text that begins with `=` for a formula.
+It also rounds numbers to 16 digits and cuts texts after 32,767 characters, and reports neither.
+`write_file` replaces a file in an allowed folder without a question, and writes into the old file, so a failed write damages it.
+
+Decided.
+Two tools, `write_word_document` and `write_excel_workbook`, make new files, and share the group `documents`, which isn't in the core set.
+
+- The JSON type of a cell decides its type in Excel.
+  A number is a number, and a text stays a text, so `"007"`, `"1-2"`, a phone number, and `"=1+1"` come back as they were given.
+- The one exception is a text that is a whole ISO date, `2026-12-31` or `2026-12-31 17:30`, from March 1900 on.
+  JSON has no dates, and this form has one meaning.
+- A whole number with more than 15 digits becomes a text, because Excel would replace its last digits with zeros.
+  The answer of the tool says so.
+- Only `{"formula": "=SUM(B2:B9)"}` makes a formula.
+- A formula may use the functions on a list and the cells of its own workbook.
+  Everything else is refused, with the reason, and the formula is put together again from the parts that were checked.
+- A path that has a file is refused, unless the call says `replace`.
+  Then a person has to allow it, through `require_action`, which every tier and every place that asks already knows.
+  Where nobody can be asked, such as in a scheduled task, the file stays, except in the `unrestricted` tier.
+- Both tools use the checks of `write_file` for folders, links, and size, and the same copy for `rollback_changes`.
+  `atomic_write_document` writes beside the old file and then takes its place.
+
+Why.
+A table that lost the zeros of a customer number, or turned `1-2` into a date, can't be repaired, and nobody notices it.
+A type for each cell would double what the model has to write, and the JSON type already says it.
+A list of forbidden functions would miss the next one that can send data out, so the list names what is allowed.
+A refused formula costs one more call, while data that was sent can't be taken back.
+A person who loses a document loses more than with a text file, because the tools can't show what changes in it.
 ## Undo file changes per conversation (2026-12-26)
 
 Found.

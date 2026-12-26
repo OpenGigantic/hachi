@@ -60,6 +60,7 @@ def test_what_the_user_said_is_recalled_with_its_date_and_speaker() -> None:
     [
         ((), True),
         (("core_save_memory", "write_file"), True),
+        (("write_word_document", "write_excel_workbook"), True),
         (("browse_web",), False),
         (("core_save_memory", "read_file"), False),
         (("mcp__mail__read",), False),

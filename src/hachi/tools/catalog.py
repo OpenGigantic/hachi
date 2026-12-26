@@ -10,6 +10,7 @@ from __future__ import annotations
 from hachi.tools.browser_tools import register_browser_tools
 from hachi.tools.config_tools import register_config_tools
 from hachi.tools.delegation_tools import register_delegation_tools
+from hachi.tools.document_tools import register_document_tools
 from hachi.tools.file_query import register_file_query
 from hachi.tools.file_search import register_file_search
 from hachi.tools.file_tools import register_file_tools
@@ -121,6 +122,13 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         # Presentation generation: build .pptx from natural language.
         name="presentation",
         register_fn=lambda d: register_presentation_tools(d.tool_registry, d.gate),
+    ),
+    ToolSpec(
+        # New Word and Excel files (optional: needs `hachi-og[files]`).
+        name="documents",
+        register_fn=lambda d: register_document_tools(
+            d.tool_registry, d.gate, checkpoints=d.checkpoint_manager
+        ),
     ),
     ToolSpec(
         name="schedule",

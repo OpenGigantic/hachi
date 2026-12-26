@@ -97,6 +97,10 @@ jobs:
           tests/test_file_platform.py
           tests/test_search_platform.py
           tests/unit/core/storage/test_document_extraction.py
+          tests/unit/tools/test_saving_documents.py
+          tests/unit/tools/test_word_documents.py
+          tests/unit/tools/test_workbook_formulas.py
+          tests/unit/tools/test_workbooks.py
 
   # macOS runs in macos.yml, because GitHub often has no macOS machine free.
   sqlite-vec:

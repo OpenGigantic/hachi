@@ -37,6 +37,14 @@ _CHANGES: dict[str, dict[str, Any]] = {
         "slides": [{"title": "x", "bullets": ["y"]}],
         "output_path": "{allowed}/new.pptx",
     },
+    "write_word_document": {
+        "path": "{allowed}/new.docx",
+        "content": [{"type": "paragraph", "text": "x"}],
+    },
+    "write_excel_workbook": {
+        "path": "{allowed}/new.xlsx",
+        "sheets": [{"name": "x", "rows": [["y"]]}],
+    },
     "attach_file": {"path": "{allowed}/note.txt"},
     "speak_text": {"text": "x", "path": "{allowed}/new.mp3"},
     "browser_screenshot": {"path": "{allowed}/new.png"},

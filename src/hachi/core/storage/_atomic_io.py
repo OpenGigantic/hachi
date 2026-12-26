@@ -24,12 +24,15 @@ recoverable, inspectable ``<path>.corrupt-<timestamp>`` sibling file.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
 import os
+import shutil
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -136,6 +139,36 @@ def atomic_write_text(path: Path, text: str, *, errors: str = "strict", mode: in
     """
     data = text.encode("utf-8", errors)
     atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest(), mode=mode)
+
+
+def atomic_write_document(path: Path, data: bytes) -> None:
+    """Write a file of the user to *path* atomically, readable by the same people as before.
+
+    A file that is there keeps its permission bits. A new one gets those that every program
+    gives to a new file, and not the closed ones of Hachi's own files.
+
+    Args:
+        path: Destination file path. Parent directory is created if missing.
+        data: The new contents.
+
+    Raises:
+        OSError: If the file can't be written, also because it is write-protected. *path* is
+            as it was then.
+    """
+    # Only the folder decides whether a file can be replaced, so a write-protected one could be.
+    if path.exists() and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    aside = path.with_name(f".{uuid.uuid4().hex}.tmp")  # A long name stays short enough.
+    try:
+        with aside.open("xb") as file:
+            file.write(data)
+        if path.exists():
+            shutil.copymode(path, aside)
+        aside.replace(path)
+    except BaseException:
+        aside.unlink(missing_ok=True)
+        raise
 
 
 @contextmanager

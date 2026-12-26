@@ -15,6 +15,7 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.llm import ToolCall
 from hachi.core.security import PermissionGate, commands_end_when, generate_permissions_og
 from hachi.core.storage import CheckpointManager
+from hachi.tools.document_tools import register_document_tools
 from hachi.tools.file_query import register_file_query
 from hachi.tools.os_tools import register_os_tools
 
@@ -76,6 +77,7 @@ class Chat:
         self._registry = ToolRegistry()
         register_os_tools(self._registry, self.gate, self.pause)
         register_file_query(self._registry, self.gate, self.pause)
+        register_document_tools(self._registry, self.gate, self.pause)
 
     def call(self, tool: str, **arguments: object) -> str:
         return str(self._registry.execute(ToolCall(id="1", name=tool, input=arguments)))
@@ -288,3 +290,18 @@ def test_a_stopped_call_stops_waiting_and_changes_nothing(
 
     assert shopping.read_text(encoding="utf-8") == "Oat milk\nBread\nEggs\n"
     assert "Replaced 1 passage" in chat.edit(shopping, "Eggs", "12 eggs")
+
+
+def test_two_new_documents_with_one_name_do_not_replace_each_other(tmp_path: Path) -> None:
+    pytest.importorskip("docx")
+    chat, file = Chat(tmp_path, "a"), tmp_path / "desk" / "letter.docx"
+
+    def _write(text: str) -> str:
+        content = [{"type": "paragraph", "text": text}]
+        return chat.call("write_word_document", path=str(file), content=content)
+
+    first, second = overlap(chat, lambda: _write("To Ann"), lambda: _write("To Bob"))
+
+    assert first.startswith("Saved")
+    assert "exists already" in second
+    assert "To Ann" in chat.call("read_file", path=str(file))
