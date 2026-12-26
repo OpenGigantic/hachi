@@ -21,7 +21,7 @@ from typing import Any, Protocol, cast
 
 import httpx
 
-from hachi.core.config import read_env
+from hachi.core.config import check_project_env, read_env
 from hachi.core.security import SecretStore, create_default_secret_store
 
 logger = logging.getLogger(__name__)
@@ -47,28 +47,23 @@ def _read_dotenv_value(path: Path, key: str) -> str | None:
 def _resolve_env(name: str) -> str | None:
     """Resolve a credential env var **lazily, at call time**.
 
-    Order: the process environment first, then a project ``.env`` (the current working
-    directory, then the Hachi config dir). Resolving lazily, rather than capturing at
-    import time, is what makes a value configured in ``.env`` take effect. A module-level
-    ``os.environ.get(...)`` would run exactly once when this module is first imported, so
-    a ``.env`` merged into the environment *afterward* (or one living in the config dir,
-    or a different import order) would never be seen, and every Google tool would fail
-    with "Missing GOOGLE_CLIENT_ID" despite being correctly configured.
+    Order: the process environment first, then the ``.env`` of the current folder if the user
+    trusts it (BB-1075), then the one in the Hachi config dir. Resolving lazily, rather than
+    capturing at import time, is what makes a value configured in ``.env`` take effect. A
+    module-level ``os.environ.get(...)`` would run exactly once when this module is first
+    imported, so a ``.env`` merged into the environment *afterward* (or one living in the
+    config dir, or a different import order) would never be seen, and every Google tool would
+    fail with "Missing GOOGLE_CLIENT_ID" despite being correctly configured.
     """
-    val: str | None = read_env(name)
+    val: str | None = read_env(name) or check_project_env().values.get(name)
     if val:
         return val
-    candidates = [Path.cwd() / ".env"]
     try:
         from hachi.core.config import get_hachi_paths
 
-        candidates.append(get_hachi_paths().config_dir / ".env")
+        return _read_dotenv_value(get_hachi_paths().config_dir / ".env", name)
     except Exception:  # noqa: BLE001 - the config-dir .env is an optional fallback
         logger.debug("No Hachi config dir to read %s from", name, exc_info=True)
-    for path in candidates:
-        val = _read_dotenv_value(path, name)
-        if val:
-            return val
     return None
 
 

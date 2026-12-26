@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from hachi.core.config import preview_project_env, trust_project_env
 from hachi.core.llm import AnthropicClient, create_llm_client
 
 
@@ -15,6 +16,7 @@ def test_create_llm_client_reads_api_key_from_dotenv(monkeypatch, tmp_path: Path
         "ANTHROPIC_API_KEY=test-dotenv-key\n",
         encoding="utf-8",
     )
+    trust_project_env(preview_project_env(tmp_path))
 
     client = create_llm_client(
         {

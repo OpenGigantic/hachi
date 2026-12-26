@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from hachi.core.config import preview_project_env, trust_project_env
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -110,10 +112,11 @@ class TestRegisterGoogleToolsWithCredentials:
 
     def test_mounts_hub_when_client_id_only_in_dotenv(self, monkeypatch, tmp_path) -> None:
         # config_dir/.env scenario: GOOGLE_CLIENT_ID is NOT in os.environ but IS in a project
-        # .env (e.g. written by `hachi setup`). Registration must still mount the real hub,
+        # .env that the user trusts. Registration must still mount the real hub,
         # because it resolves the same lazy way the OAuth flow does.
         monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
         (tmp_path / ".env").write_text("GOOGLE_CLIENT_ID=dotenv-only-id\n", encoding="utf-8")
+        trust_project_env(preview_project_env(tmp_path))
         monkeypatch.chdir(tmp_path)
         fake_hub = _make_fake_hub(["google_send_email"])
         with patch("hachi.integrations.google.GoogleIntegrationHub", return_value=fake_hub):

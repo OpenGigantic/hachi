@@ -18,12 +18,11 @@ from hachi.cli.commands._refused_saves import (
     explaining_refused_saves,
     print_closed_stores,
 )
-from hachi.core.config import read_env
+from hachi.core.config import check_project_env, read_env
 from hachi.core.security import (
     CredentialVault,
     KeyStoreError,
     check_secret_readable,
-    read_dotenv_value,
     read_own_env_file,
 )
 
@@ -241,8 +240,8 @@ def _note_remaining_variable(key: str, removed_line: str | None) -> None:
     value = read_env(key)
     if value is None:
         return
-    folder_file = Path.cwd() / ".env"
-    if value == read_dotenv_value(folder_file, key):
+    if value == check_project_env().values.get(key):
+        folder_file = Path.cwd() / ".env"
         note = f"Note: {folder_file} still sets {key} for Hachi when you start it in this folder."
         console.print(note, style="yellow", markup=False, soft_wrap=True)
     elif value != removed_line:

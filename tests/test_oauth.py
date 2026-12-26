@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hachi.core.config import preview_project_env, trust_project_env
 from hachi.integrations.oauth import OAuthCallbackHandler, OAuthManager
 
 
@@ -130,6 +131,7 @@ def test_env_var_takes_precedence_over_dotenv(monkeypatch, tmp_path) -> None:
     from hachi.integrations import oauth
 
     (tmp_path / ".env").write_text("GOOGLE_CLIENT_ID=from-dotenv\n", encoding="utf-8")
+    trust_project_env(preview_project_env(tmp_path))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "from-environ")
     assert oauth._resolve_env("GOOGLE_CLIENT_ID") == "from-environ"
@@ -143,6 +145,7 @@ def test_resolve_falls_back_to_project_dotenv(monkeypatch, tmp_path) -> None:
     (tmp_path / ".env").write_text(
         '# a comment\nHACHI_TEST_ONLY_KEY="dotenv-value"\n', encoding="utf-8"
     )
+    trust_project_env(preview_project_env(tmp_path))
     monkeypatch.chdir(tmp_path)
     assert oauth._resolve_env("HACHI_TEST_ONLY_KEY") == "dotenv-value"
 

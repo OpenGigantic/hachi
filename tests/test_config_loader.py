@@ -5,9 +5,11 @@ from pathlib import Path
 from hachi.core.config import (
     HachiPaths,
     load_effective_config,
+    preview_project_env,
     read_env,
     set_env,
     set_env_default,
+    trust_project_env,
     unset_env,
 )
 
@@ -19,6 +21,11 @@ def _paths(tmp_path: Path) -> HachiPaths:
         cache_dir=tmp_path / "cache",
         state_dir=tmp_path / "state",
     )
+
+
+def _trust(project_dir: Path, paths: HachiPaths) -> None:
+    """Trust the project, because Hachi doesn't use its ``.env`` otherwise (BB-1075)."""
+    trust_project_env(preview_project_env(project_dir, paths), paths)
 
 
 def test_config_precedence_explicit_provider_wins_over_env(monkeypatch, tmp_path: Path) -> None:
@@ -53,6 +60,7 @@ model = "project-model"
         "OPENAI_API_KEY=testkey\nOPENAI_MODEL=env-model\n",
         encoding="utf-8",
     )
+    _trust(project_dir, paths)
 
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
@@ -78,6 +86,7 @@ def test_config_precedence_env_auto_detects_without_explicit_config(
     project_dir = tmp_path / "project"
     (project_dir / ".hachi").mkdir(parents=True, exist_ok=True)
     (project_dir / ".env").write_text("OPENAI_API_KEY=testkey\n", encoding="utf-8")
+    _trust(project_dir, paths)
 
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -111,6 +120,7 @@ def test_env_file_with_malformed_quotes_is_tolerated(monkeypatch, tmp_path: Path
         'OPENAI_API_KEY="unterminated\nOPENAI_MODEL=env-model\n',
         encoding="utf-8",
     )
+    _trust(project_dir, paths)
 
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
