@@ -246,6 +246,29 @@ Credentials are stored in the system keychain, so you only authenticate once.
 | `google_create_doc` | New Google Doc |
 | `google_search_drive` | Search Google Drive |
 
+### End the access
+
+```bash
+hachi google-auth --revoke
+```
+
+The command asks Google to end the access, and deletes the sign-in from this computer.
+That includes a sign-in that you made on the Integrations screen of the web UI.
+It works without `GOOGLE_CLIENT_ID`.
+
+| Exit status | Meaning |
+|-------------|---------|
+| 0 | Google confirmed that the access ended, or no sign-in was saved. |
+| 1 | Google didn't confirm or couldn't be reached, or a sign-in is still saved on this computer. |
+
+When Google doesn't confirm, the sign-in is still deleted from this computer.
+Open https://myaccount.google.com/permissions to see whether the app still has access, and remove it there.
+
+With `--json`, `revoked` is `true` only when Google confirmed it, and `deleted` says whether a sign-in was deleted from this computer.
+
+Disconnect on the Integrations screen does the same, but doesn't show whether Google confirmed.
+If it didn't, the log of the gateway has a warning.
+
 ## Generate a PowerPoint presentation
 
 The agent can build `.pptx` files directly; no PowerPoint is required.
