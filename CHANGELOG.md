@@ -301,10 +301,14 @@ Until 1.0, a minor version can include breaking changes.
   Before, each of their requests was blocked until you set `HACHI_REST_ALLOWLIST`.
   The words of your question, such as the name of a city, go to the service that the skill names.
   If you have set a list, only that list counts, and `HACHI_REST_ALLOWLIST=none` refuses them all.
-  Setup copied these skills into your skills folder, and your copy counts.
-  Delete `general/currency.og` there once, so that Hachi uses the new address of that service.
 - A web tool sends `&`, `#`, `?`, and `+` in your words along, so "salt & pepper" is no longer translated as "salt".
 - Hachi also removes API keys from the address that a web tool calls, not only from what it adds to it.
+- An update of Hachi also updates the bundled skills that you never changed.
+  Before, everybody kept the skills of the version they started with, such as a currency skill whose service had moved.
+  `hachi doctor` lists the ones you changed, which stay as they are.
+- Your changes to a Google, Slack, or Notion skill stay.
+  Before, the next chat overwrote them.
+- `hachi doctor --json` has the path of your skills folder in `skills_dir`, which the cookbook uses.
 
 ## 0.4.1 - 2026-12-25
 

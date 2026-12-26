@@ -757,3 +757,4 @@ tests/unit/tools/test_advice_about_times.py,Files & Workspace
 tests/unit/tools/test_one_number_in_two_columns.py,Files & Workspace
 tests/integration/test_calls_between_providers.py,LLM & Providers
 tests/integration/test_bundled_web_skills.py,Tools & Integrations
+tests/integration/test_updates_of_bundled_skills.py,Files & Workspace

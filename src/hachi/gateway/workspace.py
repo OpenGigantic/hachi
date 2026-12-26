@@ -22,7 +22,12 @@ from hachi.core.config import (
     write_global_config,
 )
 from hachi.core.security import TIER_DESCRIPTIONS, is_read_only, permissions_hint
-from hachi.core.skills import install_core_skill_packs, install_skill_pack
+from hachi.core.skills import (
+    install_core_skill_packs,
+    install_skill_pack,
+    update_bundled_skill,
+    update_bundled_skills,
+)
 
 if TYPE_CHECKING:
     from rich.console import Console
@@ -146,6 +151,9 @@ def ensure_workspace() -> None:
     # skills_dir/brain.og (present on older installs).
     secondary_brain = skills_dir / "brain.og"
     _heal_legacy_brand(secondary_brain, bundled_default)
+
+    update_bundled_skill("brain.og", brain_file)
+    update_bundled_skills(skills_dir)
 
     # Create canonical TOML config if it doesn't exist. Environment variables apply on
     # every load, so the file holds only defaults, and no provider until one is chosen.

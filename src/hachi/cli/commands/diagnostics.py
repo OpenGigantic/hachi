@@ -34,6 +34,7 @@ from hachi.core.llm import find_model_mistakes
 from hachi.core.mcp import configured_servers
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, SecretStore, create_default_secret_store
+from hachi.core.skills import find_changed_skills
 from hachi.core.storage import describe_readable_files
 from hachi.gateway.workspace import get_permissions_file
 
@@ -161,6 +162,7 @@ def doctor(
     damaged = find_damaged(thorough=True)
     permissions = permissions_in_force()
     mistakes = find_model_mistakes(cfg)
+    changed_skills = find_changed_skills(paths.skills_dir)
     checks = {
         "python_version": sys.version.split()[0],
         "config_dir_exists": paths.config_dir.exists(),
@@ -178,6 +180,8 @@ def doctor(
         "skills_parse_failures": (
             [s["file"] for s in engine._skipped_files] if engine is not None else []
         ),
+        "skills_dir": str(paths.skills_dir),
+        "changed_bundled_skills": changed_skills,
         "mcp_servers_declared": mcp_servers_declared,
         "session_cost_cap_usd": safety_and_limits["session_cost_cap_usd"],
         "safety_and_limits": safety_and_limits,
@@ -222,6 +226,9 @@ def doctor(
         f"[cyan]•[/cyan] Skills: {skills_health}",
         f"[cyan]•[/cyan] Readable files: {escape(str(checks['readable_files']))}",
     ]
+    if changed_skills:
+        names = escape(", ".join(changed_skills))
+        summary_lines.append(f"[cyan]•[/cyan] Skills you changed, so updates skip them: {names}")
     for notice in filter(None, (permissions.notice, *mistakes)):
         summary_lines.append(f"[yellow]![/yellow] {escape(notice)}")
     if live_probe_msg is not None:

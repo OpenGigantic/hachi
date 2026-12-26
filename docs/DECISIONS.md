@@ -3072,3 +3072,19 @@ Why.
 The addresses are part of Hachi and reviewed with its code, unlike the ones in a skill from somewhere else.
 Asking in `hachi setup` would leave the skills broken for everyone who skips it.
 The cost is that the words of a question go to a third party without a further question.
+
+## Update the copies of bundled skills that nobody changed (2026-12-26)
+
+Found.
+The first start copies the bundled skills into the user's folder, where a copy counts more than the bundled skill.
+So a repaired skill reached only new installations (BB-1120).
+
+Decided.
+`src/hachi/default_skills/versions.json` lists the hash of every version that a bundled skill has had.
+A start replaces a copy whose hash is in the list, and leaves every other copy alone.
+A test fails until the hash of a new or changed skill is in the list.
+
+Why.
+A copy that is word for word a published version holds nothing that its owner wrote, so replacing it loses nothing.
+To stop copying would have been the other way, but then 27 old copies would still count for everybody who has Hachi, and several commands read only the user's folder.
+A record of what was copied, kept in the user's folder, wouldn't cover the copies that exist already.

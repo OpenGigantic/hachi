@@ -400,6 +400,13 @@ Load the skill in a session:
 > [now the agent has access to everything in ::full]
 ```
 
+### Change a skill that ships with Hachi
+
+Hachi copies its own skills into the same folder, such as `general/weather.og`, and you can edit these copies.
+An update of Hachi replaces the copies that you never changed, and leaves yours alone.
+`hachi doctor` lists the skills you changed.
+To go back to Hachi's version of a skill, delete your copy and restart Hachi.
+
 ## Delegate to a sub-agent
 
 Sub-agents run in isolation with their own tool registry and a specialized brain loaded from a matching `brain-<role>.og` skill.
