@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 import pytest
 from textual.app import App
@@ -42,6 +43,10 @@ def _wait_until(is_true: Callable[[], object], what: str) -> None:
 def _searches(model: ModelServer) -> list[str]:
     """Return the calls that look for facts."""
     return [r["body"] for r in model.requests if "extract_memory_nodes" in r["body"]]
+
+
+def _is_searched(model: ModelServer, name: str) -> bool:
+    return any(f"{name} deploys" in body for body in _searches(model))
 
 
 def _workers() -> list[threading.Thread]:
@@ -91,10 +96,10 @@ def test_no_search_for_facts_starts_after_the_stop(model: ModelServer) -> None:
 
     with run_gateway() as gateway:
         gateway.open_session()
-        _wait_until(lambda: len(_searches(model)) >= 3, "the next start didn't look for facts")
+        # The search that the stop interrupted runs again too, so a number of searches isn't enough.
+        for name in ("Ada", "Grace"):
+            _wait_until(partial(_is_searched, model, name), f"nobody looked for facts about {name}")
         _wait_until(_saved_facts, "no fact was saved")
-    assert any("Ada deploys" in body for body in _searches(model))
-    assert any("Grace deploys" in body for body in _searches(model))
 
 
 def test_a_turn_that_a_person_stops_still_gives_its_facts(model: ModelServer) -> None:

@@ -11,6 +11,9 @@ from typer.testing import CliRunner
 
 from hachi.cli.main import app
 
+# Rich ignores COLUMNS if the output counts as a terminal and TERM is "dumb", as it can in CI.
+_WIDE_OUTPUT = {"COLUMNS": "200", "TTY_COMPATIBLE": "0"}
+
 
 @pytest.fixture(autouse=True)
 def _pip_installation(
@@ -24,7 +27,7 @@ def _pip_installation(
 
 def test_doctor_shows_the_command_that_adds_the_files_extra() -> None:
     """BB-453: the name in the brackets was missing, because Rich read it as a style."""
-    result = CliRunner().invoke(app, ["doctor"], env={"COLUMNS": "200"})
+    result = CliRunner().invoke(app, ["doctor"], env=_WIDE_OUTPUT)
 
     command = "for PDF, Word, Excel run: pip install 'hachi-og[files]'"
     assert f"Readable files: text; {command}" in result.output
