@@ -22,7 +22,7 @@ if TYPE_CHECKING:
         deleting,
         quarantine_corrupt_file,
     )
-    from hachi.core.storage._checkpoints import CheckpointManager
+    from hachi.core.storage._checkpoints import CheckpointManager, FileChange, NoChangeError
     from hachi.core.storage._damaged_databases import (
         is_damage,
         is_damaged_database,
@@ -89,6 +89,8 @@ _EXPORTS = {
     "deleting": "_atomic_io",
     "quarantine_corrupt_file": "_atomic_io",
     "CheckpointManager": "_checkpoints",
+    "FileChange": "_checkpoints",
+    "NoChangeError": "_checkpoints",
     "is_damage": "_damaged_databases",
     "is_damaged_database": "_damaged_databases",
     "set_aside_database": "_damaged_databases",
@@ -145,6 +147,7 @@ __all__ = [
     "ClamAVCommandScanner",
     "ContentExtractor",
     "DamagedFileError",
+    "FileChange",
     "FileMeta",
     "FileMetaStore",
     "FilePipeline",
@@ -152,6 +155,7 @@ __all__ = [
     "LiveMarks",
     "LocalStorageProvider",
     "MissingReaderError",
+    "NoChangeError",
     "NoOpScanner",
     "NotWritableError",
     "RejectAllScanner",

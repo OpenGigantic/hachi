@@ -11337,3 +11337,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1071: Two chats that wrote at the same moment lost undo entries
+
+- Symptom: `write_file` was refused with "Could not create a rollback checkpoint" when another chat wrote a file at the same moment.
+  Other changes couldn't be undone, because their entry was missing.
+  Two sessions that wrote 200 times each had 73 refused writes, and 42 of 327 entries were missing.
+- Root cause: The lock belonged to one `CheckpointManager`, and each chat has its own.
+  So two chats read the list, and the second one to save it dropped the entry of the first.
+  Both also wrote the same `index.json.tmp`, which was gone when the second one renamed it.
+- Fix: `file_lock` guards every read and change of the list, across chats and processes.
+  `atomic_write_json` writes to a temporary file of its own.
+- Avoid: A `threading.Lock` in an object protects only that object.
+  When several objects or processes change one file, lock the file.
+- Locked by: `test_chats_that_write_together_lose_no_entry` and `test_processes_that_write_together_lose_no_entry` in `tests/unit/core/storage/test_checkpoints.py`.
