@@ -11357,3 +11357,12 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_wait_until_interrupted` sleeps for one second at a time.
 - Avoid: Don't rely on a signal to interrupt a long sleep or wait, because another thread can get it.
 - Locked by: `test_signals_that_another_thread_gets_end_the_wait_soon` in `tests/integration/test_stop_signals.py`.
+
+### BB-1093: A reminder was refused again after the model had named the days
+
+- Symptom: Asked to remind on 24 February about a visa that ends on 1 March 2027, the model set no reminder in 1 of 2 chats, and said that the scheduler had rejected it twice.
+- Root cause: `create_schedule` asks for the number of days in the task if the day is right (BB-853), and it knew only a few ways to say it, such as "5 days before".
+  In 86 recorded calls, 5 of the 14 refused texts did name the right number, as in "5 days from today", "the five-day-before reminder", or "12 days after this reminder".
+- Fix: Any number of days or weeks in the task that is equal to the distance explains the day, whatever the words around it.
+- Avoid: When a tool asks the model for some words, accept every way of saying it, and look at recorded calls to see how models do say it.
+- Locked by: `test_the_number_of_days_counts_in_any_words` in `tests/unit/tools/test_schedule_answers.py`.
