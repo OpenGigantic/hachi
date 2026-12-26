@@ -2695,6 +2695,18 @@ Version 0.4.0 wrote `guided` into `settings.toml` when somebody saved any settin
 The maintainer chose the strictest tier.
 A missing permissions file names no tier, so `settings.toml` decides then, as in 0.4.1.
 
+## Waiting for a person doesn't use up a turn (2026-12-26)
+
+Found.
+A turn may take 10 minutes, and the time that a person took to approve a tool counted toward it, while the time to answer the question about the cost cap didn't (#961).
+
+Decided.
+The time of a turn stands still while a question is open, whatever the question is about.
+A question still ends without an approval after 3 minutes, and the limits for cost, tokens, and tool calls stay as they are.
+
+Why.
+The limit is there to end work that goes wrong, and Hachi doesn't work on the question.
+
 ## Ask before a turn goes over its own cost cap (2026-12-26)
 
 Found.

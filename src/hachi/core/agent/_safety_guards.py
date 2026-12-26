@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.agent._direct_calls import run_for_turn
 from hachi.core.agent._spend_guard import Refusal, judge_caps, reached_cap_reason
 from hachi.core.agent._tool_results import TOOL_THREAD_PREFIX
-from hachi.core.agent._tool_time import ToolTime, tool_time
+from hachi.core.agent._tool_time import ToolTime, TurnTime, tool_time
 from hachi.core.llm import current_stops, record_late_spend, stop_requested, stoppable_by
 from hachi.core.security import (
     AskBeforePolicy,
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
         max_tool_calls_per_turn: int
         per_tool_timeout_seconds: float
         _cancel_event: threading.Event
-        _wall_deadline: float | None
+        _turn_time: TurnTime
         _current_turn_context: TurnContext | None
         _ask_before_guard: AskBeforeGuard
         cost_tracker: CostTracker | None
@@ -117,8 +117,8 @@ class AskBeforeGuard:
         reason = self.confirm_turn_budget(
             refusal.reason, turn.approvals if turn else None, loop._cancel_event
         )
-        if loop._wall_deadline is not None:
-            loop._wall_deadline += time.monotonic() - asked_at
+        if turn is None or turn.approvals is None:  # Nothing else notes how long this took.
+            loop._turn_time.add(time.monotonic() - asked_at)
         return Refusal(reason) if reason else None
 
     def ask_for_tool(self, refusal: Refusal) -> Refusal | None:
@@ -224,13 +224,13 @@ class TurnToolGuard:
         max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS_PER_TURN,
         max_identical_repeats: int = DEFAULT_MAX_IDENTICAL_TOOL_REPEATS,
         cancel_event: threading.Event | None = None,
-        wall_deadline: float | None = None,
+        turn_time: TurnTime | None = None,
         per_tool_timeout: float = DEFAULT_PER_TOOL_TIMEOUT_SECONDS,
     ) -> None:
         self._max_tool_calls = max_tool_calls
         self._max_identical_repeats = max_identical_repeats
         self._cancel_event = cancel_event
-        self.wall_deadline = wall_deadline
+        self._turn_time = turn_time or TurnTime(0)
         self._per_tool_timeout = per_tool_timeout
         self._calls_in_turn = 0
         self._last_signature: tuple[str, str] | None = None
@@ -250,7 +250,7 @@ class TurnToolGuard:
         guard = cls(
             max_tool_calls=loop.max_tool_calls_per_turn,
             cancel_event=loop._cancel_event,
-            wall_deadline=loop._wall_deadline,
+            turn_time=loop._turn_time,
             per_tool_timeout=loop.per_tool_timeout_seconds,
         )
         if loop._current_turn_context is not None:
@@ -266,9 +266,9 @@ class TurnToolGuard:
         """
         limit = self._limits.get(future) or self._new_limit()
         start = self._waiting.pop(future, None)
-        is_over = _is_stopped(self._cancel_event) or (
-            self.wall_deadline is not None and time.monotonic() >= self.wall_deadline
-        )
+        ends_at = self._turn_time.ends_at
+        is_late = ends_at is not None and time.monotonic() >= ends_at
+        is_over = _is_stopped(self._cancel_event) or is_late
         if start is not None and not is_over:
             future = start()
         outcome = await_tool_future(
@@ -290,7 +290,7 @@ class TurnToolGuard:
             record_late_spend(tracker)
 
     def _new_limit(self) -> ToolTime:
-        return ToolTime(self._per_tool_timeout, self.wall_deadline)
+        return ToolTime(self._per_tool_timeout, self._turn_time)
 
     def _rejection_reason(self, tool_call: ToolCall) -> str | None:
         if self._max_tool_calls > 0 and self._calls_in_turn >= self._max_tool_calls:
@@ -379,11 +379,10 @@ def await_tool_future(
 ) -> ToolOutcome:
     """Wait for a submitted tool future with cancellation and timeout enforcement.
 
-    The time a person takes to answer an approval request doesn't count against the usual
-    limit, only against the end of the turn.
+    The time a person takes to answer an approval request doesn't count, neither for the call
+    nor for its turn.
     """
-    wall_deadline = limit.turn_ends_at
-    deadline, budget = _compute_deadline(wall_deadline, limit.limit)
+    deadline, budget = _compute_deadline(limit.turn.ends_at, limit.limit)
     waited_before = approvals.waited_seconds() if approvals is not None else 0.0
     while True:
         if _is_stopped(cancel_event):
@@ -395,8 +394,8 @@ def await_tool_future(
             extended = max(deadline, limit.needed_until)
             if approvals is not None:
                 extended += approvals.waited_seconds() - waited_before
-            if wall_deadline is not None:
-                extended = min(extended, wall_deadline)
+            if (turn_ends_at := limit.turn.ends_at) is not None:
+                extended = min(extended, turn_ends_at)
             remaining = extended - time.monotonic()
             if remaining <= 0:
                 limit.given_up.set()

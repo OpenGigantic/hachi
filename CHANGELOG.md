@@ -298,6 +298,7 @@ Until 1.0, a minor version can include breaking changes.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
 - When a task may go over its own cost cap, speech and images that a tool pays for can go over it too, and Hachi asks before speech crosses it (#962).
+- The time that you take to approve something no longer counts toward the 10 minutes of a task (#961).
 
 ## 0.4.1 - 2026-12-25
 

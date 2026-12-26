@@ -36,6 +36,7 @@ from hachi.core.agent._answer_room import AnswerRoom
 from hachi.core.agent._retry_wait import describe_retry, plan_retry
 from hachi.core.agent._tool_arguments import prepare_arguments
 from hachi.core.agent._tool_results import TOOL_RESULT_CHARS, TOOL_THREAD_PREFIX, ToolResultBlocks
+from hachi.core.agent._tool_time import TurnTime
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, unfinished_note
 from hachi.core.agent._unfinished_calls import ChatCalls
@@ -494,8 +495,8 @@ class ExecutionLoop:
         )
         # Emitted once per ExecutionLoop instance when no budget is configured (budget nudge).
         self._nudge_emitted: bool = False
-        # Per-run wall-clock deadline (monotonic); set at the top of run(), cleared at end.
-        self._wall_deadline: float | None = None
+        # The time limit of the current run(), which run() sets.
+        self._turn_time = TurnTime(0)
         self._ask_before_guard = _safety_guards.AskBeforeGuard(None, None)
 
     def configure_ask_before(self, policy: object, approver: object) -> None:
@@ -748,7 +749,8 @@ class ExecutionLoop:
         raise (_StreamCancelled(text) if is_stopped else _StreamTimedOut(text)) from cause
 
     def _time_is_up(self) -> bool:
-        return self._wall_deadline is not None and time.monotonic() >= self._wall_deadline
+        ends_at = self._turn_time.ends_at
+        return ends_at is not None and time.monotonic() >= ends_at
 
     def _keep_unfinished(self, unfinished: str, note: str) -> str:
         """Add the text of an *unfinished* step to the history, and return the whole turn's text.
@@ -993,12 +995,9 @@ class ExecutionLoop:
         self._last_suspend: SuspendWorkflow | None = None
         self._ask_before_guard.reset_turn()
 
-        # Wall-clock deadline for this run() call (None when disabled).
         # Set before anything else so the streaming helper can read it.
-        if self.max_wall_seconds > 0:
-            self._wall_deadline: float | None = time.monotonic() + self.max_wall_seconds
-        else:
-            self._wall_deadline = None
+        approvals = turn_context.approvals if turn_context is not None else None
+        self._turn_time = TurnTime(self.max_wall_seconds, approvals)
 
         # One-time nudge when no spend budget is configured.
         self._emit_budget_nudge()
@@ -1122,7 +1121,7 @@ class ExecutionLoop:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
                     with (
                         span("llm.generate", model=_llm_model),
-                        stoppable_by(self._cancel_event, ends_at=self._wall_deadline),
+                        stoppable_by(self._cancel_event, ends_at=self._turn_time.ends_at),
                     ):
                         response = self._calls.ask(self._stream_generate, _on_delta, **gen_kwargs)
                         if response is None:
@@ -1260,7 +1259,6 @@ class ExecutionLoop:
 
                 _otel_ctx = copy_otel_context()
                 _trace_ctx = _current_trace_ctx()
-                _tool_guard.wall_deadline = self._wall_deadline
                 _futures = _tool_guard.submit_batch(
                     self._tool_pool,
                     self._execute_single_tool,
