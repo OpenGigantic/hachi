@@ -202,15 +202,17 @@ def anthropic_test_key(monkeypatch) -> str:
 
 @pytest.fixture(autouse=True)
 def _reset_process_shared_services() -> None:  # type: ignore[return]
-    """Clear the ProcessSharedServices singleton cache before each test.
+    """Clear the shared services and the active gateway of an earlier test before each test.
 
     Runs before the test body (setup phase). Each test that boots a runtime shuts
     it down in its own teardown (runtime.shutdown() + server.stop()).
     """
     try:
+        from hachi.cli.gateway_runtime import set_active_runtime
         from hachi.gateway.shared_services import ProcessSharedServices
 
         ProcessSharedServices.clear()
+        set_active_runtime(None)  # A gateway that is still open would carry on this test's tasks.
     except ImportError:
         # Package not yet importable (e.g. missing dependency in partial CI env).
         pass

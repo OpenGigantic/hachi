@@ -107,12 +107,13 @@ def test_a_woken_task_that_was_stopped_waits_for_another_wake(
 ) -> None:
     session = gateway.open_session()
     run = suspend(gateway, session)
-    hold_the_model(world, gateway, run)
+    release = hold_the_model(world, gateway, run)
 
     _stop(gateway, session)
     cut_off = wait_for_status(gateway, run, "waiting")
 
     assert cut_off["detail"] == "The task was stopped before it was finished."
+    release.set()
     world.model.hold = None
     wake(gateway, run)
     assert wait_for_status(gateway, run, "completed")["detail"] == ""
