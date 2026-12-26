@@ -3815,6 +3815,14 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-374: Sessions, terminal runs, dead-letter jobs, files, and SQLite WAL files grew without retention pruning or compaction
+
+- Symptom: `sessions.db` (`sessions`/`messages`), `runs.db` (terminal runs), `jobs.db` (`dead_letter` jobs), `files.db`, and `blobs/` accumulated indefinitely, and no code ever ran `PRAGMA wal_checkpoint(TRUNCATE)` or `VACUUM` to reclaim WAL and freelist disk space.
+- Root cause: `ResidentWorkerThread` pruned only completed jobs, idempotency keys, interaction logs, daily spend, and checkpoints; there was no unified storage maintenance service or CLI command to prune expired sessions, terminal runs, dead-letter jobs, expired files/orphan blobs, or compact SQLite stores.
+- Fix: added `MaintenancePolicy`, `MaintenanceReport`, `prune_old_sessions`, `prune_terminal_runs`, `prune_dead_letter_jobs`, `prune_files_and_orphan_blobs`, `checkpoint_and_compact_sqlite`, and `run_storage_maintenance` in `src/hachi/core/storage/_retention.py` (exported through `src/hachi/core/storage/__init__.py`), added the `hachi maintain` CLI command in `src/hachi/cli/commands/maintenance.py` (registered in `src/hachi/cli/main.py`), and added best-effort `PRAGMA wal_checkpoint(TRUNCATE)` after periodic retention sweeps in `src/hachi/jobs/queue/_worker.py`.
+- Avoid: keep dead-letter job pruning separate from `cleanup_completed()`, never prune active `running` or `waiting` runs, validate blob paths stay inside `blobs_dir` before unlinking, and run `PRAGMA wal_checkpoint(TRUNCATE)` after retention sweeps so WAL files stay bounded.
+- Locked by: `tests/test_sqlite_retention_and_vacuum.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

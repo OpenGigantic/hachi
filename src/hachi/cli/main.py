@@ -26,6 +26,7 @@ from hachi.cli.commands.diagnostics import register as register_diagnostics_comm
 from hachi.cli.commands.eval import eval_app
 from hachi.cli.commands.gateway import register as register_gateway_commands
 from hachi.cli.commands.jobs import jobs_app
+from hachi.cli.commands.maintenance import register as register_maintenance_commands
 from hachi.cli.commands.mcp import mcp_app
 from hachi.cli.commands.memoir import register as register_memoir_commands
 from hachi.cli.commands.memory import memory_app
@@ -190,6 +191,7 @@ register_upgrade_command(app)
 register_memoir_commands(app)
 register_credentials_commands(app)
 register_backup_commands(app)
+register_maintenance_commands(app)
 
 
 if __name__ == "__main__":
