@@ -68,6 +68,11 @@ class HachiPaths:
         return self.state_dir / "schedules.json"
 
     @property
+    def tool_servers_dir(self) -> Path:
+        """Where local tool servers start, unless their settings name another folder."""
+        return self.state_dir / "tool-servers"
+
+    @property
     def checkpoints_dir(self) -> Path:
         return self.state_dir / "checkpoints"
 

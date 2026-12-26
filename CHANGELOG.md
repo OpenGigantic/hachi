@@ -330,6 +330,14 @@ Until 1.0, a minor version can include breaking changes.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
 
+### Security
+
+- A local tool server no longer starts in the folder where you start Hachi, but in one of Hachi's own.
+  Before, a downloaded project that contained a program with the server's name could run it instead, without a question.
+  This affects all earlier versions, and every server that you added with `hachi mcp add`.
+
+  What you have to do, if a server uses a file or a folder by a relative path: write its full path, or add a `cwd` line with the full path of the folder to the server's settings.
+
 ## 0.4.1 - 2026-12-25
 
 ### Added

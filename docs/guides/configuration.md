@@ -517,12 +517,15 @@ Chats that are open keep a server that you removed in the terminal until you res
 | `url` | str | Address of an `http` or `sse` server |
 | `headers` | dict[str,str] | HTTP headers for each request to that address |
 | `env` | dict[str,str] | Extra environment variables |
+| `cwd` | str | Full path of the folder that a `stdio` server starts in (default: a folder of Hachi's own) |
 | `request_timeout_seconds` | float | How long Hachi waits for each answer (default: 30) |
 | `boot_timeout_seconds` | float | How long the server gets to start (default: 60) |
 | `enabled` | bool | Set to `false` to disable without removing the entry |
 
 A session starts its servers side by side and waits until each has started or failed.
 When a server takes longer than 8 seconds, `hachi run` names it on stderr.
+A server doesn't start in the folder where you started Hachi, because a project that you downloaded can contain a program with the server's name.
+Write full paths in `command` and `args`, or set `cwd`, also in the skill file that `hachi mcp add` writes.
 When a server announces that its tools changed, Hachi asks for the new list after the current tool call or at the start of the next turn.
 
 ## Quick-start example

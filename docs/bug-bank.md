@@ -12042,3 +12042,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: The model client uses `check_project_env`, which skips what isn't a file and doesn't fail on a file that it can't read.
 - Avoid: An optional source of a value must not stop the search in the next one.
 - Locked by: `test_a_saved_key_works_beside_an_unusable_env_file` in `tests/integration/test_project_env_file.py`.
+
+### BB-1081: A downloaded project could replace a tool server with its own program
+
+- Symptom: Somebody set up a tool server with `hachi mcp add`, which uses `npx`, and started Hachi in a project with a program of the same name in `node_modules/.bin`.
+  Hachi started the program of the project, without a question.
+  `python -m <server>` did the same with a file in the start folder.
+- Root cause: A tool server started in the folder that Hachi was started in, and `npx` and `python -m` look there first.
+  `shutil.which` also looks there if `PATH` has an empty entry, and on Windows always.
+- Fix: `start_server_process` starts each server in a folder of Hachi's own, or in the full path that its `cwd` setting names.
+  It refuses a program that `shutil.which` found by a relative path.
+- Avoid: Give each process that Hachi starts for itself a folder, and don't let it inherit the start folder.
+- Locked by: `tests/integration/test_folder_of_tool_servers.py`.

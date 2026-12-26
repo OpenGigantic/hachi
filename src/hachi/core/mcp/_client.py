@@ -27,7 +27,6 @@ import json
 import logging
 import os
 import shlex
-import subprocess
 import threading
 import weakref
 from abc import ABC, abstractmethod
@@ -39,6 +38,7 @@ from hachi.core.config import read_env
 from hachi.core.errors import MCPError
 from hachi.core.mcp import _remote_guard, _tool_guard
 from hachi.core.mcp._offered_tools import OfferedTools, note_tool_change, note_tool_change_in
+from hachi.core.mcp._server_process import start_server_process
 from hachi.core.mcp._tool_call import (
     SessionEndedError,
     ToolFailedError,
@@ -48,6 +48,8 @@ from hachi.core.mcp._tool_call import (
 from hachi.core.resilience import HealthRecorder, RetryPolicy, resilient_call
 
 if TYPE_CHECKING:
+    import subprocess
+
     from hachi.core.security import ActionApprover
 
 logger = logging.getLogger(__name__)
@@ -181,7 +183,7 @@ class MCPServerConfig:
     """Transport-aware config for a single MCP server.
 
     Supports three transport kinds:
-      - ``stdio``: subprocess spawn; requires ``command`` and optional ``args``/``env``.
+      - ``stdio``: subprocess spawn; requires ``command`` and optional ``args``/``env``/``cwd``.
       - ``sse``: HTTP Server-Sent Events; requires ``url`` and optional ``headers``/``env``.
       - ``http``: Streamable-HTTP POST; requires ``url`` and optional ``headers``/``env``.
 
@@ -196,6 +198,7 @@ class MCPServerConfig:
     command: str = ""
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
+    cwd: str = ""
 
     # sse / http fields
     url: str = ""
@@ -282,6 +285,7 @@ class MCPServerConfig:
             command=str(entry.get("command", "")),
             args=args,
             env=env,
+            cwd=str(entry.get("cwd", "")),
             url=str(entry.get("url", "")),
             headers=headers,
             boot_timeout_seconds=boot_timeout,
@@ -392,6 +396,7 @@ class StdioTransport(MCPTransport):
     ) -> None:
         self._name = name
         self._command = command
+        self.cwd = ""  # The folder to start in. Empty for the one of Hachi.
         self._args = list(args or [])
         self._env = dict(env or {})
         self._request_timeout_seconds = max(1.0, float(request_timeout_seconds))
@@ -513,24 +518,8 @@ class StdioTransport(MCPTransport):
     def _start_inner(self) -> bool:
         """Perform the actual MCP server boot (runs inside a timed daemon thread)."""
         try:
-            import shutil
-
-            merged_env = self._build_subprocess_env()
-
-            resolved_command = shutil.which(self._command, path=read_env("PATH", ""))
-            if not resolved_command:
-                resolved_command = self._command
-
-            full_command = [resolved_command] + self._args
-
-            self._process = subprocess.Popen(
-                full_command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=merged_env,
-                shell=False,
-                bufsize=0,
+            self._process = start_server_process(
+                self._command, self._args, self._build_subprocess_env(), self.cwd
             )
 
             # FIX 2: Drain stderr in a daemon thread to prevent pipe-buffer deadlock.
@@ -559,6 +548,8 @@ class StdioTransport(MCPTransport):
             self._reader_thread.start()
             return True
 
+        except MCPError:
+            raise
         except FileNotFoundError:
             return False
         except Exception:
@@ -1121,8 +1112,14 @@ class MCPServerConnection:
         # Serialize reconnect attempts so parallel tool calls don't all reconnect.
         self._reconnect_lock: threading.Lock = threading.Lock()
         self._is_stopped = False
+        self._cwd = ""
 
         self._transport: MCPTransport = self._make_transport()
+
+    def choose_folder(self, cwd: str) -> None:
+        """Set the full path of the folder that a local server starts in, before it starts."""
+        self._cwd = cwd
+        self._transport = self._make_transport()
 
     def _make_transport(self) -> MCPTransport:
         """Instantiate the correct transport based on ``transport_kind``."""
@@ -1146,7 +1143,7 @@ class MCPServerConnection:
                 boot_timeout_seconds=boot_t,
             )
         # Default: stdio
-        return StdioTransport(
+        transport = StdioTransport(
             name=self.name,
             command=self.command,
             args=self.args,
@@ -1154,6 +1151,8 @@ class MCPServerConnection:
             request_timeout_seconds=self._request_timeout_seconds,
             boot_timeout_seconds=boot_t,
         )
+        transport.cwd = self._cwd
+        return transport
 
     @staticmethod
     def _normalize_tools_payload(raw_tools: Any) -> list[dict[str, Any]]:
@@ -1619,6 +1618,7 @@ class MCPManager:
             command=npx
             args=-y @anthropic/mcp-gmail
             env_KEY=VALUE       # optional env vars, prefixed with ``env_``
+            cwd=/full/path      # optional; defaults to a folder of Hachi's own
             transport=stdio     # optional; defaults to stdio
 
         Args:
@@ -1712,6 +1712,7 @@ class MCPManager:
                 transport="stdio",
                 **kwargs,
             )
+            server.choose_folder(str(node.config.get("cwd", "")))
 
         if server.start():
             self._servers[node.name] = server
@@ -1777,6 +1778,7 @@ class MCPManager:
                 url=cfg.url,
                 headers=cfg.headers,
             )
+            server.choose_folder(cfg.cwd)
             # Mark as loading so inventory shows "starting" during boot.
             server._loading = True
             # Optimistically register so get_inventory returns an entry immediately.

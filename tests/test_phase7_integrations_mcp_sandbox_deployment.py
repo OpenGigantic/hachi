@@ -139,7 +139,7 @@ class _StartupFailProcess:
 
 def test_mcp_start_fails_when_executable_missing(monkeypatch) -> None:
     monkeypatch.setattr(
-        "hachi.core.mcp._client.subprocess.Popen",
+        "hachi.core.mcp._server_process.subprocess.Popen",
         lambda *_a, **_k: (_ for _ in ()).throw(FileNotFoundError()),
     )
 
@@ -149,7 +149,7 @@ def test_mcp_start_fails_when_executable_missing(monkeypatch) -> None:
 
 def test_mcp_start_fails_closed_on_stderr_only_startup_failure(monkeypatch) -> None:
     monkeypatch.setattr(
-        "hachi.core.mcp._client.subprocess.Popen",
+        "hachi.core.mcp._server_process.subprocess.Popen",
         lambda *_a, **_k: _StartupFailProcess(b"fatal startup error"),
     )
 
