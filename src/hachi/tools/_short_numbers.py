@@ -29,6 +29,8 @@ _SHORT = re.compile(
     rf"(?P<space>\s?)(?:(?P<word>(?i:{_LISTED}))|(?P<letter>[kKTM]))\.?(?P<after>[^0-9]*)"
 )
 _WITHOUT_CENTS = re.compile(r"(?<=[.,])[-\u2212\u2013]{1,2}(?=[^0-9]*$)")
+_DIGITS_OF_SQLITE = 15  # That many are in the text that SQLite before 3.53 makes of a number.
+_MOST_DECIMALS = 6  # Of a number that somebody wrote, and not calculated.
 _WITHOUT_CENTS_AT_ALL = re.compile(r"(?<=[0-9])\s?(?:/-*|:-)$")  # In India and in Sweden.
 
 
@@ -65,3 +67,14 @@ def _is_short(found: re.Match[str], *, is_beside_money: bool) -> bool:
 def write_cents(cell: str) -> str:
     """Return ``1.200,00`` for ``1.200,-``, 1,200 for ``1,200/-``, and ``85 m²`` for ``85 m2``."""
     return _WITHOUT_CENTS_AT_ALL.sub("", _WITHOUT_CENTS.sub("00", write_out(cell)))
+
+
+def shorten_fraction(number: float) -> float:
+    """Return a number with an endless fraction, such as 1/3, as each SQLite writes it.
+
+    A number that somebody wrote, such as a long ID, stays exact. Otherwise, two of them that
+    differ only in the last digit would be the same.
+    """
+    if number == round(number, _MOST_DECIMALS):
+        return number
+    return float(f"{number:.{_DIGITS_OF_SQLITE}g}")

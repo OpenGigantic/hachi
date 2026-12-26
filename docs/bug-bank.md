@@ -11332,7 +11332,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: The column holds texts, so SQLite turns the number into a text before it compares.
   SQLite 3.46 writes 15 digits (17.5833333333333), and 3.53 writes 17.
   The 15 digits weren't equal to the number of the cell.
-- Fix: `AmountReader.compare` looks at 15 digits of each number.
+- Fix: `AmountReader.compare` looks at 15 digits of a number with a long fraction, such as 17.58333.
+  Other numbers stay exact, so that two long IDs that differ in their last digit don't count as one.
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
-- Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` in `tests/unit/tools/test_certain_times.py`.
+- Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.

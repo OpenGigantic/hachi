@@ -204,3 +204,19 @@ def test_a_time_equals_its_number_with_the_digits_of_each_sqlite() -> None:
     assert amounts.compare("17:35", "17.5833333333333") == 0
     assert amounts.compare("17:35", "17.583333333333332") == 0
     assert amounts.compare("17:35", "17.5833333333334") < 0
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("1234567890123456", "1234567890123457"),
+        ("9007199254740991", "9007199254740990"),
+        ("12345678901234.56", "12345678901234.57"),
+    ],
+)
+def test_long_numbers_that_differ_at_their_end_stay_apart(ask: Ask, one: str, other: str) -> None:
+    """BB-1065: with 15 digits of each number, two of them counted as one."""
+    table = f"name;amount\nA;{one}\nB;{other}\nC;$5.00\nD;$7.00\n"
+
+    assert ask(table, "SELECT COUNT(DISTINCT amount) FROM data") == "4"
+    assert ask(table, f"SELECT name FROM data WHERE amount = '{one}'") == "A"
