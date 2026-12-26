@@ -3755,7 +3755,7 @@
           "memory"
         ],
         "summary": "Delete Memory Fact",
-        "description": "Forget a fact, and stop using the messages that taught it.\n\nArgs:\n    fact_id: The fact's id.\n    request: The request, for the caller's token.\n    erase_messages: Also erase the text of those messages and of their answers. All\n        of them must be in conversations that the caller may use.\n\nReturns: ``{\"ok\": true, \"kept_messages\": 1}``, where the second is how many of those\nmessages still have their text.",
+        "description": "Forget a fact, and stop using the messages that taught it.\n\nArgs:\n    fact_id: The fact's id.\n    request: The request, for the caller's token.\n    erase_messages: Also erase the text of those messages and of their answers. All\n        of them must be in conversations that the caller may use.\n\nReturns: ``{\"ok\": true, \"kept_messages\": 1}``, where the second is how many of those\nmessages still have their text. ``unfound_messages`` is added if some were edited\nbefore Hachi noted which entry of the interaction log holds them.",
         "operationId": "delete_memory_fact_memory_facts__fact_id__delete",
         "parameters": [
           {
