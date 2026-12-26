@@ -8097,8 +8097,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   Only one without a single line is an empty reply.
 - Avoid: Don't leave the emptiest case out of a check.
 - Locked by: `test_a_stream_that_ends_after_its_comments_was_broken_off`.
-- Avoid: Canceling something has to stop its work, not only its record.
-- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
 
 ### BB-758: The web UI said that a saved change of the permissions wasn't saved
 
@@ -11338,6 +11336,24 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1087: A test failed because an earlier one had left its agent loop open
+
+- Symptom: `tests/integration/test_failed_model_calls.py` failed now and then in full runs.
+  The output said "A tool is still running", although the test used no tool.
+- Root cause: `hachi run` looks for tool threads in its process when it ends.
+  In the test suite, many tests share one process, and 28 test files never closed their agent loops, so idle tool threads were left.
+- Fix: A fixture for all tests closes each agent loop that a test leaves open.
+- Avoid: When code looks at the whole process, reset that state after each test in `tests/conftest.py`, not in single tests.
+- Locked by: `tests/unit/test_leftover_loops.py`.
+
+### BB-1146: A test about a log message failed when another thread logged at the same moment
+
+- Symptom: `test_obs_enabled_bus_funnel_false_warns` failed once in a full run with `'LogRecord' object has no attribute 'message'`.
+- Root cause: `caplog` adds a record to its list first and writes its `message` afterward, when it formats the record.
+  A test that reads the list between the two, while an earlier test's thread logs, finds a record without it.
+- Fix: The nine test files that looked for a text in `caplog.records` now call `getMessage()`, which needs no formatting.
+- Avoid: Read a log record's text with `getMessage()`, not with `message`.
+- Locked by: `test_obs_enabled_bus_funnel_false_warns` in `tests/test_obs_boot_config.py`, which can't show the race by itself.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.
@@ -11357,3 +11373,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_wait_until_interrupted` sleeps for one second at a time.
 - Avoid: Don't rely on a signal to interrupt a long sleep or wait, because another thread can get it.
 - Locked by: `test_signals_that_another_thread_gets_end_the_wait_soon` in `tests/integration/test_stop_signals.py`.
+
+### BB-1092: A stop signal right after the start skipped the shutdown
+
+- Symptom: `test_a_service_that_is_stopped_while_it_starts_stops` failed once in CI, because `hachi serve` ended with status 130 instead of 0.
+  A service manager counts that as a failure.
+- Root cause: `finish_first` puts the usual handlers back when the start is over, and the `try` block with the shutdown began after that.
+  A signal between the two raised `KeyboardInterrupt` where nothing caught it, so nothing was closed.
+  `hachi gateway`, `hachi serve`, and the full-screen chat had the same gap.
+- Fix: In all three, the block with the shutdown begins before the start.
+- Avoid: Begin the `try` block whose end closes something before that thing exists, not on the line after.
+- Locked by: `test_a_signal_right_after_the_start_ends_hachi_in_order` in `tests/integration/test_a_signal_right_after_the_start.py`.

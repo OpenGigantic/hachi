@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable, Iterator
 
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import Static
+from textual.worker import WorkerCancelled
 
 from hachi.core.sessions import SessionStore
 from hachi.tui.cockpit.app import CockpitApp
@@ -45,7 +47,10 @@ def _shown(chat: ChatView) -> list[tuple[str, str]]:
 async def _say(pilot: Pilot[None], text: str) -> None:
     pilot.app.screen.query_one(Composer).value = text
     await pilot.press("enter")
-    await pilot.app.workers.wait_for_complete()
+    while pilot.app.workers:
+        # The app cancels the reader of a conversation that goes on in a new one.
+        with contextlib.suppress(WorkerCancelled):
+            await pilot.app.workers.wait_for_complete()
 
 
 def _latest() -> str:

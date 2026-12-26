@@ -95,7 +95,7 @@ def test_obs_enabled_bus_funnel_false_warns(caplog):
         _apply(ObservabilitySettings(enabled=True, exporter="console"), bus_funnel=False)
     assert _tracing.is_active(), "tracing should still activate despite bus_funnel=false"
     assert any(
-        "bus_funnel" in r.message.lower() or "observability" in r.message.lower()
+        "bus_funnel" in r.getMessage().lower() or "observability" in r.getMessage().lower()
         for r in caplog.records
         if r.levelno >= logging.WARNING
     )
@@ -108,6 +108,6 @@ def test_obs_enabled_bus_funnel_true_no_warning(caplog):
     degraded_warnings = [
         r
         for r in caplog.records
-        if r.levelno >= logging.WARNING and "bus_funnel" in r.message.lower()
+        if r.levelno >= logging.WARNING and "bus_funnel" in r.getMessage().lower()
     ]
     assert not degraded_warnings

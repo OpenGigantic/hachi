@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
@@ -22,6 +23,12 @@ def test_a_literal_address_is_refused_too() -> None:
     with pytest.raises(AssertionError, match="192.0.2.7 port 80"):
         with no_outside_connections(), socket.socket() as connection:
             assert connection.connect_ex(("192.0.2.7", 80)) != 0
+
+
+def test_a_page_for_the_browser_of_the_person_is_refused() -> None:
+    with pytest.raises(AssertionError, match="a browser with https://accounts.example.com"):
+        with no_outside_connections():
+            assert not webbrowser.open_new_tab("https://accounts.example.com")
 
 
 def test_names_resolve_without_a_network() -> None:

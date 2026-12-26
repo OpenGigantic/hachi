@@ -244,11 +244,13 @@ class TestMissedRunLogging:
         assert len(fired) == 1, "Should fire exactly once (collapse-to-one)"
         # A log message mentioning missed occurrences should appear.
         missed_logs = [
-            r for r in caplog.records if "collapsed" in r.message and "missed" in r.message
+            r
+            for r in caplog.records
+            if "collapsed" in r.getMessage() and "missed" in r.getMessage()
         ]
         assert missed_logs, (
             f"Expected a 'collapsed N missed' log entry but got: "
-            f"{[r.message for r in caplog.records]}"
+            f"{[r.getMessage() for r in caplog.records]}"
         )
 
     def test_missed_cron_runs_logged(
@@ -265,7 +267,7 @@ class TestMissedRunLogging:
             fired = sched.tick(lambda _: None, now=created + timedelta(hours=4))
 
         assert len(fired) == 1
-        missed_logs = [r for r in caplog.records if "collapsed" in r.message]
+        missed_logs = [r for r in caplog.records if "collapsed" in r.getMessage()]
         assert missed_logs, "Expected collapsed-missed log for cron"
 
 
@@ -431,7 +433,7 @@ class TestDeliverResult:
         schedule = self._make_schedule(webhook_url=None)
         with caplog.at_level(logging.WARNING, logger="hachi.jobs.scheduler"):
             deliver_result(schedule, "some result")
-        warnings = [r for r in caplog.records if "webhook_url" in r.message]
+        warnings = [r for r in caplog.records if "webhook_url" in r.getMessage()]
         assert warnings, "Expected a warning about missing webhook_url"
 
     def test_webhook_http_error_logged_not_raised(self) -> None:
@@ -492,10 +494,10 @@ class TestDeliverResult:
             deliver_result(schedule, "result text")
         mock_post.assert_not_called()
         assert any(
-            "blocked" in r.message.lower()
-            or "ssrf" in r.message.lower()
-            or "not allowed" in r.message.lower()
-            or "non-public" in r.message.lower()
+            "blocked" in r.getMessage().lower()
+            or "ssrf" in r.getMessage().lower()
+            or "not allowed" in r.getMessage().lower()
+            or "non-public" in r.getMessage().lower()
             for r in caplog.records
         ), "Expected a warning explaining the webhook was blocked"
 

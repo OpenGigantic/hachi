@@ -3,6 +3,7 @@
 Every name of another computer resolves to one public address, so code that looks up a
 server before it calls it works without a network. Nothing can connect to that address, or to
 any other computer, and a test that tries fails, also when Hachi handles the error.
+The same is true for a page that Hachi would open in the browser of the person.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import errno
 import ipaddress
 import socket
+import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -24,23 +26,24 @@ _attempts: list[str] = []
 
 
 def stay_on_this_computer() -> None:
-    """Refuse connections to other computers, for as long as this process runs."""
+    """Refuse connections to other computers and pages for the browser in this process."""
     socket.getaddrinfo = _look_up_without_network
     socket.socket.connect = _connect_here  # type: ignore[method-assign]
     socket.socket.connect_ex = _connect_ex_here  # type: ignore[method-assign]
+    webbrowser.open = _open_no_browser
 
 
 @contextmanager
 def no_outside_connections() -> Iterator[None]:
-    """Fail when the code inside tries to connect to another computer."""
+    """Fail when the code inside tries to reach another computer or to open the browser."""
     _attempts.clear()
     yield
     attempts = sorted(set(_attempts))
     _attempts.clear()
     if attempts:
         raise AssertionError(
-            f"This test tried to connect to another computer: {', '.join(attempts)}. "
-            "Give it a stand-in for that server."
+            f"This test tried to reach something outside: {', '.join(attempts)}. "
+            "Give it a stand-in for that."
         )
 
 
@@ -61,6 +64,11 @@ def _connect_here(self: socket.socket, address: Any) -> None:
 
 def _connect_ex_here(self: socket.socket, address: Any) -> int:
     return errno.ENETUNREACH if _refuses(self, address) else _connect_ex(self, address)
+
+
+def _open_no_browser(url: str, new: int = 0, autoraise: bool = True) -> bool:
+    _attempts.append(f"a browser with {url}")
+    return False
 
 
 def _refuses(connection: socket.socket, address: Any) -> bool:

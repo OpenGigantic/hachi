@@ -237,7 +237,10 @@ def test_names_that_were_found_are_kept_when_the_time_is_up(
     assert "the time was up" in answer
 
 
-def test_a_long_text_is_searched_without_holding_it_in_memory(home: Path) -> None:
+def test_a_long_text_is_searched_without_holding_it_in_memory(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_search, "monotonic", lambda: 0.0)  # Tracing memory is slow.
     line = "le caf\u00e9 du matin \U0001f600 2026-12-23\n"
     with (home / "Notes" / "chat.txt").open("w", encoding="utf-8") as chat:
         for _ in range(200):

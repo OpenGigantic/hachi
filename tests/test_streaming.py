@@ -644,7 +644,8 @@ def test_openai_generate_malformed_tool_json_sets_parse_error(caplog: Any) -> No
     # args as a *successful* parse instead of visibly flagging the failure.
     assert tc.parse_error, "ToolCall.parse_error must be set on malformed JSON"
     assert any(
-        "transfer_funds" in r.message or "parse" in r.message.lower() for r in caplog.records
+        "transfer_funds" in r.getMessage() or "parse" in r.getMessage().lower()
+        for r in caplog.records
     ), "malformed tool-arg JSON must be logged, not silently swallowed"
 
 
@@ -689,9 +690,9 @@ def test_openai_stream_truncated_tool_json_sets_parse_error(caplog: Any) -> None
     assert len(final.tool_calls) == 1
     tc = final.tool_calls[0]
     assert tc.parse_error, "ToolCall.parse_error must be set on truncated JSON"
-    assert any("search" in r.message or "parse" in r.message.lower() for r in caplog.records), (
-        "truncated tool-arg JSON must be logged, not silently swallowed"
-    )
+    assert any(
+        "search" in r.getMessage() or "parse" in r.getMessage().lower() for r in caplog.records
+    ), "truncated tool-arg JSON must be logged, not silently swallowed"
 
 
 # ---------------------------------------------------------------------------

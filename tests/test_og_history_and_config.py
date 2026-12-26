@@ -128,8 +128,8 @@ def test_unknown_top_level_key_logs_warning(
         result = _read_toml(settings)
 
     assert result  # parsed successfully
-    assert any("unknown top-level key" in record.message for record in caplog.records)
-    assert any("zap_unknown" in record.message for record in caplog.records)
+    assert any("unknown top-level key" in record.getMessage() for record in caplog.records)
+    assert any("zap_unknown" in record.getMessage() for record in caplog.records)
 
 
 def test_unknown_key_raises_in_strict_mode(tmp_path: Path) -> None:
@@ -171,7 +171,8 @@ def test_malformed_toml_secondary_returns_empty(
 
     assert result == {}
     assert any(
-        "malformed" in r.message.lower() or "ignoring" in r.message.lower() for r in caplog.records
+        "malformed" in r.getMessage().lower() or "ignoring" in r.getMessage().lower()
+        for r in caplog.records
     )
 
 
@@ -219,7 +220,8 @@ def test_world_writable_settings_warns(tmp_path: Path, caplog: pytest.LogCapture
         _read_toml(settings)
 
     assert any(
-        "world-writable" in r.message.lower() or "SECURITY" in r.message for r in caplog.records
+        "world-writable" in r.getMessage().lower() or "SECURITY" in r.getMessage()
+        for r in caplog.records
     )
 
     settings.chmod(0o600)  # restore so cleanup doesn't fail on some systems

@@ -28,6 +28,7 @@ import pytest
 from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
 
+from tests.agent_loops import closed_loops
 from tests.network import no_outside_connections, stay_on_this_computer
 
 # Test hermeticity: no test may call a real server. One of them sent a message to a model
@@ -222,8 +223,15 @@ def _reset_process_shared_services() -> None:  # type: ignore[return]
 
 @pytest.fixture(autouse=True)
 def _no_outside_connections() -> Iterator[None]:
-    """Fail a test that tries to reach another computer."""
+    """Fail a test that tries to reach another computer or to open the browser."""
     with no_outside_connections():
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _closed_agent_loops() -> Iterator[None]:
+    """Close the agent loops that a test leaves open, so no later test finds their threads."""
+    with closed_loops():
         yield
 
 
