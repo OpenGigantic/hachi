@@ -3103,6 +3103,7 @@ The changes of a sub-agent belong to the chat that asked it, because it runs wit
 The changes of a scheduled run belong to the conversation of its schedule, which all its runs share, and "Run now" in a chat counts as that chat.
 An entry without an id, from version 0.4.1 or before, is taken back only if the call names its file, and the question then says that the chat isn't known.
 If somebody else changed the same file later, Hachi refuses the undo, because restoring the older text would take back that change too.
+This holds for another chat, for you, and for every other program.
 Hachi still asks before every undo while `delete_files` is on, also when it restores a file.
 
 Why.

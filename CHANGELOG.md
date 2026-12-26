@@ -311,6 +311,8 @@ Until 1.0, a minor version can include breaking changes.
 - Before an undo, Hachi names the file and says whether it restores or removes it, and then takes back exactly that change.
   If the saved copy is gone or the file can't be written, Hachi says so, instead of "Restored" or only an error.
 - Two chats that write files at the same moment no longer get "Could not create a rollback checkpoint", and every change can be undone.
+- An undo no longer deletes or replaces a file that was changed, moved, or replaced after Hachi's change.
+  Before, "undo" could delete your own file that had the same name by then, or what you had added.
 
 ## 0.4.1 - 2026-12-25
 

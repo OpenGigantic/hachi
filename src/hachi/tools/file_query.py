@@ -21,11 +21,11 @@ from hachi.tools._file_labels import label_file_text
 from hachi.tools._file_reading import find_refusal, is_utf_8, read_text
 from hachi.tools._table_export import Layout, count_source, export
 from hachi.tools._table_questions import QueryError, Source, ask, open_question
+from hachi.tools._undo import note_result, take_snapshot
 from hachi.tools.os_tools import (
     UnusableNameError,
     _normalize_user_path,
     find_write_refusal,
-    take_snapshot,
 )
 
 if TYPE_CHECKING:
@@ -226,6 +226,7 @@ def _replace(desk: _Desk, target: Path, data: bytes, before: bytes | None) -> st
                 f"Error: {exc}. '{target}' may be incomplete now. rollback_changes brings back "
                 "what was there."
             )
+        note_result(desk.checkpoints, target)
     return None
 
 
