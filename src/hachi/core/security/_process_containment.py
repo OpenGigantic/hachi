@@ -59,12 +59,20 @@ class ContainedResult:
 
 @contextlib.contextmanager
 def commands_end_when(is_unneeded: Callable[[], bool]) -> Iterator[None]:
-    """End each command that runs in this block, on this thread, once *is_unneeded* says so."""
+    """End each command that runs in this block, on this thread, once *is_unneeded* says so.
+
+    A tool call that waits for another one to finish with a file ends its wait then, too.
+    """
     token = _is_unneeded.set(is_unneeded)
     try:
         yield
     finally:
         _is_unneeded.reset(token)
+
+
+def is_unneeded() -> bool:
+    """Return whether nobody needs any more what runs on this thread."""
+    return _is_unneeded.get()()
 
 
 class _BoundedBuffer:

@@ -27,6 +27,7 @@ from typing import Any
 from hachi.core.errors import HachiError
 from hachi.core.storage._atomic_io import atomic_write_json
 from hachi.core.storage._file_lock import file_lock
+from hachi.core.storage._user_file_lock import hold_files
 
 
 class NoChangeError(HachiError):
@@ -150,9 +151,11 @@ class CheckpointManager:
         Raises:
             NoChangeError: If the record or its saved copy is gone, or if the file has a newer
                 change on top. Nothing else is taken back instead.
+            FileBusyError: If another call keeps changing the file.
             OSError: If the file can't be written. The record stays, so this can be repeated.
         """
-        with file_lock(self._index_path):
+        # The file first, as for a change, which holds it while it adds its record.
+        with hold_files(Path(change.path)), file_lock(self._index_path):
             index = self._load_index()
             record = next((item for item in index if item["id"] == change.checkpoint_id), None)
             if record is None:
@@ -210,7 +213,11 @@ class CheckpointManager:
         raise NoChangeError(f"{lost} Another chat made it, so undo it there first.")
 
     def rollback(self, path: str | Path | None = None) -> dict[str, Any]:
-        """Take back the change that :meth:`find_change` returns, without a question."""
+        """Take back the change that :meth:`find_change` returns, without a question.
+
+        Raises:
+            FileBusyError: If another call keeps changing the file.
+        """
         try:
             change = self.find_change(path)
             self.take_back(change)

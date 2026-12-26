@@ -10,8 +10,10 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.config import ONLY_THE_USER_INSTALLS
 from hachi.core.errors import HachiError
 from hachi.core.storage import (
+    FileBusyError,
     MissingReaderError,
     UnreadableFileError,
+    hold_files,
     is_document,
     resolve_media_type,
 )
@@ -177,6 +179,7 @@ def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
         return source
     try:
         target = _normalize_user_path(save_as)
+        before = _read_current(target)
         files = _Files(desk.gate, source, keeps_line_ends=True)
         first = files.read(source, (path,))
         layout = Layout(
@@ -192,28 +195,46 @@ def _save_answer(desk: _Desk, path: str, sql: str, save_as: str) -> str:
             return refusal
         data = _find_mark(source) + result.text.encode("utf-8")
         note = "" if _is_document(source) or is_utf_8(source) else _NEW_ENCODING
-        if (failure := _replace(desk, target, data)) is not None:
+        if (failure := _replace(desk, target, data, before)) is not None:
             return failure
     except UnusableNameError as exc:
         return f"Error: {exc}"
-    except (OSError, UnreadableFileError, QueryError, _UnusableFileError) as exc:
+    except (OSError, UnreadableFileError, QueryError, _UnusableFileError, FileBusyError) as exc:
         return _explain(exc, source)
     return f"{result.describe(target)}{remarks}{note}"
 
 
-def _replace(desk: _Desk, target: Path, data: bytes) -> str | None:
-    """Write *data* to *target*, or return why that failed and what to do."""
-    if (failure := take_snapshot(desk.checkpoints, target, "query_file")) is not None:
-        return failure
-    target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        target.write_bytes(data)
-    except OSError as exc:
-        return (
-            f"Error: {exc}. '{target}' may be incomplete now. rollback_changes brings back "
-            "what was there."
-        )
+def _replace(desk: _Desk, target: Path, data: bytes, before: bytes | None) -> str | None:
+    """Write *data* to *target*, or return why that failed and what to do.
+
+    *before* is what the file had when the question started. The question can take long and
+    can ask the person, so the file isn't held then. A change made meanwhile is kept.
+    """
+    with hold_files(target):
+        if _read_current(target) != before:
+            return (
+                f"Error: '{target}' changed while the question was worked out, so it wasn't "
+                "replaced. Send the call again."
+            )
+        if (failure := take_snapshot(desk.checkpoints, target, "query_file")) is not None:
+            return failure
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.write_bytes(data)
+        except OSError as exc:
+            return (
+                f"Error: {exc}. '{target}' may be incomplete now. rollback_changes brings back "
+                "what was there."
+            )
     return None
+
+
+def _read_current(path: Path) -> bytes | None:
+    """Return what the file at *path* has now, or None if there is no file that can be read."""
+    try:
+        return path.read_bytes() if path.is_file() else None
+    except OSError:
+        return None
 
 
 def _find_source(gate: PermissionGate | InteractivePermissionGate, path: str) -> Path | str:
