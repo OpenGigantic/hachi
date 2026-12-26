@@ -25,7 +25,7 @@ from hachi.tools._split_spellings import find_split_spellings
 from hachi.tools._strftime_forms import find_wrong_forms
 from hachi.tools._tiny_errors import find_tiny_errors
 from hachi.tools._total_rows import find_total_rows
-from hachi.tools._truth_values import find_hidden_truth_value
+from hachi.tools._truth_values import find_counted_truth_value, find_hidden_truth_value
 from hachi.tools._unlike_measures import find_sizes_by_letter
 from hachi.tools._unlike_units import find_mixed_units
 from hachi.tools._words_among_dates import find_words_among_dates
@@ -55,6 +55,7 @@ CHECKS = (
     find_split_spellings,
     find_total_rows,
     find_hidden_truth_value,
+    find_counted_truth_value,
     find_percent_as_a_factor,
     find_tiny_errors,
 )

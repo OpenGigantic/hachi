@@ -12,13 +12,16 @@ from typing import TYPE_CHECKING
 from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import quote, show_name
+from hachi.tools._operands import put_around
 from hachi.tools._places import Look, find_places
+from hachi.tools._second_answer import IS_RANDOM, changes_the_answer
 from hachi.tools._select_items import read_new_names
 
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Callable, Collection
 
+    from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
 
@@ -41,13 +44,8 @@ _CHOOSES = frozenset({"case", "iif"})
 _SELECTS = re.compile(r"\bselect\b", re.IGNORECASE)
 _MOST_VALUES = 3  # Yes, no, and unknown.
 _EQUALS = r"(?:==?|<>|!=|is(?:\s+not)?)"
-_ABOVE = r"(?:<=?|>=?)(?![<>=])"
 _IS_TRUE = rf"{{name}}\s*{_EQUALS}\s*(?:true|false)\b|\b(?:true|false)\s*{_EQUALS}\s*{{name}}"
 _IS_ONE = rf"{{name}}\s*{_EQUALS}\s*[01]\b(?!\.)|(?<![\w.])[01]\s*{_EQUALS}\s*{{name}}"
-_IS_ABOVE = rf"{{name}}\s*{_ABOVE}\s*[01]\b(?!\.)|(?<![\w.])[01]\s*{_ABOVE}\s*{{name}}"
-_TRUTH = r"(?:[01]|true|false)"
-_IS_IN_A_LIST = rf"{{name}}\s+(?:not\s+)?in\s*\(\s*{_TRUTH}(?:\s*,\s*{_TRUTH})*\s*\)"
-_LOOKS_FOR_NO = r"{name}\s+(?:not\s+in\b|in\s*\([^()]*\b(?:0|false)\b)"
 _IS_BARE = (
     r"\b(?:where|and|or|not|when|on|having)[\s(]*{name}\s*(?:\)\s*,|[\s)]*(?:$|;|\b(?:and|or|group|"
     r"order|limit|then|union|except|intersect|window|select|as)\b))"
@@ -55,12 +53,17 @@ _IS_BARE = (
     r"|\b(?:where|and|or|not|on|having)\s+{name}\s*\)"  # An inner question ends there.
 )
 
-_IS_NAMED = "|".join((_IS_ONE, _IS_ABOVE, _IS_IN_A_LIST, _IS_BARE))
 _IS_A_FACTOR = (  # Also in 1 - paid. COUNT(*) paid is a name, and SELECT +paid is no sum.
     r"(?:\b(?!(?:select|all|distinct|by|then|else|when|and|or|not|where|on|having)\b)\w+"
     r"|[\"`\]]|(?<!\*)\))\s*[-+*/]\s*{name}(?!\s*(?:\|\||[<>=!]))"
     r"|{name}\s*(?:[*/+]|-(?!-))\s*[\w\"`(\[]"
     r"|\bcast\s*\(\s*{name}\s+as\s+(?:int|real|num|dec|float|double)"
+)
+_ABOVE = r"(?:<=?|>=?)(?![<>=])"
+_TRUTH = r"(?:[01]|true|false)"
+_IS_BESIDE_ONE = (  # Such as paid > 0 and paid IN (0, 1).
+    rf"{{name}}\s*{_ABOVE}\s*[01]\b(?!\.)|(?<![\w.])[01]\s*{_ABOVE}\s*{{name}}"
+    rf"|{{name}}\s+(?:not\s+)?in\s*\(\s*{_TRUTH}(?:\s*,\s*{_TRUTH})*\s*\)"
 )
 
 
@@ -76,7 +79,7 @@ def find_truth_value(db: sqlite3.Connection, finding: Finding) -> str:
                 continue
             name = write_pattern(column.name)
             is_true = _search(_IS_TRUE, name, code)
-            is_named = is_true or _search(_IS_NAMED, name, code)
+            is_named = is_true or _search(f"{_IS_ONE}|{_IS_BARE}", name, code)
             if not is_named and not _search(_IS_A_FACTOR, name, code):
                 continue
             texts = _read_texts(db, table, column)
@@ -110,7 +113,7 @@ def find_hidden_truth_value(
         return ""
     code = _leave_out_texts(finding.sql)
     look = Look(db, finding.sql, "_see_truth", limit)
-    places = "|".join((_IS_TRUE, _IS_NAMED, _IS_A_FACTOR))
+    places = "|".join((_IS_TRUE, _IS_ONE, _IS_BARE, _IS_A_FACTOR))
     for table in finding.used_tables:
         for column in table.columns:
             if column.numbers or column.is_date or column.amount:
@@ -128,13 +131,62 @@ def find_hidden_truth_value(
     return ""
 
 
+def find_counted_truth_value(
+    db: sqlite3.Connection, _: sqlite3.Connection, finding: Finding, limit: Callable[[], object]
+) -> str:
+    """Return what to change if a question asks whether ``TRUE`` is above 0, or in ``(0, 1)``.
+
+    For SQLite, each text is above each number. The question runs again with 1 for yes and 0 for
+    no, and if the answer stays the same, nothing is wrong. So the numbers in a column with the
+    same name do no harm.
+
+    Args:
+        db: The database with the tables.
+        finding: The question.
+        limit: Limits how long this can take.
+
+    Raises:
+        sqlite3.Error: If one of the answers takes too long.
+    """
+    code = _leave_out_texts(finding.sql)
+    found: set[tuple[int, int]] = set()
+    for table in finding.used_tables:
+        for column in table.columns:
+            if column.numbers or column.is_date or column.amount:
+                continue
+            names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
+            uses = {place for name in names for place in find_places(name, code, _IS_BESIDE_ONE)}
+            texts = _read_texts(db, table, column) if uses else []
+            # As the text of SQLite, a sign such as ( is below 0, and each letter is above 1.
+            if len(texts) <= _MOST_VALUES and all(text[:1].isalpha() for text in texts):
+                found |= uses
+    if not found or IS_RANDOM.search(finding.sql):
+        return ""
+    places = {place: number for number, place in enumerate(sorted(found))}
+    seen: dict[int, dict[str, None]] = {}
+
+    def _read(place: int, value: Value) -> Value:
+        word = str(value).lower()
+        if word not in _YES | _NO:
+            return value
+        seen.setdefault(place, {})[str(value)] = None
+        return int(word in _YES)
+
+    db.create_function("read_truth", 2, _read)
+    limit()
+    better = put_around(finding.sql, places, "read_truth")
+    if not changes_the_answer(db, finding.sql, better) or not seen:
+        return ""
+    place = next(place for place, number in places.items() if number in seen)
+    return _advise(finding.sql[slice(*place)], list(seen[places[place]]))
+
+
 def _are_false(texts: Collection[str], name: str, code: str) -> bool:
     """Return whether each text is a no, which a condition takes for false, as SQLite does.
 
-    A comparison such as ``paid = 0`` finds none of them, and ``paid > 0`` finds all.
+    A comparison such as ``paid = 0`` finds none of them.
     """
-    compares = "|".join((_IS_TRUE, _IS_ONE, _IS_ABOVE, _LOOKS_FOR_NO))
-    is_compared = _search(compares, name, code)
+    is_compared = _search(f"{_IS_TRUE}|{_IS_ONE}", name, code)
     return not is_compared and all(text.lower() in _NO for text in texts)
 
 

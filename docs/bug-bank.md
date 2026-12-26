@@ -11482,9 +11482,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 
 - Symptom: With the texts TRUE, FALSE, and TRUE, `WHERE paid > 0` counted 3 bills, and `WHERE paid IN (1)` counted none.
 - Root cause: The check for truth values knew `paid`, `paid = 1`, and `paid IS TRUE`, but neither `>` nor `IN`.
-- Fix: Both are refused with the text to compare, as `paid = 1` is.
-  `IN (1, 'TRUE')` is answered, and so is `IN (1)` if each cell says no.
+- Fix: Such a question runs again with 1 for yes and 0 for no at these places.
+  If that changes the answer, it is refused with the text to compare, as `paid = 1` is.
 - Avoid: When a check looks for the wording of a condition, go through all operators of SQL.
+- Locked by: `tests/unit/tools/test_truth_above_zero.py`.
+
+### BB-1126: The number of shipped parts was taken for a yes
+
+- Symptom: `WHERE i.shipped > 0` was refused because another file of the question had a column `shipped` with TRUE and FALSE.
+  `WHERE paid > 0` was refused too if each cell was TRUE, although the answer was right.
+- Root cause: The check looked only at the name of the column and the wording of the condition.
+- Fix: The place in the question gets a function that turns only the words for yes and no into numbers, and the question is refused only if its answer changes.
+- Avoid: Before a question is refused, compare its answer with the one of the advice.
 - Locked by: `tests/unit/tools/test_truth_above_zero.py`.
 
 ### BB-1127: A right comparison hid a wrong one
