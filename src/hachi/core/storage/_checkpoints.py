@@ -11,13 +11,16 @@ of its bytes. ``rollback`` pops the latest matching record and restores it
 
 All conversations share one list, so each record names the one that made the change.
 A conversation takes back only its own changes, and none that has a newer one of the
-same file on top. A file lock guards the list, because several chats and processes
-change it at the same time.
+same file on top. A record also has what the change left in the file, so an undo doesn't
+lose what a person or another program did afterward. A file lock guards the list, because
+several chats and processes change it at the same time.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -114,6 +117,23 @@ class CheckpointManager:
             self._save_index([*self._load_index(), record])
         return snap_id
 
+    def note_result(self, path: str | Path) -> None:
+        """Remember what the newest change of *path* left in the file.
+
+        Call this right after the change, while the file is still held.
+
+        Raises:
+            OSError: If the file can't be read or the list can't be saved. The change can be
+                taken back all the same.
+        """
+        file = Path(path).resolve()
+        with file_lock(self._index_path):
+            index = self._load_index()
+            newest = next((item for item in reversed(index) if item["path"] == str(file)), None)
+            if newest is not None:
+                newest["result"] = _fingerprint(file)
+                self._save_index(index)
+
     def find_change(self, path: str | Path | None = None) -> FileChange:
         """Return the change that an undo takes back: the newest one of this conversation.
 
@@ -122,8 +142,9 @@ class CheckpointManager:
                 version 0.4.1 and before wrote them, counts only then.
 
         Raises:
-            NoChangeError: If there is none, if its file has a newer change on top, or if its
-                saved copy is gone. The next call then looks for an older change.
+            NoChangeError: If there is none, if its file has a newer change on top or isn't what
+                the change left, or if its saved copy is gone. Only after a lost copy does the
+                next call look for an older change.
         """
         file = None if path is None else str(Path(path).resolve())
         owners = {self.owner} if file is None else {self.owner, None}
@@ -135,6 +156,7 @@ class CheckpointManager:
             for record in reversed(usable):
                 if file in {None, record["path"]} and record.get("owner") in owners:
                     self._refuse_older(record, index)
+                    _refuse_changed(record, index)
                     self._find_copy(record, index)
                     return FileChange(
                         checkpoint_id=record["id"],
@@ -150,7 +172,7 @@ class CheckpointManager:
 
         Raises:
             NoChangeError: If the record or its saved copy is gone, or if the file has a newer
-                change on top. Nothing else is taken back instead.
+                change on top or isn't what the change left. Nothing else is taken back instead.
             FileBusyError: If another call keeps changing the file.
             OSError: If the file can't be written. The record stays, so this can be repeated.
         """
@@ -164,7 +186,14 @@ class CheckpointManager:
                     "expired in the meantime."
                 )
             self._refuse_older(record, index)
+            _refuse_changed(record, index)
             copy = self._find_copy(record, index)
+            place = index.index(record)
+            # What a failure leaves is no result of a change, so the undo can be repeated.
+            for item in index[place:]:
+                if item["path"] == change.path:
+                    item.pop("result", None)
+            self._save_index(index)
             file = Path(change.path)
             if copy is None:
                 file.unlink(missing_ok=True)
@@ -172,7 +201,6 @@ class CheckpointManager:
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_bytes(copy.read_bytes())
             # Newer records of the file have lost their copy, and this undoes their changes too.
-            place = index.index(record)
             newer = [item for item in index[place + 1 :] if item["path"] != change.path]
             self._save_index(index[:place] + newer)
             if copy is not None:
@@ -262,6 +290,35 @@ class CheckpointManager:
             if removed:
                 self._save_index(surviving)
         return removed
+
+
+def _refuse_changed(record: dict[str, Any], index: list[dict[str, Any]]) -> None:
+    """Refuse an undo that would hit something else than what the change left."""
+    path = record["path"]
+    start, hint = (
+        f"Nothing was rolled back: '{path}'",
+        "To undo a change of another file, name that file.",
+    )
+    if os.path.normcase(Path(path).resolve()) != os.path.normcase(path):
+        raise NoChangeError(f"{start} leads to another place now, through a link. {hint}")
+    if not os.path.lexists(path):
+        if record["existed"]:
+            return  # Bringing the file back loses nothing.
+        raise NoChangeError(f"{start} isn't there any more, so nothing had to be removed. {hint}")
+    newest = next(item for item in reversed(index) if item["path"] == path)
+    # Version 0.4.1 and before didn't note the result.
+    if newest.get("result") is not None and newest["result"] != _fingerprint(Path(path)):
+        raise NoChangeError(
+            f"{start} has changed since then, and an undo would lose what is there now. {hint}"
+        )
+
+
+def _fingerprint(file: Path) -> str | None:
+    """Return a value that tells what is in *file*, or None if it isn't a file."""
+    if not file.is_file():
+        return None
+    with file.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
 
 
 def _explain_nothing(index: list[dict[str, Any]], file: str | None) -> str:
