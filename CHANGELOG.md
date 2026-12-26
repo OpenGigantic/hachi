@@ -297,6 +297,11 @@ Until 1.0, a minor version can include breaking changes.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
+- An undo in one chat no longer takes back what another chat, a schedule, or an older version of Hachi did.
+  To undo a change from version 0.4.1 or before, name the file.
+- Before an undo, Hachi names the file and says whether it restores or removes it, and then takes back exactly that change.
+  If the saved copy is gone or the file can't be written, Hachi says so, instead of "Restored" or only an error.
+- Two chats that write files at the same moment no longer get "Could not create a rollback checkpoint", and every change can be undone.
 
 ## 0.4.1 - 2026-12-25
 

@@ -42,7 +42,7 @@ def _words(text: str) -> frozenset[str]:
 # Tools that change something here, besides those that only read. The permission gate
 # reviews the terminal tools, because it knows the folder that a command runs in.
 _LOCAL_TOOLS = _words(
-    "write_file edit_file run_terminal_command run_shell_script rollback_changes "
+    "write_file edit_file run_terminal_command run_shell_script "
     "generate_presentation "
     "attach_file view_image save_skill set_agent_config add_mcp_server remove_mcp_server "
     "delete_schedule cancel_schedule buffer_notification browse_web browser_screenshot "
@@ -50,7 +50,7 @@ _LOCAL_TOOLS = _words(
 )
 # Tools that ask through the session's approver themselves, with a better description.
 _TOOLS_THAT_ASK = _words(
-    "google_send_email google_reply_thread google_share_file google_trash_file "
+    "rollback_changes google_send_email google_reply_thread google_share_file google_trash_file "
     "google_delete_event google_delete_task google_delete_contact "
     "github_create_issue github_update_issue github_comment_on_issue "
     "github_create_pull_request github_merge_pull_request github_comment_on_pull_request "
@@ -108,8 +108,21 @@ class AskBeforePolicy:
     def action_concern(self, action: str) -> str | None:
         """Return why *action*, which a tool asks for, needs approval in every tier, or None."""
         if self.delete_files and _deletes_files(action):
-            return f"It deletes files, {_because(_DELETING)}."
+            is_undo = action == "rollback_changes"
+            effect = "It deletes files" + (" or puts back older versions" if is_undo else "")
+            return f"{effect}, {_because(_DELETING)}."
         return f"It sends data out, {_because(_SENDING)}." if self.network_egress else None
+
+    def undo_concern(self, *, removes_file: bool) -> str | None:
+        """Return why taking back a change of a file needs approval, or None if it doesn't.
+
+        Args:
+            removes_file: Whether that deletes the file, instead of restoring what was in it.
+        """
+        if not self.delete_files:
+            return None
+        effect = "It deletes files" if removes_file else "It replaces the file as it is now"
+        return f"{effect}, {_because(_DELETING)}."
 
     def tool_concern(self, tool: str, tool_input: Mapping[str, object]) -> str | None:
         """Return why a call to *tool* needs approval, or None if it doesn't or asks itself."""
@@ -118,8 +131,6 @@ class AskBeforePolicy:
         if tool == "python_sandbox":
             code = str(tool_input.get("script_content", ""))
             return self.command_concern(code, Path(), is_shell=False)
-        if tool == "rollback_changes":
-            return self.action_concern(tool) if self.delete_files else None
         is_local = tool in _LOCAL_TOOLS or (
             tool == "create_schedule"
             and tool_input.get("deliver_to") != "webhook"

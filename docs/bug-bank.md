@@ -11338,6 +11338,63 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1070: An undo in one chat took back what another chat had just done
+
+- Symptom: Chat A wrote `report.txt`.
+  "Undo your last change" in chat B deleted it.
+- Root cause: All chats share one list of undo entries, and an entry didn't say which chat made it.
+  `rollback` took the newest entry of the list.
+- Fix: Each entry has the saved id of its conversation, which stays the same after a restart.
+  `CheckpointManager.find_change` looks only at the entries of its own chat, and refuses if another chat changed the same file later.
+  Entries without an id, from version 0.4.1 and before, count only if the call names their file.
+  Sub-agents use the tools of the chat that asked them, so their changes belong to that chat.
+  The runs of a schedule share one conversation, so a run can take back only what a run of the same schedule did.
+- Avoid: What several chats keep in one file needs the id of the chat in each entry.
+  Use the saved id, because other ids change with each start.
+- Locked by: `test_a_chat_does_not_take_back_what_another_chat_wrote` and the other tests in `tests/integration/test_undo_in_two_chats.py`, and `test_an_undo_does_not_take_back_a_newer_change_of_the_same_file` in `tests/unit/core/storage/test_checkpoints.py`.
+
+### BB-1071: Two chats that wrote at the same moment lost undo entries
+
+- Symptom: `write_file` was refused with "Could not create a rollback checkpoint" when another chat wrote a file at the same moment.
+  Other changes couldn't be undone, because their entry was missing.
+  Two sessions that wrote 200 times each had 73 refused writes, and 42 of 327 entries were missing.
+- Root cause: The lock belonged to one `CheckpointManager`, and each chat has its own.
+  So two chats read the list, and the second one to save it dropped the entry of the first.
+  Both also wrote the same `index.json.tmp`, which was gone when the second one renamed it.
+- Fix: `file_lock` guards every read and change of the list, across chats and processes.
+  `atomic_write_json` writes to a temporary file of its own.
+- Avoid: A `threading.Lock` in an object protects only that object.
+  When several objects or processes change one file, lock the file.
+- Locked by: `test_chats_that_write_together_lose_no_entry` and `test_processes_that_write_together_lose_no_entry` in `tests/unit/core/storage/test_checkpoints.py`.
+
+### BB-1072: The question before an undo didn't name the file
+
+- Symptom: The question said only `rollback_changes {}` and "It deletes files", also when the undo restored a file.
+  `hachi run`, which can't ask, gave the same wrong reason for its refusal.
+- Root cause: `ToolAccess` asked before the tool ran, and only the tool knows which change is next.
+  After the answer, the tool took whatever was the newest change by then.
+- Fix: The tool finds the change first, and `ToolAccess.undo_refusal` asks with the file and what happens to it.
+  `CheckpointManager.take_back` then takes back exactly that change by its id, or nothing if it is gone.
+  Nobody is asked when there is nothing to undo.
+  `AskBeforePolicy.action_concern`, which knows only the name of the tool, says that it deletes files or puts back older versions.
+- Avoid: Ask about what will happen, not about the input of the call.
+  If time passes between the question and the action, act on the thing that was shown.
+- Locked by: `test_the_question_names_the_file_and_what_happens_to_it` in `tests/integration/test_undo_in_two_chats.py`, `test_a_change_that_is_gone_after_the_question_is_not_replaced_by_another` in `tests/unit/tools/test_undo.py`, and `test_a_refused_undo_says_that_it_can_also_restore_a_file` in `tests/unit/core/security/test_ask_before.py`.
+
+### BB-1073: An undo reported success although the saved copy was gone
+
+- Symptom: The copy of a file in `checkpoints/snapshots/` was missing.
+  The undo answered "Restored previous version", but the file still had the new text, and the entry was used up.
+  When the disk was full, the answer was only the error, not that the file was now incomplete.
+- Root cause: `CheckpointManager.rollback` skipped the restore if there was no copy, and reported success anyway.
+  Nothing handled an error while the file was written.
+- Fix: `find_change` looks for the copy before anybody is asked, and `take_back` looks again.
+  Without the copy, the undo says so and leaves the file as it is.
+  The entry stays with the mark `copy_lost`: the next undo of its chat goes on to an older change, and the entry still keeps other chats from undoing what is below it.
+  After a failed write, the entry and the copy stay, and the answer says that the file may be incomplete and that the undo can be repeated.
+- Avoid: Don't skip a step that can't be done and then report success.
+  Say what was done to the file, also after an error.
+- Locked by: `test_an_undo_without_its_saved_copy_leaves_the_file_as_it_is`, `test_a_change_without_its_copy_does_not_block_the_older_ones`, and `test_a_change_without_its_copy_is_still_safe_from_other_chats` in `tests/unit/core/storage/test_checkpoints.py`, and `test_an_undo_that_stops_halfway_says_so_and_can_be_repeated` in `tests/unit/tools/test_undo.py`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.

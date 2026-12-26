@@ -3032,6 +3032,7 @@ def boot_agent(
     open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
     if session._session_id is not None:
         save_each_call(cost_tracker, session_store, session._session_id)
+        checkpoint_manager.owner = session._session_id  # The same after a restart (BB-1070).
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.
     if max_daily_cost_usd:
         session._max_daily_cost_usd = max_daily_cost_usd
