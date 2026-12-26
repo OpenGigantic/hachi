@@ -52,6 +52,11 @@ os.environ.setdefault("HACHI_GATEWAY_ALLOW_UNAUTHENTICATED", "1")
 # exercises; a test that wants the .env backend sets it with monkeypatch.setenv.
 os.environ["HACHI_SECRET_STORE"] = ""
 
+# Test hermeticity: Rich reads COLUMNS when a module creates its console, and then ignores
+# the width that a test sets. The parallel workers in CI start with COLUMNS=80.
+for _name in ("COLUMNS", "LINES"):
+    os.environ.pop(_name, None)
+
 
 class _MemoryKeyring(KeyringBackend):
     """A keyring that lives in this process, in place of the developer's own.

@@ -17,12 +17,10 @@ pytestmark = pytest.mark.usefixtures("isolated_hachi_home")
 
 _ROOT = Path(__file__).parents[2]
 _TIERS = {"sandbox", "guided", "unrestricted"}
-# Rich ignores COLUMNS if the output counts as a terminal and TERM is "dumb", as it can in CI.
-_WIDE_OUTPUT = {"COLUMNS": "200", "TTY_COMPATIBLE": "0"}
 
 
 def _panel() -> str:
-    result = CliRunner().invoke(app, ["permissions"], env=_WIDE_OUTPUT)
+    result = CliRunner().invoke(app, ["permissions"], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     return " ".join(re.sub("[│╭╮╰╯─]", " ", result.output).split())
 
@@ -55,7 +53,9 @@ def _described_by_the_wizard() -> dict[str, str]:
 
 
 def _described_by_the_reset() -> dict[str, str]:
-    result = CliRunner().invoke(app, ["permissions", "--reset"], input="1\n", env=_WIDE_OUTPUT)
+    result = CliRunner().invoke(
+        app, ["permissions", "--reset"], input="1\n", env={"COLUMNS": "200"}
+    )
     lines = {
         tier: line
         for line in result.output.splitlines()
