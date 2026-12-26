@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from hachi.core.storage._atomic_io import (
         ChecksumError,
         atomic_write_chunks,
+        atomic_write_document,
         atomic_write_json,
         atomic_write_text,
         deleting,
@@ -84,6 +85,7 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "ChecksumError": "_atomic_io",
     "atomic_write_chunks": "_atomic_io",
+    "atomic_write_document": "_atomic_io",
     "atomic_write_json": "_atomic_io",
     "atomic_write_text": "_atomic_io",
     "deleting": "_atomic_io",
@@ -165,6 +167,7 @@ __all__ = [
     "_build_extractor_chain",
     "apply_migrations",
     "atomic_write_chunks",
+    "atomic_write_document",
     "atomic_write_json",
     "atomic_write_text",
     "decode_text",
