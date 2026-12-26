@@ -139,6 +139,55 @@ def test_keywords_declared_only_in_the_index_are_searchable(engine: SkillEngine)
     assert [hit["name"] for hit in engine.search("release")] == ["deploy"]
 
 
+def test_duplicate_skill_names_round_trip(engine: SkillEngine, tmp_path: Path) -> None:
+    copy = tmp_path / "copy.og"
+    copy.write_text(
+        "::node[deploy]\n->[:keywords=ship]\n::dense\nCopy summary\n::full\nCopy body\n",
+        encoding="utf-8",
+    )
+    engine.load_file(copy)
+
+    names = sorted(hit["name"] for hit in engine.search("ship"))
+    assert names == ["copy:deploy", "ops:deploy"]
+    views = engine.peek(names)
+    assert views["copy:deploy"]["dense"] == "Copy summary"
+    assert views["ops:deploy"]["dense"] == "ship|release"
+    assert "Copy body" in engine.resolve_node("copy:deploy", ["full"])
+    assert "Full text." in engine.resolve_node("ops:deploy", ["full"])
+
+    message = "Several skills match 'deploy', so use one of these names: copy:deploy, ops:deploy."
+    assert engine.peek(["deploy"])["deploy"] == {"error": message}
+    assert engine.resolve_node("deploy") == f"Error: {message}"
+
+
+def test_duplicate_skill_hints_respect_scope(engine: SkillEngine, tmp_path: Path) -> None:
+    private = tmp_path / "private.og"
+    private.write_text(
+        "::node[deploy]\n->[:scope=admin]\n->[:keywords=ship]\n::dense\nSecret\n",
+        encoding="utf-8",
+    )
+    engine.load_file(private)
+    worker = engine.with_role("worker")
+
+    assert len(engine.search("ship")) == 2
+    assert [hit["name"] for hit in worker.search("ship")] == ["ops:deploy"]
+    assert worker.peek(["deploy"])["deploy"] == {"error": "Use 'ops:deploy' for 'deploy'."}
+    assert worker.resolve_node("deploy") == "Error: Use 'ops:deploy' for 'deploy'."
+    assert worker.resolve_node("private:deploy").startswith("Error:")
+
+
+def test_duplicate_skills_hidden_from_role_look_missing(tmp_path: Path) -> None:
+    worker = SkillEngine(agent_role="worker")
+    for stem in ("one", "two"):
+        path = tmp_path / f"{stem}.og"
+        path.write_text("::node[deploy]\n->[:scope=admin]\n::dense\nSecret\n", encoding="utf-8")
+        worker.load_file(path)
+
+    assert worker.search("deploy") == []
+    assert worker.peek(["deploy"])["deploy"] == {"error": "Skill 'deploy' not found."}
+    assert worker.resolve_node("deploy") == "Error: Skill 'deploy' not found in the loaded skills."
+
+
 def test_a_node_hidden_by_scope_is_not_a_search_result(tmp_path: Path) -> None:
     skills = tmp_path / "skills"
     skills.mkdir()
