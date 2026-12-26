@@ -131,6 +131,27 @@ def test_a_message_that_was_edited_twice_is_erased_and_its_replacements_stay(
         assert _files_with_the_secret(isolated_hachi_home) == []
 
 
+def test_erasing_an_edited_message_leaves_another_turn_with_the_same_words(
+    model: ModelServer, stores: Stores
+) -> None:
+    with run_gateway() as gateway:
+        chat = gateway.open_session()
+        _learns_nothing_more(model)
+        _send(gateway, chat, "yes")
+        second = _send(gateway, chat, "yes")
+        found = stores.sessions.turns.search("yes", limit=5)
+        newest = max((turn for turn in found if turn.role == "user"), key=lambda turn: turn.id)
+        _send(gateway, chat, NEWER, rewind_to=second)
+
+        assert stores.sessions.turns.forget(newest.session_id, newest.id, erase=True)
+
+        assert _logged(gateway) == [
+            ("yes", "Nothing yet."),
+            (ERASED, ERASED),
+            (NEWER, "Nothing yet."),
+        ]
+
+
 def test_a_retried_message_is_erased_in_both_places(
     isolated_hachi_home: Path, model: ModelServer, stores: Stores
 ) -> None:

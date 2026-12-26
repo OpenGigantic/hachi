@@ -76,7 +76,11 @@ def _forget_edited(
         return False
     conn.execute("INSERT OR IGNORE INTO forgotten_messages VALUES (?)", (message_id,))
     if erase:
-        _erase_log(conn, session_id, edited[0])
+        conn.execute(  # By its id, because another turn can have the same words.
+            "UPDATE interaction_log SET user_input = ?, agent_output = ?, memory_hits = '[]'"
+            " WHERE session_id = ? AND message_id = ?",
+            (ERASED, ERASED, session_id, message_id),
+        )
         _merge_indexes(conn)  # The edit left the words in the indexes.
         _erase_title(conn, session_id, message_id)
         drop_replies(conn, session_id)
@@ -113,21 +117,17 @@ def _erase_messages(
             conn.execute("DELETE FROM turn_pieces WHERE rowid = ?", (row_id,))
         conn.execute("UPDATE messages SET content = ? WHERE id = ?", (ERASED, row_id))
     _merge_indexes(conn)
-    _erase_log(conn, session_id, turn[0][2])
+    conn.execute(
+        "UPDATE interaction_log SET user_input = ?, agent_output = ?, memory_hits = '[]'"
+        " WHERE session_id = ? AND substr(user_input, 1, ?) = ?",  # Old rows have all of it.
+        (ERASED, ERASED, session_id, MAX_MESSAGE_CHARS, turn[0][2]),
+    )
 
 
 def _merge_indexes(conn: sqlite3.Connection) -> None:
     # Merging drops the words that belonged only to messages that are gone.
     conn.execute("INSERT INTO turn_text(turn_text) VALUES ('optimize')")
     conn.execute("INSERT INTO turn_pieces(turn_pieces) VALUES ('optimize')")
-
-
-def _erase_log(conn: sqlite3.Connection, session_id: str, text: str | None) -> None:
-    conn.execute(
-        "UPDATE interaction_log SET user_input = ?, agent_output = ?, memory_hits = '[]'"
-        " WHERE session_id = ? AND substr(user_input, 1, ?) = ?",  # Old rows have all of it.
-        (ERASED, ERASED, session_id, MAX_MESSAGE_CHARS, text),
-    )
 
 
 def _erase_title(conn: sqlite3.Connection, session_id: str, message_id: int) -> None:
