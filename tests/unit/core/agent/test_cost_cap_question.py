@@ -11,13 +11,22 @@ from typing import Any
 
 import pytest
 
-from hachi.core.agent import ExecutionLoop, SubAgentMemory, SubAgentRuntime, ToolRegistry
+from hachi.core.agent import (
+    DirectSpending,
+    ExecutionLoop,
+    SpendCapReachedError,
+    SpendLimits,
+    SubAgentMemory,
+    SubAgentRuntime,
+    ToolRegistry,
+)
 from hachi.core.agent import TurnContext as Context
 from hachi.core.llm import (
     BaseLLMClient,
     CostTracker,
     DailyBudget,
     LLMResponse,
+    Message,
     TokenUsage,
     ToolCall,
 )
@@ -73,7 +82,13 @@ class _Model(BaseLLMClient):
 class _Session:
     """A loop whose approver asks a person through the turn, as in a gateway session."""
 
-    def __init__(self, llm: Any, policy: AskBeforePolicy = SPENDS, **caps: Any) -> None:
+    def __init__(
+        self,
+        llm: Any,
+        policy: AskBeforePolicy = SPENDS,
+        tool: Callable[[CostTracker], str] = lambda _tracker: "ok",
+        **caps: Any,
+    ) -> None:
         self.asked: list[dict[str, Any]] = []
         self.answer: Callable[[str], None] = lambda _request: None
         self.tracker = CostTracker()
@@ -82,7 +97,7 @@ class _Session:
             rules, self._on_event, session_id="cost-cap", timeout=20.0
         )
         registry = ToolRegistry()
-        registry.register(SCHEMA, lambda **_arguments: "ok")
+        registry.register(SCHEMA, lambda **_arguments: tool(self.tracker))
         self.loop = ExecutionLoop(
             llm,
             registry,
@@ -229,3 +244,25 @@ def test_an_expensive_fallback_is_not_the_price_of_the_next_call() -> None:
 
     assert chain.model == "gpt-4o-mini"
     assert (first.requests > 1, second.requests) == (True, spent_before)
+
+
+def test_nobody_is_asked_about_a_call_of_a_tool_that_another_cap_refuses_anyway() -> None:
+    """The turn's cap is reached, and the call would cross the cap of the conversation too."""
+    limits = SpendLimits(session_cost_usd=0.15, turn_cost_usd=0.10)
+    refusals: list[str] = []
+    second_model = _Model()
+
+    def look(tracker: CostTracker) -> str:
+        spending, request = DirectSpending(tracker, limits), [Message(role="user", content="?")]
+        try:
+            spending.generate(second_model, request, "", purpose="a look", feature="vision")
+        except SpendCapReachedError as exc:
+            refusals.append(str(exc))
+        return "looked"
+
+    session = _Session(_Model(), tool=look)
+    session.answer = _decide("allow_once")
+    session.ask()
+
+    assert (session.asked, second_model.requests) == ([], 0)
+    assert "limits.max_session_cost_usd" in refusals[0]

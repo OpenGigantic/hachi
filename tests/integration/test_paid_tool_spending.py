@@ -405,6 +405,69 @@ def test_an_image_follows_a_turn_that_may_go_over_its_cost_cap(
     assert "gpt-4o" in chosen.models
 
 
+@pytest.mark.parametrize(
+    ("answer", "other_cap"),
+    [("allow_once", ""), ("deny", ""), ("allow_once", "session"), ("allow_once", "daily")],
+)
+def test_an_image_that_would_go_over_the_cap_of_its_turn_asks(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    image: Path,  # noqa: F811
+    answer: Literal["allow_once", "deny"],
+    other_cap: str,
+) -> None:
+    """BB-1098: it was refused without a question. No approval lifts the other caps."""
+    more = "[permissions.ask_before]\nnetwork_egress = false\n"
+    more += "[limits]\nmax_turn_cost_usd = 0.001\n"
+    more += f"max_{other_cap}_cost_usd = 0.001\n" if other_cap else ""
+    more += VISION + _second_provider(chosen)
+    configure(chosen, "openai-compatible", "no-vision-model", more=MAY_READ + more)
+    _ask_for_tool(chosen, "view_image", path=str(image))
+    person = _Person(answer)
+
+    _ask_a_person(person)
+
+    assert len(person.asked) == (0 if other_cap else 1)
+    assert ("gpt-4o" in chosen.models) == (answer == "allow_once" and not other_cap)
+    assert all("limits.max_turn_cost_usd" in json.dumps(question) for question in person.asked)
+    if other_cap:
+        assert f"limits.max_{other_cap}_cost_usd" in chosen.last_chat["body"]
+
+
+def test_two_images_at_once_need_one_approval(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    image: Path,  # noqa: F811
+) -> None:
+    more = "[permissions.ask_before]\nnetwork_egress = false\n"
+    more += "[limits]\nmax_turn_cost_usd = 0.001\n" + VISION + _second_provider(chosen)
+    configure(chosen, "openai-compatible", "no-vision-model", more=MAY_READ + more)
+    _ask_for_tool(chosen, "view_image", times=2, path=str(image))
+    person = _Person("allow_once")
+
+    _ask_a_person(person)
+
+    images = [request for request in chosen.requests if request["model"] == "gpt-4o"]
+    assert (len(person.asked), len(images)) == (1, 2)
+
+
+def test_an_image_that_nobody_can_allow_is_refused(
+    decoy: ModelServer,
+    chosen: ModelServer,
+    boot: Boot,
+    image: Path,  # noqa: F811
+) -> None:
+    more = "[permissions.ask_before]\nnetwork_egress = false\n"
+    more += "[limits]\nmax_turn_cost_usd = 0.001\n" + VISION + _second_provider(chosen)
+    configure(chosen, "openai-compatible", "no-vision-model", more=MAY_READ + more)
+    _ask_for_tool(chosen, "view_image", path=str(image))
+
+    boot().chat("What is in it?")
+
+    assert "gpt-4o" not in chosen.models
+    assert "limits.max_turn_cost_usd" in chosen.last_chat["body"]
+
+
 # --- Skill authoring --------------------------------------------------------------------
 
 

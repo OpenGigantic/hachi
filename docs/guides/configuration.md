@@ -306,7 +306,7 @@ Chats and sub-agents that work at the same time can therefore pass a cap togethe
   The session then keeps a title made from your first message, the conversation is shortened without a summary, or the facts from that turn aren't saved to memory.
 - Speech and images that a tool sends to another model count toward the session, turn, and daily caps.
   If a task may go over its `max_turn_cost_usd`, that applies to these calls too.
-  When speech would cross that cap, Hachi asks first, as it does for the calls of the chat.
+  When one of them would cross that cap, Hachi asks first, as it does for the calls of the chat.
   The microphone and read-aloud buttons in the web chat, skill changes, and `hachi session retitle` count toward the daily cap.
   Hachi estimates the length of a recording from its file size, except for WAV files.
   Speech from a model without a known price counts as $0, and no cap can stop it.

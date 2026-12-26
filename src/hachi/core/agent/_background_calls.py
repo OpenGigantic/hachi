@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.agent._spend_guard import (
     Cap,
+    Refusal,
     daily_caps,
+    judge_caps,
     reached_cap_reason,
     review_call,
     scope_of,
@@ -140,10 +142,21 @@ class CappedClient(BaseLLMClient):
     def _refuse(self, request: dict[str, Any], asked: LoggedRequest | None = None) -> str | None:
         """Return why *request* must not be sent, or None when it fits under every cap."""
         caps = self._read_caps()
-        if reason := reached_cap_reason(caps):
-            return reason
-        refusal = review_call(self._client, request, caps, self._scope, asked).refusal
+        reached = judge_caps(caps, reached_cap_reason)
+        crossed = review_call(self._client, request, caps, self._scope, asked).refusal
+        refusals = [refusal for refusal in (reached, crossed) if refusal]
+        if not refusals:
+            return None
+        # A cap that nobody can pass comes first, so a person is never asked in vain.
+        refusal = self.ask(min(refusals, key=lambda each: each.can_be_passed))
         return refusal.reason if refusal else None
+
+    def ask(self, refusal: Refusal) -> Refusal | None:
+        """Return why the call must not be sent, or None if a person allows it.
+
+        Nobody watches a background call, so this asks nobody.
+        """
+        return refusal
 
     def close(self) -> None:
         """Close the wrapped client's connections, if it holds any."""
