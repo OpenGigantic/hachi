@@ -3815,6 +3815,14 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: Background jobs that outlast worker stop hit a closed SQLite connection and ran twice
+
+- Symptom: when a running job finished after `ResidentWorkerThread.stop()` timed out and `SQLiteJobQueue.shutdown()` closed `_db_conn`, `JobWorker.execute_one()` raised `sqlite3.ProgrammingError: Cannot operate on a closed database.`, logged a traceback, left the job `running`, and caused the next start to run it again.
+- Root cause: `SQLiteJobQueue.update_status()` and `update_attempt()` always used the persistent `_db_conn` that `shutdown()` had already closed, and `ResidentWorkerThread._run()` also invoked `_maybe_sweep()` after `stop()` woke `_stop_event.wait()`.
+- Fix: tracked `_closed` on `SQLiteJobQueue`, refused new claims after shutdown while persisting terminal status and retry updates from in-flight jobs over a short-lived connection in `src/hachi/jobs/queue/_sqlite.py`, and skipped `_maybe_sweep()` once `_stop_event` is set in `src/hachi/jobs/queue/_worker.py`.
+- Avoid: let in-flight worker completion writes handle a closed persistent queue connection cleanly instead of raising `ProgrammingError` during shutdown, and don't trigger idle sweeps after `_stop_event` is set.
+- Locked by: `tests/test_p2_02_job_queue.py` (`test_job_finishing_after_stop_and_shutdown_saves_result_and_runs_once`, `test_failing_job_after_stop_and_shutdown_persists_retry_without_error`, `test_func_job_finishing_after_stop_and_shutdown_logs_no_error`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

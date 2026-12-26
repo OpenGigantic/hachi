@@ -10,9 +10,12 @@ Verifies:
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from pathlib import Path
+
+import pytest
 
 from hachi.jobs.queue import (
     Job,
@@ -467,3 +470,126 @@ def test_retry_can_move_to_a_different_worker(tmp_path: Path) -> None:
     finally:
         second.shutdown()
         first.shutdown()
+
+
+def test_job_finishing_after_stop_and_shutdown_saves_result_and_runs_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A durable job that outlasts stop() and shutdown() still saves its result."""
+    db = tmp_path / "jobs.db"
+    started = threading.Event()
+    release = threading.Event()
+    runs: list[int] = []
+
+    def slow_job(**_kwargs: object) -> str:
+        started.set()
+        assert release.wait(timeout=5.0)
+        runs.append(1)
+        return "done"
+
+    registry = JobRegistry()
+    registry.register("slow.job", slow_job)
+
+    q1 = SQLiteJobQueue(db_path=db)
+    jid = q1.enqueue(_named_job("slow.job"))
+    rt = ResidentWorkerThread(JobWorker(q1, registry=registry), poll_interval=0.05)
+
+    with caplog.at_level(logging.ERROR, logger="hachi.jobs.queue._worker"):
+        rt.start()
+        assert started.wait(timeout=2.0)
+
+        rt.stop(timeout=0.05)
+        assert rt.is_running
+        q1.shutdown()
+
+        release.set()
+        rt._thread.join(timeout=2.0)
+        assert not rt.is_running
+
+    assert not caplog.records
+
+    q2 = SQLiteJobQueue(db_path=db)
+    try:
+        job = q2.get_job(jid)
+        assert job is not None
+        assert job.status == JobStatus.COMPLETED
+        assert job.result is not None
+        assert job.result.output == "done"
+        assert JobWorker(q2, registry=registry).execute_one() is False
+        assert len(runs) == 1
+    finally:
+        q2.shutdown()
+
+
+def test_failing_job_after_stop_and_shutdown_persists_retry_without_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A job that fails after stop() and shutdown() records its retry without crashing."""
+    db = tmp_path / "jobs.db"
+    started = threading.Event()
+    release = threading.Event()
+
+    def failing_job(**_kwargs: object) -> str:
+        started.set()
+        assert release.wait(timeout=5.0)
+        raise RuntimeError("transient error")
+
+    registry = JobRegistry()
+    registry.register("slow.fail", failing_job)
+
+    q1 = SQLiteJobQueue(db_path=db)
+    jid = q1.enqueue(_named_job("slow.fail"))
+    rt = ResidentWorkerThread(JobWorker(q1, registry=registry), poll_interval=0.05)
+
+    with caplog.at_level(logging.ERROR, logger="hachi.jobs.queue._worker"):
+        rt.start()
+        assert started.wait(timeout=2.0)
+
+        rt.stop(timeout=0.05)
+        q1.shutdown()
+
+        release.set()
+        rt._thread.join(timeout=2.0)
+        assert not rt.is_running
+
+    assert not caplog.records
+
+    q2 = SQLiteJobQueue(db_path=db)
+    try:
+        job = q2.get_job(jid)
+        assert job is not None
+        assert job.status == JobStatus.PENDING
+        assert job.attempt == 1
+    finally:
+        q2.shutdown()
+
+
+def test_func_job_finishing_after_stop_and_shutdown_logs_no_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An ephemeral func job removed during shutdown finishes without a closed-DB traceback."""
+    db = tmp_path / "jobs.db"
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_func() -> str:
+        started.set()
+        assert release.wait(timeout=5.0)
+        return "ephemeral"
+
+    q1 = SQLiteJobQueue(db_path=db)
+    q1.enqueue(Job(job_id="", name="ephemeral.slow", func=slow_func))
+    rt = ResidentWorkerThread(JobWorker(q1), poll_interval=0.05)
+
+    with caplog.at_level(logging.ERROR, logger="hachi.jobs.queue._worker"):
+        rt.start()
+        assert started.wait(timeout=2.0)
+
+        rt.stop(timeout=0.05)
+        q1.shutdown()
+
+        release.set()
+        rt._thread.join(timeout=2.0)
+        assert not rt.is_running
+
+    assert not caplog.records

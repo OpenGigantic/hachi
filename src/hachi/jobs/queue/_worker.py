@@ -269,13 +269,12 @@ class ResidentWorkerThread:
         while not self._stop_event.is_set():
             try:
                 ran = self._worker.execute_one()
-                if not ran:
-                    self._stop_event.wait(self._poll_interval)
+                if not ran and not self._stop_event.wait(self._poll_interval):
                     self._maybe_sweep()
             except Exception:
                 logger.exception("ResidentWorkerThread: uncaught error in execute_one")
-                self._stop_event.wait(self._poll_interval)
-                self._maybe_sweep()  # keep sweep ticking even when the job path errors
+                if not self._stop_event.wait(self._poll_interval):
+                    self._maybe_sweep()  # keep sweep ticking even when the job path errors
 
     def _maybe_sweep(self) -> None:
         now = time.monotonic()
