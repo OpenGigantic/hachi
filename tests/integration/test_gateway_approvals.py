@@ -381,20 +381,35 @@ def test_the_wait_for_a_person_does_not_count_as_tool_time(
         assert made.exists()
 
 
-def test_a_turn_that_runs_out_of_time_denies_its_request(
+def test_the_wait_for_a_person_does_not_use_up_the_turn(
     isolated_hachi_home: Path, tmp_path: Path
 ) -> None:
-    with _serving(tmp_path, _LimitedRuntime(max_wall_seconds=8.0)) as gateway:
+    """BB-1136: the turn ended while a person read the question, and the command didn't run."""
+    turn_time = 4.0
+    with _serving(tmp_path, _LimitedRuntime(max_wall_seconds=turn_time)) as gateway:
         session_id = gateway.open_session()
         made = gateway.allowed / "made"
         turn = gateway.start_turn(session_id, "run_terminal_command", command=f"touch {made}")
         [request] = gateway.wait_for_pending()
+        answer_at = time.monotonic() + turn_time * 1.25
+        _wait_for(lambda: True if time.monotonic() > answer_at else None)
 
-        turn.result(timeout=_WAIT_SECONDS)
+        assert gateway.decide(request["request_id"], "allow_once") == 200
 
-        assert gateway.pending() == []
-        assert gateway.decide(request["request_id"], "approve") == 404
-        assert not made.exists()
+        assert "TIME LIMIT" not in turn.result(timeout=_WAIT_SECONDS)
+        assert made.exists()
+
+
+def test_a_turn_still_ends_after_its_own_time(isolated_hachi_home: Path, tmp_path: Path) -> None:
+    with _serving(tmp_path, _LimitedRuntime(max_wall_seconds=4.0)) as gateway:
+        session_id = gateway.open_session()
+        turn = gateway.start_turn(session_id, "run_terminal_command", command="sleep 60")
+        [request] = gateway.wait_for_pending()
+        time.sleep(1.0)
+
+        assert gateway.decide(request["request_id"], "allow_once") == 200
+
+        assert "Command timed out" in turn.result(timeout=30)
 
 
 @pytest.mark.parametrize("how", ["interrupt", "close"])

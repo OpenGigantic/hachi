@@ -11346,3 +11346,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   The caps for a conversation and for a day still count.
 - Avoid: If two places check the same limit, let both read the one that is in force.
 - Locked by: `test_speech_follows_a_turn_that_may_go_over_its_cost_cap` in `tests/integration/test_paid_tool_spending.py`.
+
+### BB-1136: A turn ran out of time while it waited for your answer
+
+- Symptom: A long task with several approvals ended with `[TIME LIMIT REACHED]`, although Hachi itself had worked only for a short time.
+  An open question disappeared, and its command didn't run.
+- Root cause: The end of a turn was a fixed moment, and only the question about the cost cap moved it.
+- Fix: `TurnTime` has the end of a turn, which moves by the time that the turn has waited for a person.
+  The loop, its tool calls, and its model calls all read it there.
+- Avoid: Don't copy a deadline that can move. Ask its owner each time.
+- Locked by: `test_the_wait_for_a_person_does_not_use_up_the_turn` in `tests/integration/test_gateway_approvals.py`.
