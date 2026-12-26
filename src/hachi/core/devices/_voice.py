@@ -40,7 +40,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from hachi.core.config import read_env
+from hachi.core.config import outside_start_folder, read_env
 from hachi.core.security import validate_outbound_url
 
 # (url, file_bytes, filename, form_data, headers) -> (status_code, response_text)
@@ -534,7 +534,7 @@ def _detect_player_binary() -> str | None:
     for other formats this falls back to the same ``_FALLBACK_PLAYERS`` list.
     """
     if sys.platform == "darwin":
-        return shutil.which("afplay")
+        return outside_start_folder(shutil.which("afplay"))
     if sys.platform == "win32":
         # winsound is always available in CPython on Windows; treat as a virtual
         # "player" name so is_available() returns True for WAV.
@@ -545,13 +545,13 @@ def _detect_player_binary() -> str | None:
         except ImportError:
             pass
         for name in _FALLBACK_PLAYERS:
-            found = shutil.which(name)
+            found = outside_start_folder(shutil.which(name))
             if found:
                 return found
         return None
     # Linux / other POSIX
     for name in _LINUX_PLAYERS:
-        found = shutil.which(name)
+        found = outside_start_folder(shutil.which(name))
         if found:
             return found
     return None
@@ -567,7 +567,7 @@ def _default_player(path: Path) -> tuple[int, str]:
     ext = path.suffix.lower()
 
     if sys.platform == "darwin":
-        afplay = shutil.which("afplay")
+        afplay = outside_start_folder(shutil.which("afplay"))
         if not afplay:
             return 1, "afplay not found (should be built into macOS)"
         result = subprocess.run(  # noqa: S603
@@ -587,7 +587,7 @@ def _default_player(path: Path) -> tuple[int, str]:
                 return 1, str(exc)
         # Non-WAV: try installed third-party players.
         for name in _FALLBACK_PLAYERS:
-            binary = shutil.which(name)
+            binary = outside_start_folder(shutil.which(name))
             if binary:
                 result = subprocess.run(  # noqa: S603
                     [binary, str(path)], capture_output=True, timeout=300
@@ -601,7 +601,7 @@ def _default_player(path: Path) -> tuple[int, str]:
 
     # Linux / other POSIX
     for name in _LINUX_PLAYERS:
-        binary = shutil.which(name)
+        binary = outside_start_folder(shutil.which(name))
         if binary:
             result = subprocess.run(  # noqa: S603
                 [binary, str(path)], capture_output=True, timeout=300

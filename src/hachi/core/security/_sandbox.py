@@ -32,7 +32,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
-from hachi.core.config import read_env
+from hachi.core.config import outside_start_folder, read_env
 from hachi.core.security import truncate_guarded
 from hachi.core.security._process_containment import run_contained
 
@@ -168,7 +168,7 @@ class SandboxExecutor(SandboxBackend):
         import sys
 
         # Check PATH first
-        uv_path = shutil.which("uv")
+        uv_path = outside_start_folder(shutil.which("uv"))
         if uv_path:
             return uv_path
 
@@ -347,7 +347,7 @@ class ContainerSandboxExecutor(SandboxBackend):
         Raises:
             OSError: If ``docker`` is not found.
         """
-        docker = shutil.which("docker")
+        docker = outside_start_folder(shutil.which("docker"))
         if not docker:
             raise OSError(
                 "CRITICAL: The 'docker' executable was not found on PATH. "
@@ -502,7 +502,7 @@ class ContainerSandboxExecutor(SandboxBackend):
 
 def container_backend_available() -> bool:
     """Return ``True`` if Docker is present on PATH, ``False`` otherwise."""
-    return shutil.which("docker") is not None
+    return outside_start_folder(shutil.which("docker")) is not None
 
 
 def create_sandbox_backend(

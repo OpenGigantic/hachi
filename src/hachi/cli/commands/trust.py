@@ -39,16 +39,22 @@ _STATES = {
 }
 
 
-def print_untrusted_env_notice(trust: EnvTrust) -> None:
-    """Say on stderr, in one line, that Hachi left out the ``.env`` of the start folder.
+def describe_untrusted_env(trust: EnvTrust) -> str:
+    """Return the sentence that says that Hachi left out the ``.env`` of the start folder.
 
     Args:
-        trust: What the check of that file said. Nothing is printed for a file that Hachi
+        trust: What the check of that file said. The sentence is empty for a file that Hachi
             uses, or without one.
     """
-    if trust in _REASONS:
-        reason = f"Hachi didn't load the .env file in this folder, {_REASONS[trust]}"
-        _print_plain(errors, f"{reason}: hachi trust add", style="yellow")
+    if trust not in _REASONS:
+        return ""
+    return f"Hachi didn't load the .env file in this folder, {_REASONS[trust]}: hachi trust add"
+
+
+def print_untrusted_env_notice(trust: EnvTrust) -> None:
+    """Say on stderr, in one line, that Hachi left out the ``.env`` of the start folder."""
+    if notice := describe_untrusted_env(trust):
+        _print_plain(errors, notice, style="yellow")
 
 
 @trust_app.command("add")
@@ -103,7 +109,11 @@ def trust_remove(
         _end_with(exc.detail)
     if not is_removed:
         _end_with("You don't trust this folder. To see the ones that you trust: hachi trust list")
-    _print_plain(console, "Hachi no longer loads the .env file of this folder.", style="green")
+    _print_plain(
+        console,
+        "Hachi no longer loads the .env file of this folder. Restart Hachi if it is running.",
+        style="green",
+    )
 
 
 def _print_preview(preview: EnvPreview) -> None:

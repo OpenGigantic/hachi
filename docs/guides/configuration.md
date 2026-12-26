@@ -517,7 +517,7 @@ Chats that are open keep a server that you removed in the terminal until you res
 | `url` | str | Address of an `http` or `sse` server |
 | `headers` | dict[str,str] | HTTP headers for each request to that address |
 | `env` | dict[str,str] | Extra environment variables |
-| `cwd` | str | Full path of the folder that a `stdio` server starts in (default: a folder of Hachi's own) |
+| `cwd` | str | Full path of the folder that a `stdio` server starts in (default: a folder that Hachi keeps for this server) |
 | `request_timeout_seconds` | float | How long Hachi waits for each answer (default: 30) |
 | `boot_timeout_seconds` | float | How long the server gets to start (default: 60) |
 | `enabled` | bool | Set to `false` to disable without removing the entry |
@@ -525,7 +525,19 @@ Chats that are open keep a server that you removed in the terminal until you res
 A session starts its servers side by side and waits until each has started or failed.
 When a server takes longer than 8 seconds, `hachi run` names it on stderr.
 A server doesn't start in the folder where you started Hachi, because a project that you downloaded can contain a program with the server's name.
-Write full paths in `command` and `args`, or set `cwd`, also in the skill file that `hachi mcp add` writes.
+Write full paths in `command` and `args`, or set `cwd`.
+If a server can't start because of that, `hachi run` and `hachi serve` name the argument.
+
+`hachi mcp add` writes a skill file, `mcp-<name>.og`, into Hachi's skills folder.
+There, `cwd` is a line under `::config`, without quotes, also if the path has spaces:
+
+```text
+::config
+command: npx
+args: -y my-server ./data
+cwd: /Users/me/my project
+```
+
 When a server announces that its tools changed, Hachi asks for the new list after the current tool call or at the start of the next turn.
 
 ## Quick-start example
@@ -612,7 +624,8 @@ Hachi doesn't load the file of a folder that you haven't trusted (see [Project `
 Hachi merges this into `os.environ` on startup (existing env vars are not overwritten, so Option 1/2/3 take precedence).
 This is the closest Windows equivalent of the `export VAR=...` pattern used in Unix shell profiles.
 
-> Note: if you run the gateway as a Windows Task Scheduler service (`hachi daemon install`), neither the current session nor `.env` will apply.
+> Note: if you run the gateway as a Windows Task Scheduler service (`hachi daemon install`), neither the current session nor the `.env` of a project will apply.
+> The one in Hachi's config folder does.
 > Use Option 2 (persistent user env var) or the keyring vault so the service process inherits the credentials.
 
 ## Provider & model

@@ -61,7 +61,12 @@ if TYPE_CHECKING:
         provider_requires_api_key,
         resolve_provider_model,
     )
-    from hachi.core.config._paths import HachiPaths, ensure_directories, get_hachi_paths
+    from hachi.core.config._paths import (
+        HachiPaths,
+        ensure_directories,
+        get_hachi_paths,
+        outside_start_folder,
+    )
     from hachi.core.config._permission_tier import (
         PermissionsInForce,
         permissions_in_force,
@@ -196,6 +201,7 @@ _EXPORTS = {
     "HachiPaths": "_paths",
     "ensure_directories": "_paths",
     "get_hachi_paths": "_paths",
+    "outside_start_folder": "_paths",
     "edit_saved_settings": "_saved_settings",
     "edit_settings_document": "_saved_settings",
     "lock_settings": "_saved_settings",
@@ -293,6 +299,7 @@ __all__ = [
     "lock_settings",
     "looks_like_env_var_name",
     "other_anthropic_address",
+    "outside_start_folder",
     "parse_cost_cap",
     "parse_env_text",
     "permissions_in_force",

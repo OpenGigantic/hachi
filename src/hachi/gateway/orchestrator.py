@@ -934,7 +934,8 @@ class AgentSession(TurnRewindMixin):
             return {"ok": False, "tool_count": 0, "status": "failed", "error": str(exc)}
 
         if not started:
-            _emit(MCP_SERVER_FAILED, {"server": cfg.name, "reason": "startup failed"})
+            reason = self.mcp_manager.explain_failure(cfg.name)
+            _emit(MCP_SERVER_FAILED, {"server": cfg.name, "reason": reason})
             return {"ok": False, "tool_count": 0, "status": "failed"}
 
         tool_count = self.mcp_manager.get_server_tool_count(cfg.name)
@@ -1946,7 +1947,8 @@ def _configure_mcp_servers(
             tool_count = mcp_manager.get_server_tool_count(name)
             emit(MCP_SERVER_READY, {"server": name, "tool_count": tool_count})
         else:
-            emit(MCP_SERVER_FAILED, {"server": name, "reason": "startup failed"})
+            reason = mcp_manager.explain_failure(name)
+            emit(MCP_SERVER_FAILED, {"server": name, "reason": reason})
 
 
 # ==========================================

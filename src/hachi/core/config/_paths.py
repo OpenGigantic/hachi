@@ -201,3 +201,15 @@ def ensure_directories(paths: HachiPaths) -> None:
         paths.skills_dir,
     ):
         directory.mkdir(parents=True, exist_ok=True)
+
+
+def outside_start_folder(program: str | None) -> str | None:
+    """Return the path of a program that ``shutil.which`` found, unless the start folder has it.
+
+    An empty or relative entry of PATH means the folder that Hachi was started in, and Windows
+    looks there first. That folder can be a project that somebody else wrote (BB-1082).
+
+    Args:
+        program: What ``shutil.which`` returned. Only a full path is outside for certain.
+    """
+    return program if program is not None and Path(program).is_absolute() else None

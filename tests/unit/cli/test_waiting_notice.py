@@ -85,3 +85,13 @@ def test_servers_that_start_or_fail_in_time_are_not_announced() -> None:
         notice.on_event(MCP_SERVER_FAILED, {"server": "off", "reason": "disabled by operator"})
 
     assert said.empty()
+
+
+def test_a_server_that_fails_at_once_is_named_with_its_cause() -> None:
+    said: queue.Queue[str] = queue.Queue()
+
+    with WaitingNotice(said.put, server_after=NEVER) as notice:
+        notice.on_event(MCP_SERVER_STARTING, {"server": "shop"})
+        notice.on_event(MCP_SERVER_FAILED, {"server": "shop", "reason": "It needs a cwd."})
+
+    assert said.get(timeout=30) == "Hachi goes on without the MCP server 'shop': It needs a cwd."

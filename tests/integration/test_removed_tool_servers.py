@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -214,8 +215,9 @@ def test_a_call_approved_after_the_removal_does_not_start_the_server(tmp_path: P
     assert shop.starts == ["server"]
 
 
+@pytest.mark.parametrize("in_skill_file", [False, True], ids=["settings", "skill file"])
 def test_a_server_removed_while_it_starts_does_not_stay(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_skill_file: bool
 ) -> None:
     """BB-1080: its process started after the removal, and nothing listed or ended it."""
     shop, manager = _Shop(tmp_path), MCPManager()
@@ -229,7 +231,11 @@ def test_a_server_removed_while_it_starts_does_not_stay(
 
     monkeypatch.setattr(subprocess, "Popen", _start_after_the_removal)
 
-    assert not manager.setup_from_config(_config(script))
+    if in_skill_file:
+        node = SimpleNamespace(name="shop", config={"command": sys.executable, "args": script})
+        assert not manager.setup_from_node(node)
+    else:
+        assert not manager.setup_from_config(_config(script))
 
     [process] = started
     process.wait(timeout=10)

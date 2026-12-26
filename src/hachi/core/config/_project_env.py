@@ -212,13 +212,21 @@ def stop_trusting_folder(folder: Path, paths: HachiPaths | None = None) -> bool:
     spellings = {str(named.resolve()), str(named.parent.resolve() / named.name)}
     with lock_to_replace(paths.trusted_folders_file):
         record = _read_record_to_change(paths)
-        found = spellings & record.folders.keys()
+        found = {name for name in record.folders if name in spellings or _is_same(name, named)}
         if not found:
             return False
         for name in found:
             del record.folders[name]
         _write_record(record, paths)
         return True
+
+
+def _is_same(name: str, folder: Path) -> bool:
+    """Return whether both are one folder, which a Mac also finds by its name in other letters."""
+    try:
+        return folder.samefile(name)
+    except OSError:
+        return False
 
 
 def list_trusted_folders(paths: HachiPaths | None = None) -> list[Path]:

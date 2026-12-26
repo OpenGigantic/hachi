@@ -38,7 +38,11 @@ from hachi.core.config import read_env
 from hachi.core.errors import MCPError
 from hachi.core.mcp import _remote_guard, _tool_guard
 from hachi.core.mcp._offered_tools import OfferedTools, note_tool_change, note_tool_change_in
-from hachi.core.mcp._server_process import start_server_process
+from hachi.core.mcp._server_process import (
+    UNKNOWN_FAILURE,
+    explain_failure,
+    start_server_process,
+)
 from hachi.core.mcp._tool_call import (
     SessionEndedError,
     ToolFailedError,
@@ -519,7 +523,7 @@ class StdioTransport(MCPTransport):
         """Perform the actual MCP server boot (runs inside a timed daemon thread)."""
         try:
             self._process = start_server_process(
-                self._command, self._args, self._build_subprocess_env(), self.cwd
+                self._name, self._command, self._args, self._build_subprocess_env(), self.cwd
             )
 
             # FIX 2: Drain stderr in a daemon thread to prevent pipe-buffer deadlock.
@@ -1223,7 +1227,7 @@ class MCPServerConnection:
 
         success = result_holder[0] if result_holder else False
         if not success and self._last_error is None:
-            self._last_error = "server failed to start (check command/url and server logs)"
+            self._last_error = explain_failure(self.args, self._cwd)
         return success
 
     def _start_inner(self) -> bool:
@@ -1714,10 +1718,7 @@ class MCPManager:
             )
             server.choose_folder(str(node.config.get("cwd", "")))
 
-        if server.start():
-            self._servers[node.name] = server
-            return True
-        return False
+        return self._start(server)
 
     def setup_from_config(self, cfg: MCPServerConfig) -> bool:
         """Create and start an MCP server from an ``MCPServerConfig``.
@@ -1779,19 +1780,16 @@ class MCPManager:
                 headers=cfg.headers,
             )
             server.choose_folder(cfg.cwd)
-            # Mark as loading so inventory shows "starting" during boot.
-            server._loading = True
-            # Optimistically register so get_inventory returns an entry immediately.
-            self._servers[cfg.name] = server
-            try:
-                ok = server.start()
-            finally:
-                server._loading = False
-            if not ok:
-                # Keep the failed entry in _servers so get_inventory can surface the
-                # error; the gateway can call shutdown() to remove it if desired.
-                pass
-            return ok
+            return self._start(server)
+
+    def _start(self, server: MCPServerConnection) -> bool:
+        """Start a server that is listed from now on, also while it starts and if it fails."""
+        server._loading = True
+        self._servers[server.name] = server
+        try:
+            return server.start()
+        finally:
+            server._loading = False
 
     def register_tools(
         self, registry: ToolRegistry, *, approver: ActionApprover | None = None
@@ -1917,6 +1915,11 @@ class MCPManager:
         if not server:
             return 0
         return len(server.tools)
+
+    def explain_failure(self, name: str) -> str:
+        """Return why a server didn't start, or "startup failed" if Hachi doesn't know."""
+        reason = getattr(self._servers.get(name), "_last_error", None) or UNKNOWN_FAILURE
+        return "startup failed" if reason == UNKNOWN_FAILURE else reason
 
     def register_boot_failure(self, name: str, reason: str) -> None:
         """Record a server that failed before entering _servers (e.g. bad config, gate denial).

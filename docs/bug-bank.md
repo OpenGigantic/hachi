@@ -11991,7 +11991,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   The same happened when a server was removed in the moment in which it started.
   Nothing listed that process, so only the end of Hachi ended it.
 - Root cause: `MCPServerConnection` starts a connection again when it is dead, and couldn't tell a crash from `stop()`.
-- Fix: `stop()` is final for a connection.
+  `MCPManager` listed a server of a skill file only after it had started, so a removal meanwhile didn't find it.
+- Fix: `stop()` is final for a connection, and each server is listed before it starts.
   A call that comes later fails, and a process that starts later is ended at once.
   A server that crashed, or whose first start failed, can still start again.
 - Avoid: When something restarts by itself, note who ended it.
@@ -12004,19 +12005,26 @@ The agent pays far more attention to a comment beside the function than to a doc
   `python -m <server>` did the same with a file in the start folder.
 - Root cause: A tool server started in the folder that Hachi was started in, and `npx` and `python -m` look there first.
   `shutil.which` also looks there if `PATH` has an empty entry, and on Windows always.
-- Fix: `start_server_process` starts each server in a folder of Hachi's own, or in the full path that its `cwd` setting names.
+- Fix: `start_server_process` starts each server in a folder of its own among Hachi's files, or in the full path that its `cwd` setting names.
   It refuses a program that `shutil.which` found by a relative path.
 - Avoid: Give each process that Hachi starts for itself a folder, and don't let it inherit the start folder.
 - Locked by: `tests/integration/test_folder_of_tool_servers.py`.
 
-### BB-1082: Two commands ran code of the folder that they were started in
+### BB-1082: Hachi's own commands ran code of the folder that they were started in
 
 - Symptom: `hachi skill benchmark` in a project with a `benchmarks` package ran that package.
   `hachi upgrade` without uv and pipx ran a `pip` package of the project instead of the real one.
+  With an empty entry in `PATH`, it ran the project's `uv`, and `hachi daemon install` put the project's `hachi` into the service.
+  `hachi security-audit --scan-tree` ran the program in the `core.fsmonitor` setting of the project.
 - Root cause: The benchmark put the start folder into `sys.path` to find Hachi's own `benchmarks`, which is only in a source checkout.
   `python -m` looks for a module in the current folder first.
-- Fix: The benchmark looks in the checkout that Hachi runs from, and the upgrade calls Python with `-P`.
+  `shutil.which` does the same for a program if `PATH` has an empty or relative entry, and on Windows always.
+  `git ls-files` obeys the settings of the repository.
+- Fix: The benchmark looks in the checkout that Hachi runs from, and the upgrade and the service call Python with `-P`.
+  `outside_start_folder` drops what `shutil.which` found by a relative path.
+  The audit turns `core.fsmonitor` off.
 - Avoid: Don't put the current folder into `sys.path`, and use `-P` with `python -m`.
+  Pass what `shutil.which` returns through `outside_start_folder` before you run it.
 - Locked by: `tests/integration/test_code_of_the_start_folder.py`.
 
 ### BB-1083: `hachi serve` showed a page of the start folder as its web UI

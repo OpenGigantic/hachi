@@ -294,8 +294,9 @@ def tracked_files(root: Path) -> tuple[list[Path], str]:
     failure: str | None = None
     proc: subprocess.CompletedProcess[bytes] | None = None
     try:
+        # Without this setting, Git runs the program that the scanned project names in it.
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
+            ["git", "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "-z"],
             capture_output=True,
             timeout=30,
             check=False,

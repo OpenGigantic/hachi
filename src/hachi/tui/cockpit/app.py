@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 # A second Ctrl+C within this time closes the app.
 _CTRL_C_SECONDS = 3.0
+_OPENING_NOTICE_SECONDS = 30.0
 
 # ---------------------------------------------------------------------------
 # Shared CSS for the cockpit chrome.
@@ -150,6 +151,8 @@ class CockpitApp(App[None]):
     Attributes:
         cockpit_data: The CockpitData facade shared across all views.
             CockpitScreen reads this via ``self.app.cockpit_data``.
+        opening_notice: What the app says when it opens, if anything. A line that was
+            printed before can't be read any more, because the app takes the whole screen.
     """
 
     TITLE = "hachi cockpit"
@@ -189,6 +192,7 @@ class CockpitApp(App[None]):
                 client = None
 
         self.cockpit_data: CockpitData = CockpitData(client)
+        self.opening_notice = ""
         self._resume_session_id = resume_session_id
         self._ctrl_c_at = -math.inf
         self._leaves_when_ready = False
@@ -199,6 +203,8 @@ class CockpitApp(App[None]):
         self.register_theme(HACHI_THEME)
         self.theme = HACHI_THEME.name
         await self.push_screen(CockpitScreen())
+        if self.opening_notice:
+            self.notify(self.opening_notice, severity="warning", timeout=_OPENING_NOTICE_SECONDS)
         self._leave_on_a_signal()
         if self._leaves_when_ready:
             self._start_leaving()

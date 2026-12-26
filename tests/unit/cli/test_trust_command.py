@@ -164,6 +164,26 @@ def test_a_folder_is_removed(project: Path, arguments: tuple[str, ...]) -> None:
     assert list_trusted_folders() == []
 
 
+def test_a_folder_is_removed_by_its_name_in_other_letters(project: Path) -> None:
+    """On a Mac and on Windows, both names mean the same folder."""
+    other = project.with_name(project.name.upper())
+    if not other.exists():
+        pytest.skip("This file system tells upper and lower case apart.")
+    _trust("add", "--yes")
+
+    result = _trust("remove", str(other))
+
+    assert result.exit_code == 0, result.output
+    assert list_trusted_folders() == []
+
+
+def test_removing_a_folder_says_what_a_running_hachi_needs(project: Path) -> None:
+    """A gateway that runs already has the values."""
+    _trust("add", "--yes")
+
+    assert "Restart Hachi" in _trust("remove").output
+
+
 def test_removing_another_folder_says_that_it_was_not_trusted(project: Path) -> None:
     _trust("add", "--yes")
 

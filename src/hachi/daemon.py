@@ -155,7 +155,9 @@ def locate_executable() -> Path:
     Raises:
         RuntimeError: When neither resolution succeeds.
     """
-    which = shutil.which("hachi")
+    from hachi.core.config import outside_start_folder
+
+    which = outside_start_folder(shutil.which("hachi"))
     if which:
         return Path(which).resolve()
 
@@ -187,7 +189,7 @@ def _build_argv(config: DaemonConfig) -> list[str]:
     # is not a valid command. See BB-98 / tests/test_daemon.py::
     # test_build_argv_python_module_fallback.
     if exe.name.lower().startswith("python"):
-        cmd = [str(exe), "-m", "hachi"]
+        cmd = [str(exe), "-P", "-m", "hachi"]  # -P: no modules from the start folder (BB-1082).
     else:
         cmd = [str(exe)]
     return cmd + [
