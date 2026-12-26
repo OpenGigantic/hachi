@@ -53,25 +53,39 @@ def _the_usual_signals() -> Iterator[None]:
 
 @pytest.fixture
 def start(
-    decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch
+    decoy: ModelServer, chosen: ModelServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
-    """Return a function that starts a command of Hachi, which ends with the test."""
+    """Return a function that starts a command of Hachi, which ends with the test.
+
+    If a program without a terminal didn't end, the test's report shows what its threads did.
+    """
     configure(chosen, "openai-compatible", "own-model")
     monkeypatch.setenv("HACHI_GATEWAY_API_TOKEN", TOKEN)
     running: list[subprocess.Popen[bytes]] = []
+    errors = tmp_path / "errors.txt"
 
     def _start(*arguments: str, terminal: int | None = None) -> subprocess.Popen[bytes]:
-        command = [sys.executable, "-m", "hachi.cli.main", *arguments]
+        command = [sys.executable, "-X", "faulthandler", "-m", "hachi.cli.main", *arguments]
         output = subprocess.DEVNULL if terminal is None else terminal
-        running.append(
-            subprocess.Popen(
-                command, stdin=output, stdout=output, stderr=output, start_new_session=True
+        with errors.open("ab") as file:
+            running.append(
+                subprocess.Popen(
+                    command,
+                    stdin=output,
+                    stdout=output,
+                    stderr=file if terminal is None else terminal,
+                    start_new_session=True,
+                )
             )
-        )
         return running[-1]
 
     yield _start
     for process in running:
+        if process.poll() is None:
+            process.send_signal(signal.SIGABRT)  # Python writes what each thread does, and ends.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=5)
+            print(errors.read_text("utf-8", errors="replace"))
         process.kill()
         process.wait()
 
