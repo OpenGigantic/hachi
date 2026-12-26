@@ -39,6 +39,43 @@ def find_compared_values(sql: str) -> list[tuple[int, int]]:
     return sorted((spans[first][0], spans[last][1]) for first, last in found)
 
 
+def find_comparisons(sql: str) -> list[list[tuple[int, int]]]:
+    """Return where the values are that a question compares with each other.
+
+    These are both sides of ``<``, and the value before ``IN``, ``BETWEEN``, or ``LIKE`` with the
+    ones behind it. For ``CASE month WHEN '01'``, they are the month and what is behind each
+    ``WHEN``.
+    """
+    words, spans = read_words(sql)
+    groups = (list(_find_compared(words, spans, place)) for place in range(1, len(words) - 2))
+    return [
+        [(spans[first][0], spans[last][1]) for first, last in group]
+        for group in groups
+        if len(group) > 1 and all(first <= last for first, last in group)
+    ]
+
+
+def _find_compared(
+    words: Sequence[str], spans: Sequence[tuple[int, int]], place: int
+) -> Iterator[tuple[int, int]]:
+    """Yield the first and the last word of each value that the word at a place compares."""
+    word, end = words[place], place - 1 - (words[place - 1] == "not")
+    if word in _SIGNS or word == "between":
+        yield from _find_beside(words, spans, place)
+    elif word in {"like", "glob"}:
+        yield _find_start(words, end), end
+        yield place + 1, _find_end(words, place + 1)
+    elif word == "in" and words[place + 1] == "(" and words[place + 2] != "select":
+        yield _find_start(words, end), end
+        yield from _find_items(words, place + 2)
+    elif word == "case" and words[place + 1] != "when":
+        last = _find_end(words, place + 1)
+        yield place + 1, last
+        while words[last + 1] == "when":
+            yield last + 2, _find_end(words, last + 2)
+            last = _find_end(words, _find_end(words, last + 2) + 2)
+
+
 def _find_beside(
     words: Sequence[str], spans: Sequence[tuple[int, int]], place: int
 ) -> Iterator[tuple[int, int]]:

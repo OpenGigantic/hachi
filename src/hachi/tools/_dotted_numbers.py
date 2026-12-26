@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from hachi.tools._numbered_texts import read_period
+
 _DOTTED = re.compile(
     r"v?[0-9]+(?:\.[0-9]+)*(?P<letters>[-_. ]?[a-z]+[-_. ]?[0-9]*)?", re.IGNORECASE
 )
@@ -136,7 +138,13 @@ def compare_parts(first: str, second: str) -> int:
 
 @lru_cache(maxsize=50_000)
 def split_code(code: str) -> tuple[tuple[int, int, str], ...]:
-    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part."""
+    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part.
+
+    The parts of ``Q4 2023`` are the year and then the quarter.
+    """
+    if period := read_period(code.strip()):
+        _, year, number = period
+        return (2, year, ""), (2, number, ""), (1, 0, "")
     parts = re.findall(r"[0-9]+|[^0-9.]+", re.sub(r"^v(?=[0-9])", "", code.lower().strip()))
     found = []
     for place, part in enumerate(parts):

@@ -11393,6 +11393,138 @@ The agent pays far more attention to a comment beside the function than to a doc
   A mean with percentages as in `SUM(a * b) / SUM(a)` stays as it is.
 - Avoid: A unit that changes the size of a number is checked in calculations, and not only in comparisons.
 - Locked by: `tests/unit/tools/test_percent_factors.py`.
+
+### BB-1110: A bill from the 10th wasn't later than the 5th
+
+- Symptom: `WHERE day > '2025-01-05'` found nothing in a column with days such as `20250110`, and `<` found every row.
+  With a word such as TBD in the column, the advice was `to_number(day)`, which is refused beside a date, too.
+- Root cause: A day without signs is a number for SQLite, and it puts every number below every text.
+- Fix: A question that compares a date with something that can be a day without signs runs once with a function around each compared value.
+  A column can hold such days if one of its first 1,000 cells is one.
+  If days without signs meet other dates there, it runs again with all of them written as `2025-01-10`.
+  If that changes the answer, the question is refused with `to_date(day)`.
+  Order numbers with eight digits stay numbers, because a single one that is no day switches the check off, and `day >= 20250105` stays as it is.
+- Avoid: Eight digits alone don't tell whether a column holds days.
+  Look at what a question compares them with.
+- Locked by: `tests/unit/tools/test_days_without_signs.py`.
+
+### BB-1111: All bills were in one month without a name
+
+- Symptom: `GROUP BY strftime('%B', day)` gave one group with an empty name, and `%b`, `%y`, `%A`, and `%-m` were empty too.
+- Root cause: SQLite's `strftime` knows few letters, and gives no value for the whole text if one of them is unknown.
+- Fix: Each letter in the form is tried on a day.
+  If SQLite gives nothing for it, the question is refused, and the advice says what gives the name of a month, a weekday, a short year, or a number without a zero.
+- Avoid: Don't keep a list of the letters.
+  Ask the SQLite that runs, because newer versions know more of them.
+- Locked by: `test_a_form_that_sqlite_does_not_know_is_refused` in `tests/unit/tools/test_strftime_forms.py`.
+
+### BB-1112: No bill was from month 1
+
+- Symptom: `WHERE strftime('%m', day) = '1'` counted 0 bills in January, and `IN ('1', '2')` and `CASE ... WHEN '1'` missed them, too.
+- Root cause: `strftime` writes January as `01`, and only the comparison with a number without quotes was refused.
+- Fix: If a text beside `strftime` has fewer digits than the form gives, the question runs again with the zeros.
+  If that changes the answer, it is refused, and the advice names each text to write.
+  In `IN ('1', '01')`, the first text does no harm, so that is answered.
+- Avoid: When a check refuses one way to write a condition, look for the ways beside it.
+- Locked by: `test_a_month_without_its_zero_is_refused` in `tests/unit/tools/test_strftime_forms.py`.
+
+### BB-1113: 1 kg without 900 g was -899
+
+- Symptom: With net weights in grams and gross weights in kilograms, `to_number(gross) - to_number(net)` gave -899, and `SUM(to_number(eur)) + SUM(to_number(usd))` added euros to dollars.
+- Root cause: The units were compared inside one column and one sum, and here each column had only one.
+- Fix: A question that adds, subtracts, or compares values of two columns runs again with all of them in one unit.
+  If that changes the answer, it is refused with `to_number(gross, 'kg')` for both columns, or with the advice to use a rate for two currencies.
+  A value beside `*` or `/` is left alone, because `to_number(gross) * 1000` is a conversion.
+  So are units that have nothing to do with each other, and a column without a unit.
+- Avoid: When a check looks at one column, ask what two columns do together.
+- Locked by: `test_grams_are_not_subtracted_from_kilograms` and `test_other_calculations_with_two_columns_are_answered` in `tests/unit/tools/test_unlike_units.py`.
+
+### BB-1114: Different euros and dollars were added up
+
+- Symptom: `SUM(DISTINCT to_number(price))` over `10 €` and `$5` gave 15, although `SUM(to_number(price))` was refused.
+- Root cause: The question that notes the units put the whole inside of the sum behind a comma, and `DISTINCT` isn't allowed there.
+  The error of that question counted as a check that can't be done.
+- Fix: The word before the value is left out there, and with `DISTINCT`, each number counts once.
+- Avoid: When a check can't run its own question, find out for which questions that is so.
+- Locked by: `test_different_amounts_in_two_currencies_are_not_added_up` in `tests/unit/tools/test_sums_side_by_side.py`.
+
+### BB-1115: The right comparison of grams with kilograms was refused
+
+- Symptom: `WHERE net < gross` with `900 g` and `1 kg` was refused with the advice to use `to_number(net)` and `to_number(gross)`, which found nothing.
+  `WHERE net > '0.5 kg'` was refused in the same way.
+- Root cause: SQLite compares these amounts by their size, but the second answer used 900 and 1.
+- Fix: If a question compares values in two units of one kind, the second answer has the size of each of them in the smallest unit.
+- Avoid: Follow the advice of a refusal in its test, and check that the answer is right then.
+- Locked by: `test_amounts_in_two_units_can_be_compared` in `tests/unit/tools/test_unlike_units.py`.
+
+### BB-1116: The largest one of 2 kg, 3 l, and 10 kg was 3 l
+
+- Symptom: `MAX(amount)` over kilograms and liters gave `3 l` without a word, and with `WHERE unit_of(amount) = 'kg'`, it gave `2 kg` and not `10 kg`.
+- Root cause: A column with units that can't be converted is a text (BB-892), so SQLite compares it letter by letter.
+- Fix: Such a question runs again in the order of the amounts.
+  If that compares only amounts of one kind and gives another answer, the question is refused with `to_number(amount)`.
+  A question that already names `unit_of(amount)` is refused in the same way, in whatever order its conditions stand.
+  If any other one compares kilograms with liters, the answer stays and gets a remark that names `unit_of(amount)`.
+- Avoid: A column that stays a text on purpose still needs a word when a question asks for its largest value.
+- Locked by: `tests/unit/tools/test_unlike_measures.py`.
+
+### BB-1117: The tenth week came before the second one
+
+- Symptom: `ORDER BY week` gave Week 1, Week 10, and Week 2, the latest one of `Q4 2023` and `Q2 2024` was `Q4 2023`, and the best score of `9/20` and `17/20` was `9/20`.
+  Nothing said so.
+- Root cause: Only versions, places in a list, and amounts have an order of their own, and every other text goes letter by letter.
+- Fix: The rows stay as they are.
+  If the texts in a column are the same except for one number, the question runs again in the order of the numbers.
+  If that changes the answer, a remark names the place, two texts, and `COLLATE parts`.
+  `COLLATE parts` sorts quarters, halves, and weeks with a year by the year first.
+- Avoid: Don't give a column another order because most questions want it.
+  SQLite forgets that order behind `MAX`, a comparison with it can already be right, and a join by it took 13 times as long.
+- Locked by: `tests/unit/tools/test_numbered_texts.py`.
+
+### BB-1118: Three of two paid bills were above 0
+
+- Symptom: With the texts TRUE, FALSE, and TRUE, `WHERE paid > 0` counted 3 bills, and `WHERE paid IN (1)` counted none.
+- Root cause: The check for truth values knew `paid`, `paid = 1`, and `paid IS TRUE`, but neither `>` nor `IN`.
+- Fix: Such a question runs again with 1 for yes and 0 for no at these places.
+  If that changes the answer, it is refused with the text to compare, as `paid = 1` is.
+- Avoid: When a check looks for the wording of a condition, go through all operators of SQL.
+- Locked by: `tests/unit/tools/test_truth_above_zero.py`.
+
+### BB-1119: A remark about the order hid the one about mixed columns
+
+- Symptom: Two files with the columns in another order were put together with `UNION ALL`, and the warning about that was gone when `ORDER BY order_id` also got a remark.
+- Root cause: The remarks of the checks were returned in place of the warning.
+- Fix: An answer gets the warning and each remark once.
+- Avoid: When a function returns the first thing it finds, ask what the others would have said.
+- Locked by: `test_the_remark_keeps_the_warning_about_mixed_columns` in `tests/unit/tools/test_numbered_texts.py`.
+
+### BB-1126: The number of shipped parts was taken for a yes
+
+- Symptom: `WHERE i.shipped > 0` was refused because another file of the question had a column `shipped` with TRUE and FALSE.
+  `WHERE paid > 0` was refused too if each cell was TRUE, although the answer was right.
+- Root cause: The check looked only at the name of the column and the wording of the condition.
+- Fix: The place in the question gets a function that turns only the words for yes and no into numbers, and the question is refused only if its answer changes.
+- Avoid: Before a question is refused, compare its answer with the one of the advice.
+- Locked by: `tests/unit/tools/test_truth_above_zero.py`.
+
+### BB-1127: A right comparison hid a wrong one
+
+- Symptom: `WHERE net < gross GROUP BY kind HAVING MAX(net) > '100 g'` was answered letter by letter, although `MAX(net) > '100 g'` alone was refused.
+- Root cause: The second answer left out each column that was compared in two units, so nothing checked its other uses.
+- Fix: The column stays in the second answer, with sizes that can be compared (BB-1115).
+- Avoid: To keep a check from a wrong refusal, correct what it compares, and don't take the column away from it.
+- Locked by: `test_a_right_comparison_hides_no_wrong_one` in `tests/unit/tools/test_unlike_units.py`.
+
+### BB-1128: The checks took longer than the question
+
+- Symptom: A join of 2,000 rows by two dates took 0.3 to 1.3 seconds, and 7.4 to 10.6 with its checks.
+- Root cause: Each check had 3 seconds of its own, so several slow ones added up.
+  The check for days without signs also ran if no column had any.
+- Fix: All checks of a question share the time that it took itself, or 3 seconds if that is more.
+  Within that, each check that puts a function into the question gets no more time than the question took, or half a second.
+  A check that isn't done by then says nothing.
+- Avoid: Before a check runs a question again, look at the cells to see whether it can find anything.
+- Locked by: `tests/unit/tools/test_time_for_checks.py`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.

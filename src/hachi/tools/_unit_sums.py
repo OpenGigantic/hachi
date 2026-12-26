@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     _Factors = dict[Unit, tuple[float, float]]  # The smallest and the largest one of each unit.
 
 _SUMS = frozenset({"sum", "avg", "total", "min", "max"})
+_BEFORE_THE_VALUE = frozenset({"distinct", "all"})
 _DECIMAL_SIGNS = frozenset({"'.'", "','"})
 _JOINS = re.compile(r"\bjoin\b", re.IGNORECASE)  # With a table of rates.
 _CHOOSES = re.compile(
@@ -57,11 +58,20 @@ class _Read:
 
 @dataclass(frozen=True, slots=True)
 class _Call:
-    """A sum in a question: its function, where that begins, and its brackets."""
+    """A sum in a question: its function, where that begins, and its brackets.
+
+    Attributes:
+        function: The function, with ``distinct`` behind it if each value counts once.
+        start: Where the function begins.
+        first: Where its bracket begins.
+        value: Where the value in it begins, behind a ``DISTINCT``.
+        last: Where its bracket ends.
+    """
 
     function: str
     start: int
     first: int
+    value: int
     last: int
 
 
@@ -104,7 +114,7 @@ def find_mixed_sum(db: sqlite3.Connection, sql: str, reader: AmountReader) -> st
             place = list(groups).index(origin) if origin in groups else -1
             call = f"sum_of_one_unit({place}, '{each.function}', {column}, "
             parts += [sql[done : each.start], call]
-            done = each.first + 1
+            done = each.value
     if not parts:
         return ""
     mistakes: list[str] = []
@@ -232,12 +242,13 @@ class _Sum:
 
     def value(self) -> Value:
         """Return the result for the values so far."""
-        values = list(self._values.elements())
+        function, _, is_distinct = self._function.partition(" ")
+        values = list(self._values if is_distinct else self._values.elements())
         if not values:
             return None
-        if self._function in ("min", "max"):
-            return min(values) if self._function == "min" else max(values)
-        return sum(values) / (len(values) if self._function == "avg" else 1)
+        if function in ("min", "max"):
+            return min(values) if function == "min" else max(values)
+        return sum(values) / (len(values) if function == "avg" else 1)
 
     finalize = value
 
@@ -261,14 +272,18 @@ def _find_sums(words: Sequence[re.Match[str]]) -> list[_Call]:
         is_inside = bool(sums) and name.start() < sums[-1].last
         if name[0].lower() not in _SUMS or bracket[0] != "(" or is_inside:
             continue
-        depth = 0
+        depth, value = 0, words[number + 2 : number + 3]
+        word_before = value[0][0].lower() if value else ""
+        if word_before in _BEFORE_THE_VALUE:
+            value = words[number + 3 : number + 4]
         for word in words[number + 1 :]:
             depth += (word[0] == "(") - (word[0] == ")")
             if depth == 1 and word[0] == ",":
                 break  # MAX(a, b) compares the values of one row.
             if not depth:
-                call = _Call(name[0].lower(), name.start(), bracket.start(), word.start())
-                sums.append(call)
+                function = name[0].lower() + (" distinct" if word_before == "distinct" else "")
+                places = name.start(), bracket.start(), value[0].start(), word.start()
+                sums.append(_Call(function, *places))
                 break
     return sums
 

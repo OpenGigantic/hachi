@@ -12,13 +12,16 @@ from typing import TYPE_CHECKING
 from hachi.tools._amount_conditions import write_pattern
 from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import quote, show_name
+from hachi.tools._operands import put_around
 from hachi.tools._places import Look, find_places
+from hachi.tools._second_answer import IS_RANDOM, changes_the_answer
 from hachi.tools._select_items import read_new_names
 
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Callable, Collection
 
+    from hachi.tools._amounts import Value
     from hachi.tools._file_table import Column, Table
     from hachi.tools._table_questions import Finding
 
@@ -55,6 +58,12 @@ _IS_A_FACTOR = (  # Also in 1 - paid. COUNT(*) paid is a name, and SELECT +paid 
     r"|[\"`\]]|(?<!\*)\))\s*[-+*/]\s*{name}(?!\s*(?:\|\||[<>=!]))"
     r"|{name}\s*(?:[*/+]|-(?!-))\s*[\w\"`(\[]"
     r"|\bcast\s*\(\s*{name}\s+as\s+(?:int|real|num|dec|float|double)"
+)
+_ABOVE = r"(?:<=?|>=?)(?![<>=])"
+_TRUTH = r"(?:[01]|true|false)"
+_IS_BESIDE_ONE = (  # Such as paid > 0 and paid IN (0, 1).
+    rf"{{name}}\s*{_ABOVE}\s*[01]\b(?!\.)|(?<![\w.])[01]\s*{_ABOVE}\s*{{name}}"
+    rf"|{{name}}\s+(?:not\s+)?in\s*\(\s*{_TRUTH}(?:\s*,\s*{_TRUTH})*\s*\)"
 )
 
 
@@ -120,6 +129,56 @@ def find_hidden_truth_value(
                 if texts := _see(look, found):
                     return _advise(finding.sql[slice(*found[0])], texts, known)
     return ""
+
+
+def find_counted_truth_value(
+    db: sqlite3.Connection, _: sqlite3.Connection, finding: Finding, limit: Callable[[], object]
+) -> str:
+    """Return what to change if a question asks whether ``TRUE`` is above 0, or in ``(0, 1)``.
+
+    For SQLite, each text is above each number. The question runs again with 1 for yes and 0 for
+    no, and if the answer stays the same, nothing is wrong. So the numbers in a column with the
+    same name do no harm.
+
+    Args:
+        db: The database with the tables.
+        finding: The question.
+        limit: Limits how long this can take.
+
+    Raises:
+        sqlite3.Error: If one of the answers takes too long.
+    """
+    code = _leave_out_texts(finding.sql)
+    found: set[tuple[int, int]] = set()
+    for table in finding.used_tables:
+        for column in table.columns:
+            if column.numbers or column.is_date or column.amount:
+                continue
+            names = [name for name, inside in find_meanings(finding, [column]).items() if inside]
+            uses = {place for name in names for place in find_places(name, code, _IS_BESIDE_ONE)}
+            texts = _read_texts(db, table, column) if uses else []
+            # As the text of SQLite, a sign such as ( is below 0, and each letter is above 1.
+            if len(texts) <= _MOST_VALUES and all(text[:1].isalpha() for text in texts):
+                found |= uses
+    if not found or IS_RANDOM.search(finding.sql):
+        return ""
+    places = {place: number for number, place in enumerate(sorted(found))}
+    seen: dict[int, dict[str, None]] = {}
+
+    def _read(place: int, value: Value) -> Value:
+        word = str(value).lower()
+        if word not in _YES | _NO:
+            return value
+        seen.setdefault(place, {})[str(value)] = None
+        return int(word in _YES)
+
+    db.create_function("read_truth", 2, _read)
+    limit()
+    better = put_around(finding.sql, places, "read_truth")
+    if not changes_the_answer(db, finding.sql, better) or not seen:
+        return ""
+    place = next(place for place, number in places.items() if number in seen)
+    return _advise(finding.sql[slice(*place)], list(seen[places[place]]))
 
 
 def _are_false(texts: Collection[str], name: str, code: str) -> bool:

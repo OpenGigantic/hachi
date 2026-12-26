@@ -99,3 +99,28 @@ def test_currencies_side_by_side_are_answered(ask: Ask) -> None:
     )
 
     assert ask(_PRICES, sql) == "12 | 10"
+
+
+@pytest.mark.parametrize("function", ["SUM", "AVG", "TOTAL", "MAX"])
+@pytest.mark.parametrize("word", ["DISTINCT", "distinct", "ALL"])
+def test_different_amounts_in_two_currencies_are_not_added_up(
+    ask: Ask, function: str, word: str
+) -> None:
+    """BB-1114: with DISTINCT or ALL in the sum, euros and dollars were added up."""
+    each = f"{function}({word} to_number(Price))"
+    rows = {"SUM": "10 | 12", "AVG": "5 | 6", "TOTAL": "10 | 12", "MAX": "6 | 7"}[function]
+    dollars, euros = rows.split(" | ")
+
+    assert "Price has amounts in $ and \u20ac" in ask(_PRICES, f"SELECT {each} FROM data")
+    assert (
+        ask(_PRICES, f"SELECT Currency, {each} FROM data GROUP BY Currency ORDER BY Currency")
+        == f"EUR | {euros} / USD | {dollars}"
+    )
+
+
+def test_each_different_amount_counts_once(ask: Ask) -> None:
+    prices = "Shop,Price\nBerlin,\u20ac5\nBerlin,\u20ac5\nBonn,\u20ac7\nBoston,$4\nBoston,$4\n"
+    sql = "SELECT SUM(DISTINCT to_number(Price)) FROM data WHERE unit_of(Price) = {}"
+
+    assert ask(prices, sql.format("'\u20ac'")) == "12"
+    assert ask(prices, sql.format("'$'")) == "4"

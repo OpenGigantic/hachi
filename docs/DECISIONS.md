@@ -3055,3 +3055,24 @@ The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (
 Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
+
+## Say that weeks, quarters, and scores go letter by letter (2026-12-26)
+
+Found.
+`query_file` compares `Week 10` with `Week 2`, `Q4 2023` with `Q2 2024`, and `9/20` with `17/20` letter by letter (BB-1117).
+An answer to a question for the last or the best one can be wrong, and nothing said so.
+Versions and amounts already have an order by their value.
+
+Decided.
+The rows stay in the order of the letters.
+If the texts in a column are the same except for one number, and the order of the numbers gives another answer, a remark says so.
+It names two of the texts and `COLLATE parts`, which sorts quarters, halves, and weeks with a year by the year first.
+Some texts get no remark: decimals such as `Grade 1.5`, numbers behind a minus, scores with different totals such as `9/20` and `17/25`, months such as `5/2024`, and texts with two numbers.
+
+Why.
+We first gave such columns the order of the numbers, as versions have it, and took that back.
+SQLite keeps the order of a column only for the column itself, so `MAX(week) > 'Week 7'` still went by the letters.
+Questions that were right became wrong, such as `quarter >= 'Q3'` for texts with a year.
+Each comparison also calls Python, and a join of 4,000 weeks with themselves took 14 seconds and not 1.
+For a name, the number can be anything, and existing tests keep `DIN 10` before `DIN 7`.
+A remark leaves the choice to the model, and it can't break an answer that is right.

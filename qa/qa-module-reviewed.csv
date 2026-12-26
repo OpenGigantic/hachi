@@ -761,3 +761,10 @@ tests/unit/tools/test_days_from_a_column.py,Files & Workspace
 tests/unit/tools/test_days_beside_times.py,Files & Workspace
 tests/unit/tools/test_tiny_errors.py,Files & Workspace
 tests/unit/tools/test_percent_factors.py,Memory & Context
+tests/unit/tools/test_days_without_signs.py,Files & Workspace
+tests/unit/tools/test_strftime_forms.py,Files & Workspace
+tests/unit/tools/test_unlike_measures.py,Files & Workspace
+tests/unit/tools/test_unlike_units.py,Files & Workspace
+tests/unit/tools/test_numbered_texts.py,Files & Workspace
+tests/unit/tools/test_truth_above_zero.py,Files & Workspace
+tests/unit/tools/test_time_for_checks.py,Files & Workspace
