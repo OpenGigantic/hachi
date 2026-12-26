@@ -139,6 +139,10 @@ STEPS: list[Step] = [
         blocking=False,
     ),
     Step("prose (style guide)", [["uv", "run", "python", "scripts/check_prose.py", "--stats"]]),
+    # One entry per number. `.gitattributes` merges docs/bug-bank.md with `merge=union`, so two
+    # pull requests that add an entry at the same time both survive without a conflict, and a
+    # union merge can drop a line from an entry without a word (issue #991). This names both.
+    Step("bug bank (docs)", [["uv", "run", "python", "scripts/check_bug_bank.py"]]),
     Step("eval regression", [["uv", "run", "hachi", "eval", "run"]]),
     # CI parity. CI had a blocking `benchmark` job (removed on 2026-11-23; see the note
     # in .github/workflows/ci.yml) that was missing from this gate, so `preflight.py`
