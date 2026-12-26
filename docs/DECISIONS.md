@@ -3066,8 +3066,7 @@ Hachi always loads the `.env` in its own config folder, and the order of the sou
 `check_project_env` in `hachi.core.config` is the one reader of a project's file.
 `hachi trust add`, `list`, and `remove` change the record, `trusted-folders.json` in the config folder.
 Trust is for the real path of one folder.
-The record also holds a hash of the file, and for now a changed file needs trust again.
-The maintainer hasn't decided yet whether that stays; it is the default because it is the safer one.
+The record also holds a hash of the file, and a changed file needs trust again.
 Nothing asks at the start.
 Hachi prints one line on stderr with the command, because a question would block scripts and the full-screen chat.
 A project's file can't set the variables that say where Hachi's own folders are, or whether it loads its own `.env`, even in a trusted folder.
@@ -3078,4 +3077,3 @@ The person who starts Hachi in a project often didn't write its files.
 A list of dangerous variables would always miss some, so the whole file waits for a decision.
 If only the folder counted, `git pull` could bring the redirect after the user trusted the folder.
 The cost is one more command after each edit of the file.
-To let trust outlast a change, `_is_still_trusted` is the only place to change, because the hash is already stored.
