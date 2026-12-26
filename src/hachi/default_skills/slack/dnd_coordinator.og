@@ -1,6 +1,6 @@
 ::meta
   title: DND Coordinator
-  version: 1.0.0
+  version: 1.1.0
   domain: slack|calendar|focus
 
 ::index
@@ -15,12 +15,13 @@
 Syncs Slack DND status with Google Calendar — auto on/off during meeting blocks.
 
 ::steps
-1. Enter a background loop checking the user's Google Calendar for the current day's events.
-2. When the current time enters a scheduled meeting block:
+1. The DND sync ends at the first midnight on the user's clock after the user started it, or earlier if the user says so. Each time the task goes on, first compare the current time with the end that the last wait names. If the end is over, stop: clear a status and DND that you turned on, tell the user that the DND sync is over and that they can start it again, and do nothing else.
+2. Enter a background loop checking the user's Google Calendar for the current day's events.
+3. When the current time enters a scheduled meeting block:
    a. Call `slack_set_status` with the emoji "🗓️", the text "In a meeting until [End Time]", and toggle DND (Do Not Disturb) on.
-3. When the meeting block ends:
+4. When the meeting block ends:
    a. Call `slack_set_status` to clear the status and turn off DND.
-4. Suspend the workflow for 5 minutes (`core_suspend_workflow`) before checking the calendar state again.
+5. Suspend the workflow for 5 minutes (`core_suspend_workflow`, `wait_kind` "time") before checking the calendar state again, and put the end into the reason, as "DND sync until <date> 00:00". If less than 5 minutes are left until the end, don't wait: stop as in step 1.
 
 ::assertions
 assert calendar_id != "" "A valid Google Calendar ID must be referenced."

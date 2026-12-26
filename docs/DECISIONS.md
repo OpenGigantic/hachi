@@ -2695,6 +2695,20 @@ Version 0.4.0 wrote `guided` into `settings.toml` when somebody saved any settin
 The maintainer chose the strictest tier.
 A missing permissions file names no tier, so `settings.toml` decides then, as in 0.4.1.
 
+## Bundled skills that repeat stop at midnight (2026-12-26)
+
+Found.
+`inbox_sentinel`, `dnd_coordinator`, `urgent_escalator`, and the pack `inbox-sentinel` wait and start again without an end, and each round is a paid model call (#1011).
+
+Decided.
+They stop at the first midnight on the user's clock after the start, or earlier if the user says so.
+The reason of each wait names that end, because the conversation keeps it, also after a restart.
+A skill that wakes later than that does nothing more.
+
+Why.
+A person who starts a watch means today.
+The spending caps stay the limit for everything that a skill's text can't promise.
+
 ## Ask before a turn goes over its own cost cap (2026-12-26)
 
 Found.
