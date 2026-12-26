@@ -108,7 +108,9 @@ class AskBeforePolicy:
     def action_concern(self, action: str) -> str | None:
         """Return why *action*, which a tool asks for, needs approval in every tier, or None."""
         if self.delete_files and _deletes_files(action):
-            return f"It deletes files, {_because(_DELETING)}."
+            is_undo = action == "rollback_changes"
+            effect = "It takes back a change of a file" if is_undo else "It deletes files"
+            return f"{effect}, {_because(_DELETING)}."
         return f"It sends data out, {_because(_SENDING)}." if self.network_egress else None
 
     def undo_concern(self, *, removes_file: bool) -> str | None:

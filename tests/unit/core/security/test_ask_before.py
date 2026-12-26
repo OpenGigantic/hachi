@@ -359,3 +359,11 @@ def test_a_refusal_without_a_person_does_not_send_them_to_a_chat() -> None:
     assert not allowed
     assert "network_egress" in reason
     assert reason.endswith("Nobody could be asked.")
+
+
+def test_a_refused_undo_does_not_claim_that_it_deletes_a_file() -> None:
+    """BB-1072: an undo can also restore a file, and the approver doesn't know which it is."""
+    allowed, reason = PolicyApprover("guided", _DELETING).require("rollback_changes", "Restore a")
+
+    assert not allowed
+    assert reason.startswith("It takes back a change of a file, so it needs approval")
