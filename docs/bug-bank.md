@@ -11337,3 +11337,23 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1106: A chat showed the background jobs of other chats
+
+- Symptom: The event stream of a chat in which nothing happened had `job.started` and `job.completed` for facts and recall of another chat.
+- Root cause: Each chat has a worker, and all workers take jobs from one queue.
+  A worker reported each job with the function of its own chat.
+- Fix: `JobEvents` in `src/hachi/gateway/job_events.py` knows the open chats, and `JobWorker` sends an event to the chat in the job's `session_id`.
+  The jobs for summaries, facts, and saved results of sub-agents name their chat now.
+- Avoid: Give each job that works for a chat its `session_id`.
+  A job without one is reported to the chat whose worker runs it.
+- Locked by: `test_a_chat_does_not_show_the_jobs_of_another_one` in `tests/integration/test_jobs_of_a_chat.py`.
+
+### BB-1107: A deleted chat left its summary in the job queue
+
+- Symptom: After a long chat was deleted, `jobs.db` still had the summary of its older messages, until the cleanup of finished jobs removed it.
+- Root cause: The job returned the summary, and the queue saves what a job returns.
+  The job didn't name its chat, so deleting the chat didn't find it.
+- Fix: The job returns nothing, and it names its chat.
+- Avoid: Don't return text of a conversation from a job, because nothing reads the result and it stays on the disk.
+- Locked by: `test_the_job_queue_keeps_no_summary_of_a_chat` in `tests/integration/test_jobs_of_a_chat.py`.

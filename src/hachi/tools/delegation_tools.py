@@ -824,6 +824,7 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
             func=_persist_delegation_result,
             args=(memory, report, *asked_by),
             job_type="persist",
+            session_id=trace.session_id if trace else None,
         )
 
         try:

@@ -62,6 +62,7 @@ def shutdown_session_resources(
             )
         # The store can stay open, but this agent no longer has the conversation.
         close_optional(session, "_release_conversation", "conversation release")
+        close_optional(session, "_stop_job_events", "events of the session's jobs")
 
     worker = getattr(session, "_resident_worker", None)
     is_busy = worker is not None and worker.is_running
