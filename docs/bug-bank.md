@@ -11465,3 +11465,23 @@ The agent pays far more attention to a comment beside the function than to a doc
   If it compares kilograms with liters, the answer stays and gets a remark that names `unit_of(amount)`.
 - Avoid: A column that stays a text on purpose still needs a word when a question asks for its largest value.
 - Locked by: `tests/unit/tools/test_unlike_measures.py`.
+
+### BB-1117: The tenth week came before the second one
+
+- Symptom: `ORDER BY week` gave Week 1, Week 10, and Week 2, the latest one of `Q4 2023` and `Q2 2024` was `Q4 2023`, and the best score of `9/20` and `17/20` was `9/20`.
+- Root cause: Only versions, places in a list, and amounts had an order of their own, and every other text went letter by letter.
+- Fix: A column has the order of versions, `COLLATE parts`, if its texts are the same except for one number that counts something, such as a week, a step, or the points of a score.
+  Quarters, halves, and weeks with a year have it too, and go by the year first.
+  Names such as `Room 10` and `DIN 7`, and columns that also have words such as `Holiday`, keep the order of the letters.
+  An answer that the numbers would change gets a remark that names `COLLATE parts`.
+- Avoid: Ask of each kind of text what a person means by the largest one.
+- Locked by: `tests/unit/tools/test_numbered_texts.py`.
+
+### BB-1118: Three of two paid bills were above 0
+
+- Symptom: With the texts TRUE, FALSE, and TRUE, `WHERE paid > 0` counted 3 bills, and `WHERE paid IN (1)` counted none.
+- Root cause: The check for truth values knew `paid`, `paid = 1`, and `paid IS TRUE`, but neither `>` nor `IN`.
+- Fix: Both are refused with the text to compare, as `paid = 1` is.
+  `IN (1, 'TRUE')` is answered, and so is `IN (1)` if each cell says no.
+- Avoid: When a check looks for the wording of a condition, go through all operators of SQL.
+- Locked by: `tests/unit/tools/test_truth_above_zero.py`.

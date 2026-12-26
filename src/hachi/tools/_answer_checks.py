@@ -17,6 +17,7 @@ from hachi.tools._dropped_rests import find_dropped_rests
 from hachi.tools._empty_cells_first import find_empty_cells_first
 from hachi.tools._last_days import find_early_ends
 from hachi.tools._lost_orders import find_lost_orders
+from hachi.tools._numbers_among_words import find_numbers_among_words
 from hachi.tools._other_spellings import find_other_spellings
 from hachi.tools._percent_factors import find_percent_as_a_factor
 from hachi.tools._second_answer import find_lost_values
@@ -39,6 +40,7 @@ CHECKS = (
     find_lost_orders,
     find_mixed_units,
     find_sizes_by_letter,
+    find_numbers_among_words,
     find_lost_values,
     find_misread_dates,
     find_cut_dates,

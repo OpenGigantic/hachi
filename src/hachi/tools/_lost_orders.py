@@ -3,7 +3,8 @@
 A column of versions has an order of its own, in which 3.10 is above 3.9, but ``MAX(version)`` and
 ``TRIM(version)`` are texts like any other. So is ``strftime('%d.%m.%Y', due)``. No list of the ways
 to write that is complete. So the question runs again with a function at each place where an order
-matters. It sees what arrives there, and knows the order of versions and dates.
+matters. It sees what arrives there, and knows the order of versions and dates. Texts such as
+``Week 10`` have the same order as versions.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from hachi.tools._dates_for_sqlite import find_unread_dates
 from hachi.tools._dotted_numbers import split_code
-from hachi.tools._file_table import quote, show_name
+from hachi.tools._file_table import choose_kind, quote, show_name
 from hachi.tools._quoted_texts import read_quoted_texts
 from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
 from hachi.tools._select_items import WORD, unquote
@@ -51,6 +52,7 @@ _HAS_NO_VALUE = (
     "{function}(...) has no value for {text!r}, because SQLite's own functions only read dates "
     "such as '2026-02-28'. Give it {better}."
 )
+_BY_PARTS = "TEXT COLLATE parts"
 _BESIDE_IT = "sorted_day, after adding {day} AS sorted_day to the SELECT that writes them"
 _ANY_DATE = "the date from which the question makes them"
 _ORDER, _READ = "seen_order", "seen_"
@@ -200,7 +202,7 @@ def find_lost_orders(
         sqlite3.Error: If one of the answers takes too long.
     """
     columns = [column for table in finding.used_tables for column in table.columns]
-    codes = [column for column in columns if column.is_code]
+    codes = [column for column in columns if choose_kind(column) == _BY_PARTS]
     dates = [date for date in read_written_dates(finding.sql) if date.order.is_out_of_order]
     joins = bool(_JOINS_TEXTS.search(_NOT_NAMES.sub("''", finding.sql)))
     days = [column for column in columns if column.is_date] if joins else []
@@ -334,7 +336,7 @@ def _explain(
         return _IS_OUT_OF_ORDER.format(
             writer=writer, earlier=earlier, later=later, better=better, example=example
         )
-    codes = [column for column in columns if column.is_code]
+    codes = [column for column in columns if choose_kind(column) == _BY_PARTS]
     fits = (each for each in codes if _are_in(_read_cells(db, finding, [each]), {lower, higher}))
     return _LOSES_ITS_ORDER.format(
         name=show_name(next(fits, codes[0]).name),

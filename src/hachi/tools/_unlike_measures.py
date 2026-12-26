@@ -6,18 +6,16 @@ letter by letter, and ``10 kg`` is below ``2 kg``.
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING
 
 from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import show_name
 from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
-from hachi.tools._select_items import WORD, unquote
-from hachi.tools._sorted_places import find_sorted_places, write_orders
+from hachi.tools._sorted_places import find_sorted_names, write_orders
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
     from hachi.tools._file_table import Column
     from hachi.tools._table_questions import Finding
@@ -31,7 +29,6 @@ _CANT_BE_COMPARED = (
     "letter. Ask for one unit at a time, with GROUP BY unit_of({name}) or WHERE unit_of({name}) = "
     "{unit!r}."
 )
-_IS_A_NAME = re.compile(r"(?:[\w$]+\s*\.\s*)?(?:[\w$]+|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])")
 
 
 def find_sizes_by_letter(
@@ -54,11 +51,7 @@ def find_sizes_by_letter(
     columns = [column for table in finding.used_tables for column in table.columns]
     columns = [column for column in columns if column.mixes_measures]
     meanings = find_meanings(finding, columns) if columns else {}
-    asked = {
-        place: name
-        for place in find_sorted_places(sql)
-        if (name := _find_column(sql[place.start : place.end], meanings))
-    }
+    asked = find_sorted_names(sql, meanings)
     if not asked or IS_RANDOM.search(sql):
         return ""
     limit()
@@ -74,13 +67,6 @@ def find_sizes_by_letter(
     is_ordered = "order by" in sql.lower()
     is_same = are_same(iter(by_letter), iter(by_size), is_ordered=is_ordered)
     return "" if is_same else _describe(_NEEDS_NUMBERS, column)
-
-
-def _find_column(text: str, meanings: Mapping[str, frozenset[str]]) -> str:
-    """Return the column that a term is, also by another name, or an empty text."""
-    if not _IS_A_NAME.fullmatch(text):
-        return ""
-    return min(meanings.get(unquote(WORD.findall(text)[-1]).lower(), ()), default="")
 
 
 def _describe(text: str, column: Column) -> str:

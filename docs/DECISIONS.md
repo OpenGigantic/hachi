@@ -3055,3 +3055,27 @@ The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (
 Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
+
+## Sort weeks, quarters, and scores by their numbers (2026-12-26)
+
+Found.
+`query_file` compared `Week 10` with `Week 2`, `Q4 2023` with `Q2 2024`, and `9/20` with `17/20` letter by letter (BB-1117).
+Each answer to a question for the last or the best one was wrong, and nothing said so.
+Versions and amounts already had an order by their value.
+
+Decided.
+A column gets the order of versions, `COLLATE parts`, if all of its texts are the same except for one whole number, and that number counts something.
+That is so behind a word such as week, step, or chapter, in English or German, and for scores with the same total, such as `9/20`.
+Quarters, halves, and weeks with a year, such as `Q4 2023` and `KW 10/2024`, get the same order, which reads the year first.
+The list of the columns says so, and `COLLATE BINARY` brings the order of the letters back.
+Other texts with one number, such as `Room 10` and `DIN 7`, keep the order of the letters, and so do columns that also have words, such as `Holiday`.
+If the numbers would change the answer, a remark says so and names `COLLATE parts`.
+Some texts stay as they were, without a remark: decimals such as `Grade 1.5`, numbers behind a minus, scores with different totals such as `9/20` and `17/25`, and months such as `5/2024`.
+
+Why.
+Nobody asks for Week 10 between Week 1 and Week 2, and a remark beside a wrong row isn't enough, because a model goes on with the row.
+For a name, a number can be anything, and existing tests keep `DIN 10` before `DIN 7`, so there a remark leaves the choice to the model.
+`compare_parts` already gives the order by the number, so there is no second collation to explain in an error.
+Only the year of a quarter had to come first.
+Beside words, the order by parts also ignores upper and lower case, and that would change answers that are right today.
+For scores with different totals, the share counts and not the number, and `5/2024` can be a month or something else, so a guess could be as wrong as before.

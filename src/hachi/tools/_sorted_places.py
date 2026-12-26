@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
-from hachi.tools._select_items import WORD
+from hachi.tools._select_items import WORD, unquote
 
 if TYPE_CHECKING:
     import re
@@ -204,6 +204,25 @@ def find_sorted_places(sql: str) -> list[Place]:
     if bracket.term >= 0:
         reader.finish(bracket.term, len(words))
     return sorted(reader.found, key=lambda place: place.end)
+
+
+def find_sorted_names(sql: str, meanings: Mapping[str, frozenset[str]]) -> dict[Place, str]:
+    """Return the same places if a column stands there alone, also under another name.
+
+    Args:
+        sql: The question.
+        meanings: Which columns are in each name of the question.
+
+    Returns:
+        For each place one of the columns in its name.
+    """
+    names = {}
+    for place in find_sorted_places(sql):
+        words = WORD.findall(sql[place.start : place.end])
+        is_a_name = len(words) == 1 or words[1:-1] == ["."]
+        if is_a_name and (columns := meanings.get(unquote(words[-1]).lower())):
+            names[place] = min(columns)
+    return names
 
 
 def write_orders(sql: str, names: Mapping[Place, str]) -> str:

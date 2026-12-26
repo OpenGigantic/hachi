@@ -1,13 +1,16 @@
 """Find columns of versions and of places in a list, such as ``1.10`` in a bill of quantities.
 
 As numbers, ``1.1`` and ``1.10`` are the same, and as texts, ``3.10`` comes before ``3.9``. Such
-columns have an order of their own, which goes by the parts between the points.
+columns have an order of their own, which goes by the parts between the points. Texts such as
+``Week 10`` have the same order.
 """
 
 from __future__ import annotations
 
 import re
 from functools import lru_cache
+
+from hachi.tools._numbered_texts import NumberedFinder, read_period
 
 _DOTTED = re.compile(
     r"v?[0-9]+(?:\.[0-9]+)*(?P<letters>[-_. ]?[a-z]+[-_. ]?[0-9]*)?", re.IGNORECASE
@@ -41,10 +44,12 @@ class DottedFinder:
 
     Attributes:
         example: The first cell with a point.
+        numbered: Finds out whether they are texts with a number, such as ``Week 10``.
     """
 
     def __init__(self) -> None:
         self.example = ""
+        self.numbered = NumberedFinder()
         self._cells = 0
         self._last = ""
         self._texts: dict[float, str] = {}  # The first text for each number.
@@ -59,6 +64,7 @@ class DottedFinder:
 
     def add(self, cell: str) -> None:
         """Look at a cell, unless it is clear already."""
+        self.numbered.add(cell)
         if self._has_others or self._cells >= _CELLS_TO_LOOK_AT:
             return
         self._cells += 1
@@ -136,7 +142,13 @@ def compare_parts(first: str, second: str) -> int:
 
 @lru_cache(maxsize=50_000)
 def split_code(code: str) -> tuple[tuple[int, int, str], ...]:
-    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part."""
+    """Return the parts of a code. The end of it is above a ``-rc1`` and below another part.
+
+    The parts of ``Q4 2023`` are the year and then the quarter.
+    """
+    if period := read_period(code.strip()):
+        _, year, number = period
+        return (2, year, ""), (2, number, ""), (1, 0, "")
     parts = re.findall(r"[0-9]+|[^0-9.]+", re.sub(r"^v(?=[0-9])", "", code.lower().strip()))
     found = []
     for place, part in enumerate(parts):
