@@ -33,6 +33,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent._cancellation import classify_sub_agent_status, resolve_sub_agent_client
 from hachi.core.agent._loop import (
     INCOMPLETE_RESULT_PREFIX,
     AgentException,
@@ -40,10 +41,11 @@ from hachi.core.agent._loop import (
     ToolRegistry,
 )
 from hachi.core.config import get_hachi_paths
-from hachi.core.llm import AnthropicClient, BaseLLMClient, Message
 from hachi.og_engine.parser import OGFile, parse_og_file
 
 if TYPE_CHECKING:
+    from hachi.core.agent._cancellation import CancelToken
+    from hachi.core.llm import BaseLLMClient, Message
     from hachi.core.memory import IterationState
 
 logger = logging.getLogger(__name__)
@@ -606,6 +608,7 @@ class SubAgentRuntime:
         self._max_tokens_per_turn = max_tokens_per_turn
         self._on_event = on_event or (lambda *a, **kw: None)
         self._cost_tracker = cost_tracker
+        self._cancel_event: CancelToken | None = None
 
         # Resolve the role .og file
         resolver = RoleResolver(workspace_dir)
@@ -647,56 +650,17 @@ class SubAgentRuntime:
             self._timeout_seconds,
         )
 
+    def attach_cancel_event(self, cancel_event: CancelToken | None) -> None:
+        """Link a parent cancellation token so cancelling the parent stops this sub-agent."""
+        self._cancel_event = cancel_event
+
     @staticmethod
     def _create_client(
         model: str,
         session_client: BaseLLMClient | None = None,
     ) -> BaseLLMClient:
-        """Create a lightweight LLM client for the sub-agent.
-
-        Respects the session provider instead of always building an
-        AnthropicClient.  When *session_client* is provided its provider kind
-        is reused so OpenAI/Groq/etc. delegations build the correct client type.
-
-        Args:
-            model: The model identifier.
-            session_client: The parent session's LLM client.  Used to detect
-                the provider kind so the sub-agent stays on the same provider.
-
-        Returns:
-            A configured :class:`~hachi.core.llm.BaseLLMClient` instance.
-        """
-        from hachi.core.llm import OpenAICompatibleClient, create_llm_client
-
-        # Detect provider kind from the injected session client.
-        if session_client is not None and isinstance(session_client, OpenAICompatibleClient):
-            # OpenAI-compatible session: build a matching client.
-            provider_config: dict[str, Any] = {
-                "kind": "openai-compatible",
-                "model": model,
-                "base_url": session_client.base_url,
-                "api_key_env": None,
-            }
-            # Pass the already-resolved API key directly so we don't need env vars.
-            if session_client.api_key:
-                provider_config["api_key_env"] = None
-                # create_llm_client accepts explicit api_key via api_key_ref path only;
-                # easier to build directly for the compat case.
-                return OpenAICompatibleClient(
-                    base_url=session_client.base_url,
-                    model=model,
-                    api_key=session_client.api_key,
-                    max_tokens=4096,
-                )
-            return create_llm_client(provider_config, max_tokens=4096)
-
-        # Default: Anthropic (preserves back-compat for Anthropic sessions and when
-        # session_client is None or an AnthropicClient).
-        # Only an Anthropic session's key may be reused here, never another provider's.
-        session_key = None
-        if isinstance(session_client, AnthropicClient):
-            session_key = getattr(session_client, "api_key", None)
-        return AnthropicClient(api_key=session_key, model=model, max_tokens=4096)
+        """Create a lightweight LLM client for the sub-agent matching *session_client*."""
+        return resolve_sub_agent_client(model, session_client=session_client)
 
     def run(self) -> SubAgentReport:
         """Execute the sub-agent and return a structured report.
@@ -734,6 +698,8 @@ class SubAgentRuntime:
             max_tokens_per_turn=self._max_tokens_per_turn,
             max_wall_seconds=self._timeout_seconds,
         )
+        if self._cancel_event is not None:
+            loop.attach_cancel_event(self._cancel_event, link_parent=True)
 
         # Inject the task as the initial user message
         loop.add_user_message(self._task)
@@ -743,38 +709,11 @@ class SubAgentRuntime:
             result = self._execute_with_timeout(loop, start_time)
             elapsed = time.monotonic() - start_time
             token_estimate = self._estimate_tokens_from_memory(memory)
-
-            # ExecutionLoop.run() never raises AgentException when max_iterations
-            # is exhausted (it returns a graceful [INCOMPLETE] string instead of
-            # raising), so the `except AgentException` branch below is
-            # unreachable for this case. Detect the prefix directly so an
-            # incomplete/cut-off sub-agent is never reported as SUCCESS.
-            if result.startswith(INCOMPLETE_RESULT_PREFIX):
-                logger.warning(
-                    "Sub-agent '%s' hit iteration limit after %.1fs (%d iterations)",
-                    self._role,
-                    elapsed,
-                    self._max_iterations,
-                )
-                return SubAgentReport(
-                    status=SubAgentStatus.TIMEOUT,
-                    summary=result,
-                    role=self._role,
-                    task=self._task,
-                    iterations=self._count_iterations(memory),
-                    duration_seconds=round(elapsed, 2),
-                    token_estimate=token_estimate,
-                )
-
-            logger.info(
-                "Sub-agent '%s' completed: %.1fs, ~%d tokens",
-                self._role,
-                elapsed,
-                token_estimate,
+            status = SubAgentStatus(
+                classify_sub_agent_status(result, incomplete_prefix=INCOMPLETE_RESULT_PREFIX)
             )
-
             return SubAgentReport(
-                status=SubAgentStatus.SUCCESS,
+                status=status,
                 summary=result,
                 role=self._role,
                 task=self._task,

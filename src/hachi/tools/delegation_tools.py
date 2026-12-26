@@ -25,8 +25,6 @@ Security:
 import json
 import logging
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
-from concurrent.futures import wait as futures_wait
 from typing import Any
 
 from hachi.core.agent import (
@@ -40,6 +38,12 @@ from hachi.core.memory import Delegation, MemoryProvider
 from hachi.core.security import PermissionGate
 from hachi.jobs import Job, JobStatus
 from hachi.og_engine.parser import parse_og_file
+from hachi.tools._delegation_controls import (
+    DelegatedRuntimeSpec,
+    DelegationBudgetCaps,
+    build_delegated_runtime,
+    build_parallel_delegation_handler,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -423,6 +427,13 @@ def _make_delegate_task(
     Returns:
         A callable that accepts (role, task, context, write_targets) and returns a report string.
     """
+    cancel_box: list[Any] = [None]
+    caps = DelegationBudgetCaps(
+        max_cost_usd=max_cost_usd,
+        max_tokens=max_tokens,
+        max_cost_per_turn=max_cost_per_turn,
+        max_tokens_per_turn=max_tokens_per_turn,
+    )
 
     def delegate_task(
         role: str,
@@ -576,19 +587,20 @@ def _make_delegate_task(
                 logger.info(
                     "delegate_task: explicit model override for role=%s → model=%s", role, model
                 )
-            runtime = SubAgentRuntime(
-                role=role,
-                task=task,
-                context=context or None,
-                tool_registry=scoped_registry,
-                llm_client=sub_agent_llm,
-                model=model or None,
-                on_event=on_event,
-                cost_tracker=cost_tracker,
-                max_cost_usd=max_cost_usd,
-                max_tokens=max_tokens,
-                max_cost_per_turn=max_cost_per_turn,
-                max_tokens_per_turn=max_tokens_per_turn,
+            runtime = build_delegated_runtime(
+                SubAgentRuntime,
+                DelegatedRuntimeSpec(
+                    role=role,
+                    task=task,
+                    context=context or None,
+                    tool_registry=scoped_registry,
+                    llm_client=sub_agent_llm,
+                    model=model or None,
+                    on_event=on_event,
+                    cost_tracker=cost_tracker,
+                ),
+                cancel_box,
+                caps,
             )
             report = runtime.run()
 
@@ -641,6 +653,8 @@ def _make_delegate_task(
             if lease_manager is not None and targets:
                 lease_manager.release(role, targets)
 
+    delegate_task._hachi_delegate_task = True  # type: ignore[attr-defined]
+    delegate_task._hachi_cancel_box = cancel_box  # type: ignore[attr-defined]
     return delegate_task
 
 
@@ -661,30 +675,7 @@ def _make_delegate_parallel_tasks(
     max_cost_per_turn: float = 0.0,
     max_tokens_per_turn: int = 0,
 ) -> Callable[..., str]:
-    """Factory: creates the delegate_parallel_tasks tool handler.
-
-    Each task in the list is dispatched to a separate sub-agent thread,
-    up to :data:`_PARALLEL_MAX_WORKERS` concurrently.  All results are
-    collected before returning.
-
-    Args:
-        parent_registry: The orchestrator's full ToolRegistry.
-        gate:            The device permission gate.
-        on_event:        Optional progress callback.
-        memory:          Optional memory provider that logs delegation results.
-        job_queue:       Optional job queue.
-        sub_agent_llm:   Credential-resolved LLM client for sub-agents.
-        cost_tracker:    Shared cost tracker (thread-safe).
-        max_cost_usd:        The parent session's per-session cost cap, inherited
-                             by every spawned sub-agent (0 = unlimited).
-        max_tokens:          The parent session's per-session token cap.
-        max_cost_per_turn:   The parent session's per-turn cost cap.
-        max_tokens_per_turn: The parent session's per-turn token cap.
-
-    Returns:
-        A callable that accepts ``tasks`` and returns a JSON result string.
-    """
-    # Build a single-task dispatcher we can call from threads.
+    """Factory: creates the delegate_parallel_tasks tool handler."""
     _single = _make_delegate_task(
         parent_registry,
         gate,
@@ -698,114 +689,18 @@ def _make_delegate_parallel_tasks(
         max_cost_per_turn=max_cost_per_turn,
         max_tokens_per_turn=max_tokens_per_turn,
     )
-
-    def delegate_parallel_tasks(
-        tasks: list[dict[str, str]],
-        timeout_sec: int = _PARALLEL_DEFAULT_TIMEOUT,
-    ) -> str:
-        """Run up to 3 sub-agent tasks in parallel and return all results.
-
-        Each item in ``tasks`` must have ``role`` and ``task`` keys and may have
-        an optional ``context`` key.  Sub-agents run concurrently (max 3 at a
-        time).  Slower tasks do not block faster ones from completing.
-
-        Args:
-            tasks: List of ``{"role": "...", "task": "...", "context": "..."}``
-                   dicts, at most 10 items.
-            timeout_sec: Per-task timeout in seconds (default 300).
-
-        Returns:
-            JSON string with ``results`` list (one entry per task), each with
-            ``role``, ``task``, ``status`` ("ok" | "timeout" | "error"),
-            ``output``, and ``index``.
-        """
-        if not tasks:
-            return json.dumps({"results": [], "message": "No tasks provided."})
-
-        items = tasks[:10]  # cap at 10 to avoid runaway spawning
-
-        if on_event:
-            on_event(
-                "delegation_parallel_start",
-                {"count": len(items), "roles": [t.get("role", "?") for t in items]},
-            )
-
-        results: list[dict[str, Any]] = [{}] * len(items)
-        futures: list[Future[str]] = []
-
-        pool = ThreadPoolExecutor(
-            max_workers=min(_PARALLEL_MAX_WORKERS, len(items)),
-            thread_name_prefix="hachi-subagent",
-        )
-        try:
-            for idx, task_spec in enumerate(items):
-                role = str(task_spec.get("role", "researcher"))
-                task = str(task_spec.get("task", ""))
-                context = str(task_spec.get("context", ""))
-                fut: Future[str] = pool.submit(_single, role, task, context)
-                # Attach metadata to retrieve later
-                fut._hachi_idx = idx  # type: ignore[attr-defined]
-                fut._hachi_role = role  # type: ignore[attr-defined]
-                fut._hachi_task = task  # type: ignore[attr-defined]
-                futures.append(fut)
-
-            done, timed_out = futures_wait(futures, timeout=timeout_sec)
-        finally:
-            # Never wait for timed-out worker threads; otherwise timeout_sec is defeated.
-            pool.shutdown(wait=False, cancel_futures=True)
-
-        for fut in futures:
-            idx = fut._hachi_idx  # type: ignore[attr-defined]
-            role = fut._hachi_role  # type: ignore[attr-defined]
-            task = fut._hachi_task  # type: ignore[attr-defined]
-            if fut in done:
-                exc = fut.exception()
-                if exc is not None:
-                    results[idx] = {
-                        "index": idx,
-                        "role": role,
-                        "task": task[:100],
-                        "status": "error",
-                        "output": f"Sub-agent error: {exc}",
-                    }
-                else:
-                    results[idx] = {
-                        "index": idx,
-                        "role": role,
-                        "task": task[:100],
-                        "status": "ok",
-                        "output": fut.result(),
-                    }
-            else:
-                # Timed out: cancel the future (best-effort)
-                fut.cancel()
-                results[idx] = {
-                    "index": idx,
-                    "role": role,
-                    "task": task[:100],
-                    "status": "timeout",
-                    "output": (
-                        f"Sub-agent did not complete within {timeout_sec}s. "
-                        "Consider breaking the task into smaller steps."
-                    ),
-                }
-
-        ok_count = sum(1 for r in results if r.get("status") == "ok")
-        if on_event:
-            on_event(
-                "delegation_parallel_complete",
-                {"total": len(items), "ok": ok_count},
-            )
-
-        return json.dumps(
-            {
-                "results": results,
-                "summary": f"{ok_count}/{len(items)} tasks completed successfully.",
-            },
-            indent=2,
-        )
-
-    return delegate_parallel_tasks
+    return build_parallel_delegation_handler(
+        _single,
+        on_event=on_event,
+        cost_tracker=cost_tracker,
+        caps=DelegationBudgetCaps(
+            max_cost_usd=max_cost_usd,
+            max_tokens=max_tokens,
+            max_cost_per_turn=max_cost_per_turn,
+            max_tokens_per_turn=max_tokens_per_turn,
+        ),
+        cancel_box=getattr(_single, "_hachi_cancel_box", None),
+    )
 
 
 # prose: off
@@ -1015,38 +910,35 @@ def register_delegation_tools(
         max_cost_per_turn:   The orchestrator session's per-turn cost cap.
         max_tokens_per_turn: The orchestrator session's per-turn token cap.
     """
-    registry.register(
-        DELEGATE_TASK_SCHEMA,
-        _make_delegate_task(
-            registry,
-            gate,
-            on_event,
-            memory,
-            job_queue,
-            sub_agent_llm,
-            cost_tracker,
-            skill_engine=skill_engine,
-            lease_manager=lease_manager,
-            max_cost_usd=max_cost_usd,
-            max_tokens=max_tokens,
-            max_cost_per_turn=max_cost_per_turn,
-            max_tokens_per_turn=max_tokens_per_turn,
-        ),
+    single_handler = _make_delegate_task(
+        registry,
+        gate,
+        on_event,
+        memory,
+        job_queue,
+        sub_agent_llm,
+        cost_tracker,
+        skill_engine=skill_engine,
+        lease_manager=lease_manager,
+        max_cost_usd=max_cost_usd,
+        max_tokens=max_tokens,
+        max_cost_per_turn=max_cost_per_turn,
+        max_tokens_per_turn=max_tokens_per_turn,
     )
+    registry.register(DELEGATE_TASK_SCHEMA, single_handler)
     registry.register(
         DELEGATE_PARALLEL_TASKS_SCHEMA,
-        _make_delegate_parallel_tasks(
-            registry,
-            gate,
-            on_event,
-            memory,
-            job_queue,
-            sub_agent_llm,
-            cost_tracker,
-            max_cost_usd=max_cost_usd,
-            max_tokens=max_tokens,
-            max_cost_per_turn=max_cost_per_turn,
-            max_tokens_per_turn=max_tokens_per_turn,
+        build_parallel_delegation_handler(
+            single_handler,
+            on_event=on_event,
+            cost_tracker=cost_tracker,
+            caps=DelegationBudgetCaps(
+                max_cost_usd=max_cost_usd,
+                max_tokens=max_tokens,
+                max_cost_per_turn=max_cost_per_turn,
+                max_tokens_per_turn=max_tokens_per_turn,
+            ),
+            cancel_box=getattr(single_handler, "_hachi_cancel_box", None),
         ),
     )
     registry.register(

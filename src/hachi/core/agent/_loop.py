@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from hachi.core.agent import _safety_guards, _schema_validation
+from hachi.core.agent import _cancellation, _safety_guards, _schema_validation
 from hachi.core.agent._tool_results import ToolResultBlocks
 from hachi.core.agent._turn_context import TurnContext
 from hachi.core.events import (
@@ -509,6 +509,12 @@ class ExecutionLoop:
         """Attach an ``AskBeforePolicy`` and ``ActionApprover`` to this loop."""
         self._ask_before_guard = _safety_guards.AskBeforeGuard(policy, approver)  # type: ignore[arg-type]
 
+    def attach_cancel_event(
+        self, cancel_event: _cancellation.CancelToken, *, link_parent: bool = False
+    ) -> None:
+        """Bind a shared or parent-linked cancellation event to this loop (BB-371)."""
+        self._cancel_event = _cancellation.bind_cancel_event(cancel_event, link_parent=link_parent)
+
     def _execute_single_tool(
         self,
         tool_call: ToolCall,
@@ -706,22 +712,24 @@ class ExecutionLoop:
             chunks_yielded = 0
             streamed_parts: list[str] = []
             try:
-                gen = self._turn_client.generate_stream(**kwargs)
-                while True:
-                    try:
-                        chunk = next(gen)
-                    except StopIteration as si:
-                        return si.value
-                    chunks_yielded += 1
-                    streamed_parts.append(chunk)
-                    on_delta(chunk)
-                    # Cooperative mid-stream cancel: check after each chunk so an
-                    # in-flight generation stops as soon as the next chunk arrives.
-                    if self._cancel_event.is_set():
-                        raise _StreamCancelled("".join(streamed_parts))
-                    # Wall-clock deadline check inside the stream loop.
-                    if self._wall_deadline is not None and time.monotonic() >= self._wall_deadline:
-                        raise _StreamTimedOut("".join(streamed_parts))
+                with _cancellation.closing_stream(
+                    self._turn_client.generate_stream(**kwargs)
+                ) as gen:
+                    while True:
+                        try:
+                            chunk = next(gen)
+                        except StopIteration as si:
+                            return si.value
+                        chunks_yielded += 1
+                        streamed_parts.append(chunk)
+                        on_delta(chunk)
+                        if self._cancel_event.is_set():
+                            raise _StreamCancelled("".join(streamed_parts))
+                        if (
+                            self._wall_deadline is not None
+                            and time.monotonic() >= self._wall_deadline
+                        ):
+                            raise _StreamTimedOut("".join(streamed_parts))
             except (_StreamCancelled, _StreamTimedOut):
                 raise  # propagate to run() without retry
             except Exception as exc:

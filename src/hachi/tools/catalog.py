@@ -7,6 +7,9 @@ keeping the table apart means importing the SDK doesn't load every tool module.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from hachi.tools._delegation_controls import attach_delegation_cancel_event
 from hachi.tools.browser_tools import register_browser_tools
 from hachi.tools.config_tools import register_config_tools
 from hachi.tools.delegation_tools import register_delegation_tools
@@ -25,6 +28,33 @@ from hachi.tools.search_tools import register_search_if_available
 from hachi.tools.vision_tools import register_vision_tools
 from hachi.tools.voice_tools import register_voice_tools
 from hachi.tools.workflow_tools import register_workflow_tools
+
+if TYPE_CHECKING:
+    from hachi.tools.registration import BootDeps
+
+
+def _register_delegation_spec(d: BootDeps) -> None:
+    """Register delegation tools and bind the parent turn cancel_event if present."""
+    register_delegation_tools(
+        d.tool_registry,
+        d.gate,
+        d.relay_event,
+        d.memory_provider,
+        job_queue=d.job_queue,
+        sub_agent_llm=d.sub_agent_llm,
+        cost_tracker=d.cost_tracker,
+        skill_engine=d.skill_engine,
+        lease_manager=d.lease_manager,
+        # Sub-agents inherit the parent session's configured budget caps
+        # by default so a delegated task can never silently outspend them.
+        max_cost_usd=d.max_session_cost_usd,
+        max_tokens=d.max_session_tokens,
+        max_cost_per_turn=d.max_turn_cost_usd,
+        max_tokens_per_turn=d.max_turn_tokens,
+    )
+    if d.cancel_event is not None:
+        attach_delegation_cancel_event(d.tool_registry, d.cancel_event)
+
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
@@ -160,22 +190,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         # engine view, preventing sub-agents from reading scope=orchestrator nodes.
         name="delegation",
         last=True,
-        register_fn=lambda d: register_delegation_tools(
-            d.tool_registry,
-            d.gate,
-            d.relay_event,
-            d.memory_provider,
-            job_queue=d.job_queue,
-            sub_agent_llm=d.sub_agent_llm,
-            cost_tracker=d.cost_tracker,
-            skill_engine=d.skill_engine,
-            lease_manager=d.lease_manager,
-            # Sub-agents inherit the parent session's configured budget caps
-            # by default so a delegated task can never silently outspend them.
-            max_cost_usd=d.max_session_cost_usd,
-            max_tokens=d.max_session_tokens,
-            max_cost_per_turn=d.max_turn_cost_usd,
-            max_tokens_per_turn=d.max_turn_tokens,
-        ),
+        register_fn=_register_delegation_spec,
     ),
 )
