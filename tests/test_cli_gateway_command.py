@@ -568,7 +568,8 @@ def test_run_repl_skips_gateway_bootstrap(monkeypatch) -> None:
         "gateway_started": False,
     }
 
-    def _fake_run_repl() -> None:
+    def _fake_run_repl(*, resume_session_id: str | None = None) -> None:
+        assert resume_session_id is None
         state["run_repl_called"] = True
 
     def _fake_start_gateway_server(
@@ -591,6 +592,63 @@ def test_run_repl_skips_gateway_bootstrap(monkeypatch) -> None:
     assert result.exit_code == 0
     assert state["run_repl_called"] is True
     assert state["gateway_started"] is False
+
+
+@pytest.mark.parametrize(
+    ("options", "prompt_answers"),
+    [
+        (["--continue"], ["exit"]),
+        (["--resume"], ["1", "exit"]),
+    ],
+)
+def test_run_repl_resumes_the_selected_session(monkeypatch, options, prompt_answers) -> None:
+    booted_session_ids: list[str | None] = []
+    answers = iter(prompt_answers)
+
+    class FakeSessionStore:
+        def get_latest_session_id(self) -> str:
+            return "saved-session"
+
+        def get_recent_sessions(self, limit: int = 10) -> list[dict[str, object]]:
+            assert limit == 10
+            return [
+                {
+                    "id": "saved-session",
+                    "started_at": "2026-12-26T11:00:00",
+                    "total_turns": 1,
+                    "model": "test-model",
+                    "title": "Biscuit",
+                }
+            ]
+
+        def shutdown(self) -> None:
+            pass
+
+    class FakeAgent:
+        skill_engine = SimpleNamespace(node_count=0)
+        permission_gate = SimpleNamespace(summary="test permissions")
+
+        def shutdown(self) -> None:
+            pass
+
+    def _boot(*, on_event=None, resume_session_id: str | None = None) -> FakeAgent:
+        del on_event
+        booted_session_ids.append(resume_session_id)
+        return FakeAgent()
+
+    monkeypatch.setattr("hachi.cli.launch.SessionStore", FakeSessionStore)
+    monkeypatch.setattr("hachi.cli.launch.Prompt.ask", lambda *_args, **_kwargs: next(answers))
+    monkeypatch.setattr("hachi.cli.launch.boot_agent", _boot)
+    monkeypatch.setattr("hachi.cli.launch.ensure_workspace", lambda: None)
+    monkeypatch.setattr("hachi.cli.launch._run_first_launch_setup", lambda: None)
+    monkeypatch.setattr("hachi.cli.launch._apply_quick_setup_if_needed", lambda: None)
+    monkeypatch.setattr("hachi.cli.launch._pre_flight_check", lambda: True)
+    monkeypatch.setattr("hachi.cli.launch.ensure_device_permissions", lambda _console: None)
+
+    result = runner.invoke(app, ["run", "--repl", *options])
+
+    assert result.exit_code == 0, result.output
+    assert booted_session_ids == ["saved-session"]
 
 
 def test_apply_quick_setup_runs_only_when_needed(monkeypatch) -> None:

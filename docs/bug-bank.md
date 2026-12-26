@@ -3815,6 +3815,13 @@ for (const logo of logos) {
 - Avoid: don't use `RUSAGE_SELF.ru_maxrss` in a forked Linux subprocess to measure that child's own peak RSS (use `/proc/self/status` `VmHWM`), and bound `pytest-xdist` workers with `--maxprocesses=6` instead of unbounded `-n auto`.
 - Locked by: `tests/integration/test_command_containment.py` (`test_runaway_output_does_not_exhaust_parent_memory`).
 
+### BB-369: The Rich REPL ignored resume and continue flags
+
+- Symptom: `hachi run --repl --continue` and `--resume` opened a fresh conversation without prior context.
+- Root cause: the REPL branch returned before resolving the requested session, and `_run_repl` booted without a resume id.
+- Avoid: resolve `--continue` and `--resume` before choosing the REPL or TUI, then pass the selected id to `boot_agent`.
+- Locked by: `tests/test_cli_gateway_command.py::test_run_repl_resumes_the_selected_session`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

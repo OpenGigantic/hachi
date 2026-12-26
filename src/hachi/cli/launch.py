@@ -116,7 +116,7 @@ def _render_event(event_type: str, data: dict[str, Any]) -> None:
         )
 
 
-def _run_repl() -> None:
+def _run_repl(resume_session_id: str | None = None) -> None:
     """Start the compatibility Rich REPL agent session."""
     ensure_workspace()
     _apply_quick_setup_if_needed()
@@ -127,7 +127,9 @@ def _run_repl() -> None:
     console.print("[dim]Booting Hachi...[/dim]")
 
     try:
-        agent: AgentSession = boot_agent(on_event=_render_event)
+        agent: AgentSession = boot_agent(
+            on_event=_render_event, resume_session_id=resume_session_id
+        )
     except Exception as e:
         console.print(f"\n[bold red]Failed to boot agent:[/] {e}")
         console.print(
@@ -176,7 +178,7 @@ def _run_repl() -> None:
 
 
 def _resolve_resume_target(*, resume: bool, continue_latest: bool) -> str | None:
-    """Resolve which prior session (if any) to resume into the new TUI session.
+    """Resolve which prior session (if any) to resume into the new assistant session.
 
     ``--continue`` picks the most recent session non-interactively; ``--resume``
     prints a numbered list and asks the operator to choose. Returns the chosen
@@ -243,14 +245,10 @@ def _launch_assistant(
         raise typer.Exit(1)
     ensure_device_permissions(console)
 
-    if repl:
-        _run_repl()
-        return
-
     resume_id = _resolve_resume_target(resume=resume, continue_latest=continue_latest)
-    if (resume or continue_latest) and not resume_id:
-        # _resolve_resume_target already printed an appropriate message.
-        pass
+    if repl:
+        _run_repl(resume_session_id=resume_id)
+        return
 
     _launch_cockpit(resume_session_id=resume_id)
 
