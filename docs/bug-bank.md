@@ -8097,8 +8097,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   Only one without a single line is an empty reply.
 - Avoid: Don't leave the emptiest case out of a check.
 - Locked by: `test_a_stream_that_ends_after_its_comments_was_broken_off`.
-- Avoid: Canceling something has to stop its work, not only its record.
-- Locked by: `test_canceling_a_task_stops_its_turn`, `test_canceling_a_task_that_waits_leaves_the_answer_in_progress`, and `work.test.ts`.
 
 ### BB-758: The web UI said that a saved change of the permissions wasn't saved
 
@@ -11337,3 +11335,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Python uses the SQLite of the system on Linux.
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
+
+### BB-1087: A test failed because an earlier one had left its agent loop open
+
+- Symptom: `tests/integration/test_failed_model_calls.py` failed now and then in full runs.
+  The output said "A tool is still running", although the test used no tool.
+- Root cause: `hachi run` looks for tool threads in its process when it ends.
+  In the test suite, many tests share one process, and 28 test files never closed their agent loops, so idle tool threads were left.
+- Fix: A fixture for all tests closes each agent loop that a test leaves open.
+- Avoid: When code looks at the whole process, reset that state after each test in `tests/conftest.py`, not in single tests.
+- Locked by: `tests/unit/test_leftover_loops.py`.

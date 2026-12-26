@@ -612,6 +612,7 @@ tests/unit/core/test_memory_fact_extraction.py,Memory & Context
 tests/unit/gateway/test_mcp_boot.py,Tools & Integrations
 tests/unit/gateway/test_openai_messages.py,API & Gateway
 tests/unit/test_network_guard.py,QA Infrastructure
+tests/unit/test_leftover_loops.py,QA Infrastructure
 tests/unit/tools/test_attachment_permissions.py,Security & Trust
 tests/unit/tools/test_command_folder.py,Security & Trust
 tests/unit/tools/test_copying_and_moving.py,Files & Workspace
