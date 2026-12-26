@@ -15,12 +15,14 @@ import stat
 import sys
 import unicodedata
 import uuid
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hachi.core.security import run_contained
 from hachi.core.storage import FileBusyError, hold_files
+from hachi.tools._moved_sources import note_source, remove_source
 from hachi.tools._native_commands import (
     NativeCommandError,
     find_entry,
@@ -30,9 +32,9 @@ from hachi.tools._native_commands import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
-_MOVES = frozenset({"mv", "move"})
+MOVES = frozenset({"mv", "move"})
 _MOST_SECONDS = 3_600
 
 
@@ -43,7 +45,7 @@ class Transfer:
     Attributes:
         source: What is copied or moved.
         destination: The path that it gets.
-        may_replace: Whether something at that path was seen, and may go.
+        may_replace: Whether something else at that path was seen, and may go.
     """
 
     source: Path
@@ -67,17 +69,20 @@ def plan_transfers(program: str, words: Sequence[str], folder: Path) -> list[Tra
     if len(call.operands) < 2:
         raise NativeCommandError(f"{program} requires source and destination arguments.")
     *names, goal = call.operands
-    is_move = program in _MOVES
+    is_move = program in MOVES
     sources = [_find_source(name, folder, is_move=is_move) for name in names]
     target = new_entry(goal, folder)
     if is_move and len(sources) == 1 and _is_new_spelling(sources[0], target):
-        return [Transfer(sources[0], target, may_replace=True)]
+        return [Transfer(sources[0], target)]
+    needs_folder = goal.endswith(("/", "\\"))
+    # As with the real `mv`, a folder can get a name that is written with a slash at its end.
+    is_folder_move = is_move and sources[0].is_dir() and not sources[0].is_symlink()
     if target.is_dir():
         unnamed = next((name for name in names if names_no_entry(name)), None)
         if unnamed is not None:
             raise NativeCommandError(f"'{unnamed}' has no name in '{target}'. Name the files.")
         pairs = [(source, target.resolve() / source.name) for source in sources]
-    elif len(sources) > 1 or goal.endswith(("/", "\\")) or names_no_entry(goal):
+    elif len(sources) > 1 or names_no_entry(goal) or (needs_folder and not is_folder_move):
         raise NativeCommandError(f"'{target}' isn't a folder.")
     else:
         pairs = [(sources[0], target)]
@@ -94,22 +99,47 @@ def copy_or_move(program: str, words: Sequence[str], folder: Path) -> str:
     Raises:
         NativeCommandError: If nothing or not everything was copied or moved.
     """
-    is_move = program in _MOVES
+    return carry_out(plan_transfers(program, words, folder), is_move=program in MOVES)
+
+
+def carry_out(transfers: Sequence[Transfer], *, is_move: bool) -> str:
+    """Copy or move files as planned, and return what the command would print.
+
+    Raises:
+        NativeCommandError: If nothing or not everything was copied or moved. The message says
+            what was done.
+    """
     done: list[str] = []
-    for transfer in plan_transfers(program, words, folder):
+    for transfer in transfers:
         try:
-            transfer.destination.parent.mkdir(parents=True, exist_ok=True)
             with hold_files(transfer.source, transfer.destination):
                 if is_move:
-                    _move(transfer)
-                else:
-                    _copy(transfer, follow=True)
+                    _check_folders(transfer)
+                with _new_folders(transfer.destination):
+                    if is_move:
+                        _move(transfer)
+                    else:
+                        _copy(transfer, follow=True)
         except (OSError, NativeCommandError, FileBusyError) as exc:
             before = f" Done before that:\n{chr(10).join(done)}" if done else ""
             raise NativeCommandError(f"{_explain(exc)}{before}") from exc
         verb = "Moved" if is_move else "Copied"
         done.append(f"{verb} '{transfer.source}' → '{transfer.destination}'")
     return "--- STDOUT ---\n" + "\n".join(done) + "\n\nExit Code: 0"
+
+
+@contextmanager
+def _new_folders(path: Path) -> Iterator[None]:
+    """Create the missing folders above *path*, and remove them again if nothing gets there."""
+    missing = [folder for folder in path.parents if not os.path.lexists(folder)]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        yield
+    finally:
+        if not os.path.lexists(path):
+            with suppress(OSError):  # Another program can already keep something there.
+                for folder in missing:
+                    folder.rmdir()
 
 
 def _explain(exc: Exception) -> str:
@@ -197,12 +227,23 @@ def _check_replacing(source: Path, destination: Path, *, may_replace: bool) -> N
 
 def _rename(current: Path, transfer: Transfer) -> None:
     """Give *current* the name in *transfer*, unless something new has taken it."""
-    if not transfer.may_replace and os.path.lexists(transfer.destination):
+    is_free = transfer.may_replace or not os.path.lexists(transfer.destination)
+    if not is_free and not _is_new_spelling(transfer.source, transfer.destination):
         raise NativeCommandError(
             f"'{transfer.destination}' was created by another program in the meantime, so "
             f"'{transfer.source}' was left as it is."
         )
     current.replace(transfer.destination)
+
+
+def _check_folders(transfer: Transfer) -> None:
+    """Refuse a move if one of its folders became a link after the plan, and leads elsewhere."""
+    for folder in (transfer.source.parent, transfer.destination.parent):
+        if folder.resolve() != folder:
+            raise NativeCommandError(
+                f"'{folder}' became a link in the meantime, so '{transfer.source}' was left as "
+                "it is."
+            )
 
 
 def _move(transfer: Transfer) -> None:
@@ -212,14 +253,9 @@ def _move(transfer: Transfer) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
+    note = note_source(transfer.source)
     _copy(transfer, follow=False)
-    try:
-        remove_entry(transfer.source)
-    except OSError as exc:
-        raise NativeCommandError(
-            f"There is a complete copy at '{transfer.destination}', but '{transfer.source}' "
-            f"could only be removed in part or not at all: {exc}."
-        ) from exc
+    remove_source(note, transfer.destination)
 
 
 def _copy(transfer: Transfer, *, follow: bool) -> None:

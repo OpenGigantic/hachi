@@ -3056,6 +3056,41 @@ Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
 
+## A move that replaces nothing is not a deletion (2026-12-26)
+
+Found.
+The path check of `mv` asked for the right to delete the source, and `allow_delete` is off in the `guided` tier.
+So `hachi run` refused to rename or sort files, and the web chat asked about each move.
+`cp` in the same folders ran without a question.
+
+Decided.
+A move doesn't count as deleting if both places are in folders that the user allowed for writing and nothing gets replaced.
+This holds for `allow_delete` and for the `delete_files` switch, and in every tier that may write.
+Only a single `mv` or `move` that Hachi carries out itself can qualify, because its effect is known before it runs.
+Scripts, chains of commands, and other programs count as before.
+For `allow_delete`, a move that replaces something, starts or ends outside the allowed folders, ends in the trash, or takes an allowed folder away still counts as deleting.
+So does one that touches the data of a Git repository.
+The `delete_files` switch doesn't know the effect of these moves, and reads the text of the command.
+So it asks about a move that names the trash, but not about a link with another name that leads there.
+It doesn't ask about a move that replaces a file with `-f` either, because the switch doesn't cover overwriting a file.
+In the `unrestricted` tier, where deleting is allowed, both run without a question.
+
+A link that moves counts as deleting if it points out of the folders, from where it is or from its new place, because a relative link leads somewhere else from another folder.
+Links inside a folder that moves aren't looked at, so one of them can point out of the folders afterwards.
+Hachi checks each path when it is used, and follows the links in it, so the file tools refuse what is behind such a link.
+A folder also stays in its place if a rule leads through a link in it.
+The next session reads the rules again, and the name of a blocked folder would then lead nowhere, so that the folder would be open.
+
+A folder that a person opened for one session doesn't count as allowed here.
+A blocked folder stays closed.
+
+`plan_plain_moves` in `src/hachi/tools/_plain_moves.py` plans the move once, and the plan is what is judged and what is then carried out.
+`stays_in_folders` in `src/hachi/core/security/_moved_files.py` judges the places, because only the permission gate knows the rules.
+
+Why.
+The maintainer chose it: a file that moves within these folders is still there and can go back, and a question about each one stops exactly the work that people want to hand over.
+A second look at the command's text could disagree with what then happens, as BB-488 and BB-489 showed.
+
 ## Undo file changes per conversation (2026-12-26)
 
 Found.

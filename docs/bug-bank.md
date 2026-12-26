@@ -11338,6 +11338,91 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1140: A move into the trash passed the switch for deleting
+
+- Symptom: With "Before deleting files" on in the unrestricted tier, `mv a ~/.Trash/` asked first, and `mv a .Trash`, `move a ~/.Trash/`, and `mv a ~/.trash/` ran without a question.
+  The trash of a Linux desktop wasn't known at all.
+- Root cause: The pattern matched only `mv`, only this capitalization, and only a path with a slash before `.Trash`.
+- Fix: `_DELETES` in `src/hachi/core/security/_command_effects.py` matches both commands, any capitalization, a relative path, and `.local/share/Trash`.
+- Avoid: When a rule names a command, include its other name, and test a path as people write it from inside its folder.
+- Locked by: `test_a_command_that_deletes_is_recognized` in `tests/unit/core/security/test_ask_before.py`.
+
+### BB-1141: Moving a script counted as running it
+
+- Symptom: `mv ./clean.sh tools/` was refused with "It deletes files (`rm`)", because the script holds an `rm`.
+- Root cause: The switches look into every file that a command names with `./`, as if the command ran it.
+- Fix: A move that deletes nothing is known from its plan, so no switch reads the files that it moves.
+  Other commands that only name a script, such as `cat ./clean.sh` and `cp ./clean.sh b.sh`, still ask.
+- Avoid: Don't guess from its text what a command does if Hachi carries it out itself.
+- Locked by: `test_a_script_that_moves_is_not_a_script_that_runs` in `tests/unit/tools/test_plain_moves.py`.
+
+### BB-1142: A move that could not work was refused for deleting
+
+- Symptom: `mv a.txt b.txt` with an existing `b.txt` was answered with "Delete operations are disabled", or a person approved it and then read "already exists".
+  Hachi never replaces a file without `-f`, so the command could only fail.
+- Root cause: The permission check ran before the plan, and ignored a plan that failed.
+- Fix: If all places are in the allowed folders, the reason comes first and nobody is asked.
+  For other places the refusal stays as it was, so it doesn't tell what is there.
+  The places are judged for the name that the file gets, so `mv trash papers` renames a folder and isn't a move to `papers/trash`.
+- Avoid: Ask a person last, as in BB-483.
+  A check that comes before the plan has to look at the same places as the plan.
+- Locked by: `test_a_move_that_cannot_work_says_why_and_asks_nobody`, `test_a_refusal_does_not_tell_what_is_in_a_closed_folder`, and `test_an_ordinary_folder_that_is_called_trash_can_get_another_name` in `tests/unit/tools/test_plain_moves.py`.
+
+### BB-1143: A large file could not get another spelling of its name
+
+- Symptom: On a Mac, `mv holiday.mov Holiday.mov` was refused with "exceeds max_file_size_mb" for a file over the limit, although `mv holiday.mov film.mov` worked where deleting was allowed.
+- Root cause: The new name already led to the file itself, so the check took the move for writing to a file of that size.
+- Fix: A move that deletes nothing needs the right to write in both folders, and the size of the file doesn't matter.
+- Avoid: The size limit is for text that Hachi reads or writes, not for files that only change their place.
+- Locked by: `test_a_large_file_can_get_another_name` in `tests/unit/tools/test_plain_moves.py`, on a disk that ignores upper and lower case.
+
+### BB-1144: A move to another disk deleted what other programs saved meanwhile
+
+- Symptom: `mv dl <another disk>/` with 3,000 files lost up to 129 of the 400 files that another program saved into `dl` during the move.
+  A single file that was saved during the copy lost its new text, and the answer was "Moved".
+  Sometimes the answer was "There is a complete copy", which was wrong.
+- Root cause: A rename doesn't work between disks, so `_move` copied the source and then removed whatever was at its path.
+  That was no longer what it had copied.
+- Fix: `note_source` in `src/hachi/tools/_moved_sources.py` notes each file, link, and folder before the copy.
+  `remove_source` then removes only what is in the copy and still has the same inode, size, and times, and the folders that are empty after that.
+  Some disks keep times only to a second or two, so a file that is younger than that is also compared with its copy.
+  So is a file with several names, because removing one of them changes the time of the others.
+  If something stays, the answer is an error that names it and says where the rest is.
+- Avoid: Between a copy and the removal of its source, other programs go on working.
+  Remove what you copied, not what is there.
+- Locked by: `tests/unit/tools/test_moves_to_another_disk.py`.
+
+### BB-1147: A move looked only at where links led before it
+
+- Symptom: `mv sub/l l` ran without a question for a link to `../.keys`, which led to the blocked `~/.keys` from its new place.
+  `mv cfg cfg2` ran without a question while `blocked_paths` named `cfg/private`, a link to `vault`.
+  The next session found no `cfg/private`, and could read `vault`.
+- Root cause: `stays_in_folders` followed each link from its old place only.
+  The gate keeps only the place where the name of a rule ends, so nothing showed that the name led through `cfg`.
+- Fix: `stays_in_folders` also follows a link from its new place.
+  `FilesystemRules` keeps the names of the rules too, and a folder counts as deleted if one of them leads through a link in it.
+- Avoid: What a link or a name means depends on the places around it, so judge a move by the state after it, also for the next start.
+- Locked by: `test_a_link_is_judged_by_where_it_points_from_its_new_place` and `test_a_folder_stays_if_a_rule_leads_through_a_link_in_it` in `tests/unit/tools/test_plain_moves.py`.
+
+### BB-1148: A move that failed left new folders behind
+
+- Symptom: `mv a.txt 2026/may/<a name that is too long>` failed, and the empty folders `2026/may` stayed.
+  If `sub` became a link in the moment before `mv a.txt sub/2026/a.txt`, the move was refused, but the folder `2026` was already in the place that the link led to.
+- Root cause: `carry_out` made the folders before it looked at the links and before it moved anything, and nothing took them back.
+- Fix: `carry_out` looks at the links first, and `_new_folders` removes the folders that it made if nothing got there.
+- Avoid: Creating a folder is a change too, so check everything before it, and take it back when the rest fails.
+- Locked by: `test_a_move_that_fails_leaves_no_new_folder` and `test_no_folder_is_made_behind_a_link_that_appears_after_the_check` in `tests/unit/tools/test_plain_moves.py`.
+
+### BB-1149: A folder could not get a new name that ends with a slash
+
+- Symptom: `mv photos pictures/` was refused with "isn't a folder" if there was no `pictures` yet.
+  The `mv` of macOS and Linux renames the folder.
+- Root cause: `plan_transfers` took a slash at the end as a promise that the folder exists, for every source.
+- Fix: A real folder gets the name.
+  A file, or a link to a folder, is still refused, as by the real `mv`.
+- Avoid: Try the real command before you decide what a form of it means.
+- Locked by: `test_a_move_within_the_allowed_folders_needs_nobody` and `test_only_a_real_folder_gets_a_name_with_a_slash` in `tests/unit/tools/test_plain_moves.py`.
+
 ### BB-1070: An undo in one chat took back what another chat had just done
 
 - Symptom: Chat A wrote `report.txt`.

@@ -71,7 +71,8 @@ _DELETES = _Effect(
     shell=re.compile(
         # Windows commands that are ordinary words elsewhere, so only where a command starts.
         r"(?i:(?:^|[;&|(]|/c)\s*(del|erase|rd|ri)\s+[^=\s])"
-        r"|\bmv\b[^;&|\n]{0,2000}/\.Trash\b",
+        r"|(?i:(?:\bmv|(?:^|[;&|(]|/c)[ \t]*move)\s[^;&|\n]{0,2000}"
+        r"(?:[/\s\"']\.Trash|/\.local/share/Trash)\b)",
         re.MULTILINE,
     ),
     code=re.compile(

@@ -299,6 +299,13 @@ Until 1.0, a minor version can include breaking changes.
   Before, the other one could do it, so the chat didn't know about it, or `hachi run --repl` could make the wake have no effect.
 - A task that waits for a time goes on by itself at that time while `hachi serve`, the web app, or the terminal app is open, and otherwise at their next start.
   Before, it waited until you woke it.
+- `hachi run`, schedules, and chats move and rename files in the allowed folders without approval, if nothing gets replaced.
+  Before, each move counted as deleting.
+  A move into the trash, out of the allowed folders, or over another file still does.
+- A move to another disk deletes only what it has copied, and names what stays.
+  Before, a file that another program saved into the folder during the move was deleted with it.
+- `mv photos pictures/` renames the folder if there is no `pictures` yet, as in a terminal.
+- A move or a copy that fails no longer leaves new empty folders behind.
 - An undo in one chat no longer takes back what another chat, a schedule, or an older version of Hachi did.
   To undo a change from version 0.4.1 or before, name the file.
 - Before an undo, Hachi names the file and says whether it restores or removes it, and then takes back exactly that change.

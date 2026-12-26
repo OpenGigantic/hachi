@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from hachi.core.storage import FileBusyError, decode_text, hold_files
-from hachi.tools._copy_or_move import copy_or_move, remove_entry
+from hachi.tools._copy_or_move import carry_out, copy_or_move, remove_entry
 from hachi.tools._native_commands import (
     NativeCall,
     NativeCommandError,
@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     import os
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    from hachi.tools._copy_or_move import Transfer
 
 _MOST_LISTED = 200
 _USUAL_PART = ("n", "10")
@@ -55,6 +57,14 @@ def run_native(program: str, words: Sequence[str], folder: Path) -> str:
     if not call.operands and program not in {"ls", "dir"}:
         raise NativeCommandError(f"{program} requires at least one name.")
     return f"--- STDOUT ---\n{_carry_out(program, call, folder)}\n\nExit Code: 0"
+
+
+def run_moves(moves: Sequence[Transfer]) -> str:
+    """Move files exactly as planned, and return the output of the command, or the error."""
+    try:
+        return carry_out(moves, is_move=True)
+    except NativeCommandError as exc:
+        return f"Error: {exc}"
 
 
 def _carry_out(program: str, call: NativeCall, folder: Path) -> str:
