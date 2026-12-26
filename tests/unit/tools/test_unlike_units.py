@@ -18,6 +18,7 @@ _WITH_A_NUMBER = "part,net,gross\nA,900 g,1 kg\nB,400,0.5 kg\n"
 _WITH_A_WORD = "part,net,gross\nA,900 g,1 kg\nB,400 g,0.5 kg\nC,TBD,2 kg\n"
 _JOBS = "job,plan,used\na,2 h,90 min\nb,1 h,75 min\n"
 _PRICES = "id,eur,usd,rate\n1,10 €,$20,0.5\n2,30 €,$5,0.5\n"
+_GOODS = "kind,net,gross\ntea,900 g,1.1 kg\nrice,1200 g,1.4 kg\nspice,80 g,0.1 kg\n"
 _MIXED = "id,mass,volume\n1,2 kg,3 l\n2,5 kg,1 l\n"
 
 
@@ -137,3 +138,30 @@ def test_other_calculations_with_two_columns_are_answered(
 def test_amounts_in_two_units_can_be_compared(ask: Ask, table: str, sql: str, rows: str) -> None:
     """BB-1115: the answer was right, but it was refused, and the advice led to a wrong one."""
     assert ask(table, sql) == rows
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "net < gross GROUP BY kind HAVING MAX(net) > '100 g'",
+        "net < gross AND TRIM(net) > '100 g'",
+        "net < gross AND kind IN (SELECT kind FROM data WHERE COALESCE(net, '') > '100 g')",
+    ],
+)
+def test_a_right_comparison_hides_no_wrong_one(ask: Ask, condition: str) -> None:
+    """BB-1127: beside net < gross, no other comparison of these columns was checked."""
+    sql = f"SELECT kind FROM data WHERE {condition}"
+
+    assert "SQLite compares amounts letter by letter behind a function" in ask(_GOODS, sql)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "net < gross GROUP BY kind HAVING MAX(to_number(net)) > 100",
+        "net < gross AND to_number(net) > 100 ORDER BY kind",
+        "net > '0.1 kg' AND to_number(gross) < 5 ORDER BY kind",
+    ],
+)
+def test_numbers_beside_a_right_comparison_are_answered(ask: Ask, condition: str) -> None:
+    assert ask(_GOODS, f"SELECT kind FROM data WHERE {condition}") == "rice / tea"

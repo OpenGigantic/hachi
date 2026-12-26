@@ -38,13 +38,15 @@ def test_kilograms_and_liters_are_compared_with_a_remark(sql: str) -> None:
         ("SELECT unit_of(amount), MAX({}) FROM data GROUP BY 1", ["kg | 10", "l | 3"]),
         ("SELECT id FROM data WHERE amount LIKE '%kg' ORDER BY {} DESC LIMIT 1", ["3"]),
         ("SELECT id FROM data WHERE unit_of(amount) = 'kg' ORDER BY {}", ["1", "3"]),
+        ("SELECT id FROM data WHERE unit_of(amount) = 'kg' AND {} > {five}", ["3"]),
+        ("SELECT id FROM data WHERE {} > {five} AND unit_of(amount) = 'kg'", ["3"]),
     ],
 )
 def test_the_letters_of_amounts_in_one_unit_are_not_compared(sql: str, rows: list[str]) -> None:
     with pytest.raises(QueryError, match=r"Use to_number\(amount\) instead of amount there"):
-        _ask(sql.format("amount"))
+        _ask(sql.format("amount", five="'5 kg'"))
 
-    assert _ask(sql.format("to_number(amount)"))[:-1] == rows
+    assert _ask(sql.format("to_number(amount)", five=5))[:-1] == rows
 
 
 @pytest.mark.parametrize(
@@ -58,6 +60,11 @@ def test_the_letters_of_amounts_in_one_unit_are_not_compared(sql: str, rows: lis
             "SELECT unit_of(amount), MAX(amount) FROM data GROUP BY 1",
             ["kg | 9 kg", "l | 3 l"],
         ),
+        (
+            _ONE_DIGIT,
+            "SELECT id FROM data WHERE amount > '5 kg' AND unit_of(amount) = 'kg'",
+            ["3"],
+        ),
     ],
 )
 def test_other_questions_about_such_a_column_get_no_remark(
@@ -66,3 +73,13 @@ def test_other_questions_about_such_a_column_get_no_remark(
     count = f"({len(rows)} row{'s' if len(rows) > 1 else ''})"
 
     assert _ask(sql, table) == [*rows, count]
+
+
+def test_the_remark_names_the_column_with_two_units() -> None:
+    """BB-1116: the first column that was sorted was named, also if the other one was wrong."""
+    table = "size,amount\n1 m,2 kg\n2 m,3 l\n5 min,10 kg\n"
+    sql = "SELECT MIN(size), MAX(amount) FROM data WHERE size LIKE '% m'"
+    *_, remark = _ask(sql, table)
+
+    assert remark.count("which can't be compared") == 1
+    assert "amount has amounts in kg and l" in remark

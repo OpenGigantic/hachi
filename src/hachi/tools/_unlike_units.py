@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from hachi.tools._compared_units import find_unlike_units
 from hachi.tools._file_table import show_name
 from hachi.tools._operands import put_around
-from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
+from hachi.tools._second_answer import IS_RANDOM, changes_the_answer
 from hachi.tools._units import convert
 
 if TYPE_CHECKING:
@@ -85,8 +85,7 @@ def _write_in_one_unit(
 
 def _changes_the_answer(db: sqlite3.Connection, sql: str, better: str) -> bool:
     try:
-        rows = show_rows(db.execute(sql)), show_rows(db.execute(better))
-        return not are_same(*rows, is_ordered="order by" in sql.lower())
+        return changes_the_answer(db, sql, better)
     except sqlite3.OperationalError as exc:
         if "interrupted" in str(exc):
             raise

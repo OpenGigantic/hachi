@@ -11452,7 +11452,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Symptom: `WHERE net < gross` with `900 g` and `1 kg` was refused with the advice to use `to_number(net)` and `to_number(gross)`, which found nothing.
   `WHERE net > '0.5 kg'` was refused in the same way.
 - Root cause: SQLite compares these amounts by their size, but the second answer used 900 and 1.
-- Fix: Values that are compared in two units of one kind are checked only by the second answer with one unit for all.
+- Fix: If a question compares values in two units of one kind, the second answer has the size of each of them in the smallest unit.
 - Avoid: Follow the advice of a refusal in its test, and check that the answer is right then.
 - Locked by: `test_amounts_in_two_units_can_be_compared` in `tests/unit/tools/test_unlike_units.py`.
 
@@ -11462,7 +11462,8 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Root cause: A column with units that can't be converted is a text (BB-892), so SQLite compares it letter by letter.
 - Fix: Such a question runs again in the order of the amounts.
   If that compares only amounts of one kind and gives another answer, the question is refused with `to_number(amount)`.
-  If it compares kilograms with liters, the answer stays and gets a remark that names `unit_of(amount)`.
+  A question that already names `unit_of(amount)` is refused in the same way, in whatever order its conditions stand.
+  If any other one compares kilograms with liters, the answer stays and gets a remark that names `unit_of(amount)`.
 - Avoid: A column that stays a text on purpose still needs a word when a question asks for its largest value.
 - Locked by: `tests/unit/tools/test_unlike_measures.py`.
 
@@ -11485,3 +11486,11 @@ The agent pays far more attention to a comment beside the function than to a doc
   `IN (1, 'TRUE')` is answered, and so is `IN (1)` if each cell says no.
 - Avoid: When a check looks for the wording of a condition, go through all operators of SQL.
 - Locked by: `tests/unit/tools/test_truth_above_zero.py`.
+
+### BB-1127: A right comparison hid a wrong one
+
+- Symptom: `WHERE net < gross GROUP BY kind HAVING MAX(net) > '100 g'` was answered letter by letter, although `MAX(net) > '100 g'` alone was refused.
+- Root cause: The second answer left out each column that was compared in two units, so nothing checked its other uses.
+- Fix: The column stays in the second answer, with sizes that can be compared (BB-1115).
+- Avoid: To keep a check from a wrong refusal, correct what it compares, and don't take the column away from it.
+- Locked by: `test_a_right_comparison_hides_no_wrong_one` in `tests/unit/tools/test_unlike_units.py`.

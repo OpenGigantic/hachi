@@ -27,7 +27,7 @@ from hachi.tools._quoted_texts import read_quoted_texts
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 
     from hachi.tools._amounts import AmountReader, Value
     from hachi.tools._column_uses import Meanings, Uses
@@ -79,13 +79,15 @@ def find_lost_values(
     sizes = [column for column in columns if column.name.lower() in uses.by_size]
     keeps_words = not sizes or any(asks_for_words(finding.sql, column.name) for column in columns)
     numbers = [*columns, *_find_texts_with_numbers(finding, uses)] if keeps_words else columns
-    copy = _Copy(numbers, finding.amounts, keeps_words=keeps_words)
+    kinds = {value.unit.kind for each in find_unlike_units(finding) for value in each.values()}
+    read = partial(_find_number, amounts=finding.amounts, kinds=kinds)
+    copy = _Copy(numbers, finding.amounts, read, keeps_words=keeps_words)
     for table in finding.tables:
         copy_table(db, other, table, copy.find_change)
     if not keeps_words and len(copy.words) > 1 and _lists_words(finding.sql, columns, meanings):
         return ""
     copy_the_rest(db, other, finding)
-    other.create_function(_READ, 1, partial(_find_number, amounts=finding.amounts))
+    other.create_function(_READ, 1, read)
     if not _compares_sizes(finding):  # Otherwise, the copy needs the size of each amount.
         other.create_function("to_number", 1, copy.to_number)
     other.create_function("to_number", 2, copy.convert)
@@ -174,14 +176,11 @@ def _find_number_columns(finding: Finding) -> list[Column]:
         ]
     meanings = find_meanings(finding, amounts)
     uses = find_uses(finding.sql, meanings)
-    # The numbers of 900 g and 1 kg can't be compared, but the amounts can.
-    unlike = {value.column for each in find_unlike_units(finding) for value in each.values()}
     return [
         column
         for column in amounts
         if (is_open or column.name.lower() in uses.read)
         and column.name.lower() not in uses.as_texts
-        and column.name not in unlike
     ]
 
 
@@ -246,6 +245,7 @@ class _Copy:
     Attributes:
         numbers: These columns.
         amounts: What reads the amounts in them.
+        read: Gives the number for a cell, or the cell if it has none.
         keeps_words: Whether their words, such as TBD, are in the copy. Otherwise, they are
             missing there.
         words: The words that were found.
@@ -260,6 +260,7 @@ class _Copy:
 
     numbers: Sequence[Column]
     amounts: AmountReader
+    read: Callable[[Value], Value]
     keeps_words: bool
     words: set[str] = field(default_factory=set)
     cells: dict[Value, str] = field(default_factory=dict)
@@ -295,7 +296,7 @@ class _Copy:
         return ("REAL", partial(self._read, has_units=has_units)) if is_number else None
 
     def _read(self, cell: Value, *, has_units: bool) -> Value:
-        number = _find_number(cell, self.amounts)
+        number = self.read(cell)
         if isinstance(number, str) and not any(map(str.isdigit, number)):
             self.words.add(number)
             return number if self.keeps_words else None
@@ -308,7 +309,7 @@ class _Copy:
     def show(self, row: tuple[Value, ...]) -> tuple[str, ...]:
         """Return a row in which ``1,200.00`` and 1200 are written in the same way."""
         missing = () if self.keeps_words else self.words
-        cells = (None if cell in missing else _find_number(cell, self.amounts) for cell in row)
+        cells = (None if cell in missing else self.read(cell) for cell in row)
         return tuple(
             f"{cell:.12g}" if isinstance(cell, (int, float)) else str(cell) for cell in cells
         )
@@ -322,9 +323,20 @@ class _Copy:
         return f"COALESCE(to_number({name}), {name}), which keeps words such as {word!r}"
 
 
-def _find_number(cell: Value, amounts: AmountReader) -> Value:
+def _find_number(cell: Value, amounts: AmountReader, kinds: Collection[str] = ()) -> Value:
+    """Return the number in a cell, or the cell if it has none.
+
+    Args:
+        cell: The cell.
+        amounts: What reads it.
+        kinds: What a question compares in several units, such as the mass in ``net < gross`` for
+            ``900 g`` and ``1 kg``. Such an amount becomes its size in the smallest unit.
+    """
     if not isinstance(cell, str):
         return cell
+    unit = amounts.find_unit_of(cell) if kinds else None
+    if unit and unit.kind in kinds and (count := amounts.find_number(cell)) is not None:
+        return float(f"{count * unit.size:.12g}")
     number = amounts.find_size(cell)
     if number is None and (whole := read_whole(cell.strip())):
         number = whole.number / 60  # Beside 1:02:45, 59:12 is mostly less than an hour.
@@ -349,3 +361,9 @@ def are_same(
             left[one] += 1
             left[two] -= 1
     return not any(left.values())
+
+
+def changes_the_answer(db: sqlite3.Connection, sql: str, better: str) -> bool:
+    """Return whether another way to write a question gives other rows, or another order of them."""
+    rows = show_rows(db.execute(sql)), show_rows(db.execute(better))
+    return not are_same(*rows, is_ordered="order by" in sql.lower())

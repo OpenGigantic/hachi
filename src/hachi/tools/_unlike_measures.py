@@ -10,14 +10,17 @@ from typing import TYPE_CHECKING
 
 from hachi.tools._column_uses import find_meanings
 from hachi.tools._file_table import show_name
-from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
-from hachi.tools._sorted_places import find_sorted_names, write_orders
+from hachi.tools._quoted_texts import read_quoted_texts
+from hachi.tools._second_answer import IS_RANDOM, changes_the_answer
+from hachi.tools._select_items import WORD, unquote
+from hachi.tools._sorted_places import find_sorted_places, write_orders
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from hachi.tools._file_table import Column
+    from hachi.tools._sorted_places import Place
     from hachi.tools._table_questions import Finding
 
 _NEEDS_NUMBERS = (
@@ -47,26 +50,47 @@ def find_sizes_by_letter(
     Raises:
         sqlite3.Error: If one of the answers takes too long.
     """
-    sql, amounts = finding.sql, finding.amounts
-    columns = [column for table in finding.used_tables for column in table.columns]
-    columns = [column for column in columns if column.mixes_measures]
-    meanings = find_meanings(finding, columns) if columns else {}
-    asked = find_sorted_names(sql, meanings)
-    if not asked or IS_RANDOM.search(sql):
+    if IS_RANDOM.search(finding.sql):
         return ""
+    columns = [column for table in finding.used_tables for column in table.columns]
+    for column in (column for column in columns if column.mixes_measures):
+        places = _find_places(finding, column)
+        if places and (mistake := _find_mistake(db, finding, column, places, limit)):
+            return mistake
+    return ""
+
+
+def _find_places(finding: Finding, column: Column) -> list[Place]:
+    """Return where a question sorts or compares a column alone, also under another name."""
+    meanings, found = find_meanings(finding, [column]), []
+    for place in find_sorted_places(finding.sql):
+        words = WORD.findall(finding.sql[slice(*place)])
+        is_a_name = len(words) == 1 or words[1:-1] == ["."]
+        if is_a_name and meanings.get(unquote(words[-1]).lower()):
+            found.append(place)
+    return found
+
+
+def _find_mistake(
+    db: sqlite3.Connection,
+    finding: Finding,
+    column: Column,
+    places: Iterable[Place],
+    limit: Callable[[], object],
+) -> str:
+    sql, amounts = finding.sql, finding.amounts
     limit()
     before, amounts.mistake = amounts.mistake, ""
-    by_letter = [*show_rows(db.execute(sql))]
-    by_size = [*show_rows(db.execute(write_orders(sql, dict.fromkeys(asked, "amount"))))]
-    compares_units, amounts.mistake = bool(amounts.mistake), before
-    name = next(iter(asked.values()))
-    column = next(column for column in columns if column.name.lower() == name)
-    if compares_units:
+    try:
+        is_wrong = changes_the_answer(db, sql, write_orders(sql, dict.fromkeys(places, "amount")))
+        compares_units = bool(amounts.mistake)
+    finally:
+        amounts.mistake = before
+    # WHERE unit_of(amount) = 'kg' leaves out the liters, also if they are compared before that.
+    if compares_units and not any(each.function == "unit_of" for each in read_quoted_texts(sql)):
         finding.remarks.append(_describe(_CANT_BE_COMPARED, column))
         return ""
-    is_ordered = "order by" in sql.lower()
-    is_same = are_same(iter(by_letter), iter(by_size), is_ordered=is_ordered)
-    return "" if is_same else _describe(_NEEDS_NUMBERS, column)
+    return _describe(_NEEDS_NUMBERS, column) if is_wrong else ""
 
 
 def _describe(text: str, column: Column) -> str:

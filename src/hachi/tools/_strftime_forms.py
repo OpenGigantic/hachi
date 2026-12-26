@@ -11,7 +11,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from hachi.tools._compared_values import find_comparisons
-from hachi.tools._second_answer import IS_RANDOM, are_same, show_rows
+from hachi.tools._second_answer import IS_RANDOM, changes_the_answer
 from hachi.tools._select_items import unquote
 from hachi.tools._written_dates import read_written_dates
 
@@ -80,8 +80,7 @@ def find_wrong_forms(
         better += f"{sql[done:start]}'{text}'"
         done = end
     limit()
-    rows = show_rows(db.execute(sql)), show_rows(db.execute(better + sql[done:]))
-    if are_same(*rows, is_ordered="order by" in sql.lower()):
+    if not changes_the_answer(db, sql, better + sql[done:]):
         return ""
     texts = {sql[start:end]: better for (start, end), (_form, better) in sorted(short.items())}
     form = min(short.items())[1][0]
