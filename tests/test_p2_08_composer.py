@@ -176,6 +176,15 @@ def test_apply_dry_run_annotates_a_question_that_saves_a_file():
     assert [bool(step.send_stub) for step in dry.steps] == [False, True]
 
 
+def test_apply_dry_run_annotates_a_new_document():
+    from hachi.core.agent._workflow_composer import WorkflowSpec, WorkflowStep, apply_dry_run
+
+    tools = ("write_word_document", "write_excel_workbook")
+    steps = [WorkflowStep(description="Write", tool=tool) for tool in tools]
+    dry = apply_dry_run(WorkflowSpec(name="x", steps=steps))
+    assert [bool(step.send_stub) for step in dry.steps] == [True, True]
+
+
 def test_apply_dry_run_does_not_annotate_read_tools():
     from hachi.core.agent._workflow_composer import WorkflowSpec, WorkflowStep, apply_dry_run
 

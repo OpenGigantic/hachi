@@ -35,7 +35,9 @@ _TOOLS_WITHOUT_OUTSIDE_TEXT = frozenset(
         "notify_user",
         "set_agent_config",
         "use_tools",
+        "write_excel_workbook",
         "write_file",
+        "write_word_document",
     }
 )
 

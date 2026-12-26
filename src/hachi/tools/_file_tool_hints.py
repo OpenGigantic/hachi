@@ -49,9 +49,9 @@ _CALCULATE = (
     "once for each file that you need."
 )
 _WRITE_DOCUMENT = (
-    "Don't look for other programs. For a new Word document or PDF, save a .html file with "
-    "write_file, which Word opens and a browser prints as a PDF. For a spreadsheet, save a .csv "
-    "file, which Excel opens. Then tell the user so. read_file reads the text of a document."
+    "Don't look for other programs. For a new Word document or Excel file, call "
+    'use_tools(group="documents"). For a PDF, save a .html file with write_file, which a browser '
+    "prints as a PDF, and tell the user so. read_file reads the text of a document."
 )
 
 

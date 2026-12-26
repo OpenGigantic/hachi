@@ -150,7 +150,9 @@ def annotate_dry_run_step(step: WorkflowStep) -> WorkflowStep:
         "create_calendar_event",
         "delete_file",
         "edit_file",
+        "write_excel_workbook",
         "write_file",
+        "write_word_document",
         "create_notion_page",
     }
     saves_a_file = step.tool == "query_file" and bool(step.args.get("save_as"))

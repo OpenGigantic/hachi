@@ -313,15 +313,15 @@ def _make_guarded_write_file(gate: Any, checkpoints: Any = None) -> Callable[...
 
 
 def find_write_refusal(
-    gate: PermissionGate | InteractivePermissionGate, target: Path
+    gate: PermissionGate | InteractivePermissionGate, target: Path, *, is_text: bool = True
 ) -> str | None:
-    """Return why no text may be written to *target*, or None if it may."""
+    """Return why *target* may not be written, also if it can't hold a text, or None if it may."""
     result = gate.check_path(str(target), "write")
     if not result.allowed:
         return f"Permission Denied: {result.reason}"
     if target.exists() and not target.is_file():
         return f"Error: '{target}' is not a regular file."
-    problem = find_format_problem(target)
+    problem = find_format_problem(target) if is_text else None
     return f"Error: {problem}" if problem else None
 
 
@@ -494,8 +494,8 @@ def _make_guarded_run_shell_script(gate: Any) -> Callable[..., str]:
 WRITE_FILE_SCHEMA = {
     "name": "write_file",
     "description": "Write string content to a local file. Will overwrite the file if it already "
-    "exists, and will create parent directories if needed. It can't make .docx, .pdf, or .xlsx "
-    "files, so write .html or .csv instead.",
+    "exists, and will create parent directories if needed. For .docx and .xlsx files, call "
+    'use_tools(group="documents"). For a PDF, write .html instead.',
     "input_schema": {
         "type": "object",
         "properties": {

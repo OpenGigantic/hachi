@@ -31,7 +31,7 @@ def _tools_in(registry: ToolRegistry, group: str) -> set[str]:
     return {schema["name"] for schema in registry.get_schemas({group})} - always
 
 
-# The queries are the ones that sarvam-105b sent.
+# The first queries are the ones that sarvam-105b sent.
 @pytest.mark.parametrize(
     ("query", "group", "tool"),
     [
@@ -42,6 +42,10 @@ def _tools_in(registry: ToolRegistry, group: str) -> set[str]:
         ("image color analyze picture", "vision", "view_image"),
         ("save skill author create", "authoring", "save_skill"),
         ("powerpoint slides", "presentations", "generate_presentation"),
+        ("a Word document", "documents", "write_word_document"),
+        ("create docx letter", "documents", "write_word_document"),
+        ("excel spreadsheet budget", "documents", "write_excel_workbook"),
+        ("xlsx", "documents", "write_excel_workbook"),
     ],
 )
 def test_a_search_names_the_tools_that_fit(

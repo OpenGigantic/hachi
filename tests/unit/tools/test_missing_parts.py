@@ -13,18 +13,21 @@ from hachi.core.config import install_command
 from hachi.core.llm import ToolCall
 from hachi.core.security import PermissionGate, generate_permissions_og
 from hachi.tools.browser_tools import register_browser_tools
+from hachi.tools.document_tools import register_document_tools
 from hachi.tools.os_tools import register_os_tools
 from hachi.tools.presentation_tools import register_presentation_tools
 
 
 @pytest.fixture
 def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ToolRegistry]:
-    for module in ("pptx", "pypdf", "openpyxl", "playwright", "playwright.sync_api"):
+    for module in ("pptx", "pypdf", "docx", "openpyxl", "playwright", "playwright.sync_api"):
         monkeypatch.setitem(sys.modules, module, None)
     rules = tmp_path / "device-permissions.og"
     rules.write_text(generate_permissions_og("guided", [str(tmp_path)]), encoding="utf-8")
     registry = ToolRegistry()
-    register_os_tools(registry, PermissionGate(rules))
+    gate = PermissionGate(rules)
+    register_os_tools(registry, gate)
+    register_document_tools(registry, gate)
     register_presentation_tools(registry)
     controller = register_browser_tools(registry)
     yield registry
@@ -52,6 +55,24 @@ def test_a_spreadsheet_without_its_part(registry: ToolRegistry, tmp_path: Path) 
 
     assert install_command("files") in result
     assert "Only the user can install it" in result
+
+
+@pytest.mark.parametrize(
+    ("tool", "content", "instead"),
+    [
+        ("write_word_document", {"content": [{"type": "paragraph", "text": "Hi"}]}, "Word opens"),
+        ("write_excel_workbook", {"sheets": [{"name": "A", "rows": [["a"]]}]}, "Excel opens"),
+    ],
+)
+def test_a_new_document_without_its_part(
+    registry: ToolRegistry, tmp_path: Path, tool: str, content: dict[str, object], instead: str
+) -> None:
+    result = _call(registry, tool, path=str(tmp_path / "a.docx"), **content)
+
+    assert install_command("files") in result
+    assert "Only the user can install it" in result
+    assert instead in result
+    assert not (tmp_path / "a.docx").exists()
 
 
 def test_a_page_without_a_browser(registry: ToolRegistry) -> None:

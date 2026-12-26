@@ -584,7 +584,7 @@ _LOCAL_TOOLS = {
         "save_skill",
     ),
     *("set_agent_config", "speak_text", "transcribe_and_summarize", "transcribe_audio"),
-    *("view_image", "write_file"),
+    *("view_image", "write_file", "write_word_document", "write_excel_workbook"),
 }
 
 
