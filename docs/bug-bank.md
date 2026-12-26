@@ -11338,6 +11338,61 @@ The agent pays far more attention to a comment beside the function than to a doc
   Don't rely on how one version writes a number.
 - Locked by: `test_a_time_equals_its_number_with_the_digits_of_each_sqlite` and `test_long_numbers_that_differ_at_their_end_stay_apart` in `tests/unit/tools/test_certain_times.py`.
 
+### BB-1030: Between two dates there were always 0 days
+
+- Symptom: `closed - opened` was 0 for January 5 and January 26, `opened + 14` was 2040, and `time(End) - time(Start)` was 8 for 8.5 hours, each without a word.
+- Root cause: SQLite calculates with the first number of a text, which is the year of a date and the hour of a time.
+- Fix: A question that calculates runs once with a function around each value beside a sign.
+  If one of the values is a date or a time, the tool refuses and gives the calculation with `julianday`, `date`, or `strftime`.
+  `2026 - born` stays, because the year is meant there.
+- Avoid: Don't guess from the wording what a calculation gets.
+  Look at the values that arrive.
+- Locked by: `tests/unit/tools/test_calculations_with_dates.py`.
+
+### BB-1031: The days between two dates in a column named end
+
+- Symptom: `start - end` was 0 for two dates, and `end - start` got the advice to sort by `start DESC`.
+  A question that joins many rows could pass the limit of 20 seconds, because the check for such calculations had no limit of its own.
+- Root cause: `end`, `offset`, `rows`, and a few others are words of the language and also allowed as names, and the reader of calculations took them for words only.
+  It also took each minus without a value in front of it for one behind `ORDER BY`.
+- Fix: Where a value has to begin, such a word is a name.
+  The advice to sort the other way is only for a term of an `ORDER BY`, and the check runs with the time limit of the others.
+- Avoid: Read a word of the language by its place, as SQLite does.
+- Locked by: `tests/unit/tools/test_calculations_with_dates.py`.
+
+
+### BB-1032: A task counted as late on the day it was due
+
+- Symptom: `WHERE done > due` found a task that was due on `2024-06-13` and done on `2024-06-13 00:00:00`, and `done = '2024-06-13'` found nothing.
+  Exports often write a day with such a midnight.
+- Root cause: To SQLite, dates are texts, and the longer one is above the one that it begins with.
+  `2024-06-13T09:30` and `2024-06-13 09:30:00` are two texts, too.
+- Fix: If a question compares dates and the file has one moment in two forms, the question runs again with an order that knows that they are the same.
+  If that changes the answer, the question is refused with `date(...)` for days and `datetime(...)` for moments.
+- Avoid: Two forms of one date in a file, or in a file and its question, are compared by what they mean.
+- Locked by: `tests/unit/tools/test_days_beside_times.py`.
+
+
+### BB-1033: No bill of 10.10 and 1.92 made 12.02
+
+- Symptom: `WHERE net + tax <> total` found nearly every bill, `to_number(stop) - to_number(start) = 8` missed most shifts of eight hours, and `COUNT(DISTINCT ...)` of their lengths counted some of them twice.
+- Root cause: A computer can't store most decimals exactly, so a calculation gives 12.020000000000001 or 7.999999999999998, and SQLite compares each digit.
+- Fix: A question that compares, counts, ranks, or cuts what it calculates runs again with six decimals at these places.
+  If that changes the answer, the question is refused, and the advice names the value to put into `ROUND(..., 6)`.
+  Numbers that are so small that the digits between the sixth and the eighth matter are left alone.
+- Avoid: Compare calculated decimals only after rounding, also in tests.
+- Locked by: `tests/unit/tools/test_tiny_errors.py`.
+
+
+### BB-1034: A tax of 20% on 100 was 2,000
+
+- Symptom: `Net * VAT` and `Net * to_number(VAT)` gave 2,000 for 100 and `20%`, and `1 - to_number(Discount)` was below zero.
+- Root cause: `to_number('20%')` is 20, as the description of the column says, and a question took it for 0.2.
+- Fix: If a percentage is a factor or stands beside a 1, and nothing divides by 100, the question runs again with a hundredth of it.
+  If that changes the answer, the question is refused, and the advice names each factor to divide.
+  A mean with percentages as in `SUM(a * b) / SUM(a)` stays as it is.
+- Avoid: A unit that changes the size of a number is checked in calculations, and not only in comparisons.
+- Locked by: `tests/unit/tools/test_percent_factors.py`.
 ### BB-1130: A signal in the moment in which Hachi began to end skipped the end
 
 - Symptom: `test_a_terminal_that_closes_ends_the_session[lines-0]` failed once in CI, because the conversation had no digest.
