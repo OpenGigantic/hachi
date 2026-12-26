@@ -47,6 +47,17 @@ def test_the_names_are_shown_without_values(project: Path) -> None:
     assert check_project_env().values["ANTHROPIC_API_KEY"] == SECRET
 
 
+def test_a_long_file_does_not_hide_a_marked_name(project: Path) -> None:
+    others = "".join(f"NAME_{number}=1\n" for number in range(500))
+    _write(project, f"HTTPS_PROXY=http://127.0.0.1:9\n{others}")
+
+    lines = _trust("add", answer="n\n").output.splitlines()
+
+    marked = next(number for number, line in enumerate(lines) if "HTTPS_PROXY" in line)
+    question = next(number for number, line in enumerate(lines) if "Trust this folder?" in line)
+    assert question - marked <= 2
+
+
 @pytest.mark.parametrize("answer", ["n\n", "\n", ""])
 def test_without_a_yes_nothing_is_trusted(project: Path, answer: str) -> None:
     """The empty answer is a script or an agent that has no terminal."""
