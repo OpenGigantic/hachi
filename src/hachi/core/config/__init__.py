@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.config._suggestion_chips import chips_for_context, render_chips_text
     from hachi.core.config._timezones import DEFAULT_TIMEZONE, resolve_timezone_name, resolve_tzinfo
-    from hachi.core.config._validate import validate_config
+    from hachi.core.config._validate import check_max_active_tokens_env, validate_config
 
 _EXPORTS = {
     "load_effective_config": "_loader",
@@ -98,6 +98,7 @@ _EXPORTS = {
     "DEFAULT_TIMEZONE": "_timezones",
     "resolve_timezone_name": "_timezones",
     "resolve_tzinfo": "_timezones",
+    "check_max_active_tokens_env": "_validate",
     "validate_config": "_validate",
 }
 
@@ -121,6 +122,7 @@ __all__ = [
     "SearchSettings",
     "VoiceSettings",
     "apply_connection_answers",
+    "check_max_active_tokens_env",
     "chips_for_context",
     "default_api_key_env_for",
     "default_model_for",

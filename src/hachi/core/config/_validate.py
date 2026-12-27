@@ -7,6 +7,7 @@ API-key check result (which is network/env-bound) and renders the report.
 
 from __future__ import annotations
 
+import re
 from typing import Any, get_args
 
 from hachi.core.config._settings import PermissionTier, ProviderKind
@@ -14,10 +15,32 @@ from hachi.core.config._settings import PermissionTier, ProviderKind
 # Derived from the settings Literals so this stays in sync with the schema.
 _VALID_KINDS = set(get_args(ProviderKind))
 _VALID_TIERS = set(get_args(PermissionTier))
+_POSITIVE_INT_RE = re.compile(r"[+]?[0-9]+")
 
 
 def _check(name: str, ok: bool, detail: str = "") -> dict[str, Any]:
     return {"name": name, "ok": bool(ok), "detail": detail}
+
+
+def check_max_active_tokens_env(raw_value: str | None) -> dict[str, Any] | None:
+    """Return a failing check dict when ``HACHI_MAX_ACTIVE_TOKENS`` is unusable.
+
+    Unset, empty, and positive whole-number overrides return ``None`` so valid
+    and default environments stay quiet.
+    """
+    if raw_value is None or raw_value == "":
+        return None
+    stripped = raw_value.strip()
+    if _POSITIVE_INT_RE.fullmatch(stripped) and int(stripped) > 0:
+        return None
+    return _check(
+        "max_active_tokens_env",
+        ok=False,
+        detail=(
+            f"HACHI_MAX_ACTIVE_TOKENS={raw_value!r} is invalid; "
+            "set a positive whole number or clear HACHI_MAX_ACTIVE_TOKENS"
+        ),
+    )
 
 
 def validate_config(
@@ -25,6 +48,7 @@ def validate_config(
     *,
     provider_key_ok: bool | None = None,
     provider_key_detail: str = "",
+    max_active_tokens_env: str | None = None,
 ) -> dict[str, Any]:
     """Run the schema/consistency checks over a resolved ``config``.
 
@@ -90,5 +114,9 @@ def validate_config(
 
     if provider_key_ok is not None:
         checks.append(_check("provider_api_key", provider_key_ok, provider_key_detail))
+
+    max_active_tokens_issue = check_max_active_tokens_env(max_active_tokens_env)
+    if max_active_tokens_issue is not None:
+        checks.append(max_active_tokens_issue)
 
     return {"ok": all(c["ok"] for c in checks), "checks": checks}

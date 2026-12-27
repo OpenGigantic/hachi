@@ -13,6 +13,7 @@ from hachi.core.config import (
     OnboardingService,
     get_hachi_paths,
     load_effective_config,
+    read_env,
     write_global_config,
 )
 from hachi.core.security import sync_permissions_og_tier
@@ -89,7 +90,12 @@ def config_validate(
     key_ok, key_msg = service.validate_provider(
         kind=cfg.provider.kind, api_key_env=getattr(cfg.provider, "api_key_env", None)
     )
-    report = validate_config(cfg, provider_key_ok=key_ok, provider_key_detail=key_msg)
+    report = validate_config(
+        cfg,
+        provider_key_ok=key_ok,
+        provider_key_detail=key_msg,
+        max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS"),
+    )
 
     all_checks = checks + report["checks"]
     overall = all(c["ok"] for c in all_checks)

@@ -10,12 +10,40 @@ from rich.console import Console
 from rich.panel import Panel
 
 from hachi.cli.commands.onboarding import _run_quickstart_wizard
-from hachi.core.config import OnboardingService, get_hachi_paths, load_effective_config, read_env
+from hachi.core.config import (
+    OnboardingService,
+    check_max_active_tokens_env,
+    get_hachi_paths,
+    load_effective_config,
+    read_env,
+)
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
 from hachi.gateway.workspace import get_permissions_file
 
 console = Console()
+
+
+def _apply_max_active_tokens_check(checks: dict[str, object]) -> dict[str, object] | None:
+    issue = check_max_active_tokens_env(read_env("HACHI_MAX_ACTIVE_TOKENS"))
+    if issue is not None:
+        checks["max_active_tokens_env"] = issue
+    return issue
+
+
+def _append_doctor_status_lines(
+    summary_lines: list[str],
+    max_active_tokens_issue: dict[str, object] | None,
+    live_probe_ok: bool | None,
+    live_probe_msg: str | None,
+) -> None:
+    if max_active_tokens_issue is not None:
+        summary_lines.append(
+            f"[red]✗[/red] HACHI_MAX_ACTIVE_TOKENS: {max_active_tokens_issue['detail']}"
+        )
+    if live_probe_msg is not None:
+        mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
+        summary_lines.append(f"{mark} Live probe: {live_probe_msg}")
 
 
 def doctor(
@@ -122,6 +150,7 @@ def doctor(
         "memory_backend": describe_backend(cfg.memory),
         "environment_detection": service.detect_environment(),
     }
+    max_active_tokens_issue = _apply_max_active_tokens_check(checks)
     live_probe_msg: str | None = None
     live_probe_ok: bool | None = None
     if live:
@@ -149,7 +178,10 @@ def doctor(
     # Concise status checklist above the structured detail so humans spot failures
     # immediately while existing diagnostic keys remain visible.
     needs_attention = (
-        (not provider_ok) or bool(checks["onboarding_needs_setup"]) or (live_probe_ok is False)
+        (not provider_ok)
+        or bool(checks["onboarding_needs_setup"])
+        or (live_probe_ok is False)
+        or (max_active_tokens_issue is not None)
     )
     summary_lines = [
         f"{'[green]✓[/green]' if provider_ok else '[red]✗[/red]'} Provider: "
@@ -161,9 +193,9 @@ def doctor(
         f"Permissions tier: [bold]{cfg.permissions.tier}[/bold]",
         f"[cyan]•[/cyan] Skills: {skills_health}",
     ]
-    if live_probe_msg is not None:
-        mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
-        summary_lines.append(f"{mark} Live probe: {live_probe_msg}")
+    _append_doctor_status_lines(
+        summary_lines, max_active_tokens_issue, live_probe_ok, live_probe_msg
+    )
     if needs_attention:
         summary_lines.append(
             "\n[yellow]Action needed:[/yellow] run [bold]hachi quickstart[/bold] "

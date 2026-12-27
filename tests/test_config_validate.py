@@ -116,3 +116,131 @@ def test_cli_config_validate_human_readable(monkeypatch) -> None:
     assert result.exit_code == 0, result.output
     assert "Config validation" in result.output
     assert "provider_kind" in result.output
+
+
+def _patch_doctor_env(monkeypatch, tmp_path) -> None:
+    from hachi.core.config import MemorySettings
+
+    config_dir = tmp_path / "config"
+    data_dir = tmp_path / "data"
+    state_dir = tmp_path / "state"
+    for directory in (config_dir, data_dir, state_dir):
+        directory.mkdir(exist_ok=True)
+    settings_toml = config_dir / "settings.toml"
+    settings_toml.write_text("[provider]\nkind='anthropic'\n", encoding="utf-8")
+
+    fake_paths = SimpleNamespace(
+        config_dir=config_dir,
+        data_dir=data_dir,
+        state_dir=state_dir,
+        global_config_toml=settings_toml,
+        skills_dir=data_dir / "skills",
+    )
+    fake_config = SimpleNamespace(
+        provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
+        permissions=SimpleNamespace(tier="guided"),
+        memory=MemorySettings(),
+    )
+
+    class FakeOnboardingService:
+        def __init__(self, paths) -> None:
+            self.paths = paths
+
+        def needs_setup(self) -> bool:
+            return False
+
+        def validate_provider(self, *, kind, api_key_env=None):
+            return (True, "ok")
+
+        def detect_environment(self) -> dict[str, bool]:
+            return {"anthropic_env": True}
+
+    class FakeSecretStore:
+        def healthcheck(self) -> dict[str, str]:
+            return {"backend": "memory", "status": "ok"}
+
+    monkeypatch.setattr("hachi.cli.commands.diagnostics.get_hachi_paths", lambda: fake_paths)
+    monkeypatch.setattr("hachi.cli.commands.diagnostics.load_effective_config", lambda: fake_config)
+    monkeypatch.setattr("hachi.cli.commands.diagnostics.OnboardingService", FakeOnboardingService)
+    monkeypatch.setattr(
+        "hachi.cli.commands.diagnostics.create_default_secret_store",
+        lambda paths=None: FakeSecretStore(),
+    )
+
+
+def test_validate_config_max_active_tokens_env() -> None:
+    for bad in ("24k", "0", "-5", "12.5", "   ", "24_000"):
+        report = validate_config(_cfg(), max_active_tokens_env=bad)
+        assert report["ok"] is False
+        check = next(c for c in report["checks"] if c["name"] == "max_active_tokens_env")
+        assert check["ok"] is False
+        assert "HACHI_MAX_ACTIVE_TOKENS" in check["detail"]
+        assert "positive whole number" in check["detail"]
+
+    for good in (None, "", "24000", " 24000 "):
+        report = validate_config(_cfg(), max_active_tokens_env=good)
+        assert report["ok"] is True
+        assert all(c["name"] != "max_active_tokens_env" for c in report["checks"])
+
+
+def test_cli_config_validate_reports_invalid_max_active_tokens(monkeypatch) -> None:
+    monkeypatch.setattr("hachi.cli.commands.config.load_effective_config", lambda: _cfg())
+    monkeypatch.setattr(
+        "hachi.core.config._onboarding.OnboardingService.validate_provider",
+        lambda self, **kw: (True, "key resolved"),
+    )
+
+    monkeypatch.setenv("HACHI_MAX_ACTIVE_TOKENS", "24k")
+    bad_json = runner.invoke(app, ["config-validate", "--json"])
+    assert bad_json.exit_code == 1, bad_json.output
+    payload = json.loads(bad_json.stdout)
+    assert payload["ok"] is False
+    issue = next(c for c in payload["checks"] if c["name"] == "max_active_tokens_env")
+    assert issue["ok"] is False
+    assert "HACHI_MAX_ACTIVE_TOKENS" in issue["detail"]
+
+    bad_text = runner.invoke(app, ["config-validate"])
+    assert bad_text.exit_code == 1, bad_text.output
+    assert "max_active_tokens_env" in bad_text.output
+    assert "positive whole number" in bad_text.output
+
+    monkeypatch.setenv("HACHI_MAX_ACTIVE_TOKENS", "24000")
+    ok_json = runner.invoke(app, ["config-validate", "--json"])
+    assert ok_json.exit_code == 0, ok_json.output
+    ok_payload = json.loads(ok_json.stdout)
+    assert ok_payload["ok"] is True
+    assert all(c["name"] != "max_active_tokens_env" for c in ok_payload["checks"])
+
+    monkeypatch.delenv("HACHI_MAX_ACTIVE_TOKENS", raising=False)
+    unset_json = runner.invoke(app, ["config-validate", "--json"])
+    assert unset_json.exit_code == 0, unset_json.output
+    unset_checks = json.loads(unset_json.stdout)["checks"]
+    assert all(c["name"] != "max_active_tokens_env" for c in unset_checks)
+
+
+def test_cli_doctor_reports_invalid_max_active_tokens(monkeypatch, tmp_path) -> None:
+    _patch_doctor_env(monkeypatch, tmp_path)
+
+    monkeypatch.setenv("HACHI_MAX_ACTIVE_TOKENS", "24k")
+    bad_json = runner.invoke(app, ["doctor", "--json"])
+    assert bad_json.exit_code == 0, bad_json.output
+    payload = json.loads(bad_json.stdout)
+    issue = payload["max_active_tokens_env"]
+    assert issue["ok"] is False
+    assert "HACHI_MAX_ACTIVE_TOKENS" in issue["detail"]
+    assert "positive whole number" in issue["detail"]
+
+    bad_text = runner.invoke(app, ["doctor"])
+    assert bad_text.exit_code == 0, bad_text.output
+    assert "HACHI_MAX_ACTIVE_TOKENS" in bad_text.output
+    assert "positive whole number" in bad_text.output
+
+    monkeypatch.setenv("HACHI_MAX_ACTIVE_TOKENS", "24000")
+    ok_json = runner.invoke(app, ["doctor", "--json"])
+    assert ok_json.exit_code == 0, ok_json.output
+    assert "max_active_tokens_env" not in json.loads(ok_json.stdout)
+
+    monkeypatch.delenv("HACHI_MAX_ACTIVE_TOKENS", raising=False)
+    unset_json = runner.invoke(app, ["doctor", "--json"])
+    assert unset_json.exit_code == 0, unset_json.output
+    assert "max_active_tokens_env" not in json.loads(unset_json.stdout)
