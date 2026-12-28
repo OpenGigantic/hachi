@@ -444,6 +444,7 @@ tests/unit/integrations/test_calendar_free_slot.py,Jobs & Scheduling
 tests/unit/integrations/test_github_issue_listing.py,Tools & Integrations
 tests/unit/integrations/test_gmail_reply_recipient.py,Tools & Integrations
 tests/unit/integrations/test_google_client.py,Tools & Integrations
+tests/unit/integrations/google/test_contacts_pagination.py,Tools & Integrations
 tests/unit/integrations/test_google_drive_upload.py,Files & Workspace
 tests/unit/integrations/test_meet_monitor.py,Messaging & Channels
 tests/unit/integrations/test_oauth_token_store.py,Security & Trust
