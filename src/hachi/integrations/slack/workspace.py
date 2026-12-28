@@ -6,12 +6,17 @@ Handles searching, listing channels, and other workspace-level operations.
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hachi.integrations.slack.service import SlackService
 
 if TYPE_CHECKING:
     from hachi.core.agent import ToolRegistry
+
+# Slack recommends at most 200 channels per page, and allows about 20 such calls a minute.
+_CHANNEL_PAGE_SIZE = 200
+_CHANNEL_PAGE_LIMIT = 20
+_DEFAULT_CHANNELS = 50
 
 
 class SlackWorkspace(SlackService):
@@ -51,20 +56,12 @@ class SlackWorkspace(SlackService):
         except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
             return f"Failed to search Slack workspace: {e!s}"
 
-    def list_channels(self, limit: int = 50) -> str:
+    def list_channels(self, limit: int = _DEFAULT_CHANNELS) -> str:
         """Lists available public and private channels the bot has access to."""
-        params = {
-            "types": "public_channel,private_channel",
-            "exclude_archived": "true",
-            "limit": limit,
-        }
-
         try:
-            res = self._get("/conversations.list", params=params)
-            channels = res.get("channels", [])
-
+            channels, note = self._read_channels(limit if limit > 0 else _DEFAULT_CHANNELS)
             if not channels:
-                return "No channels found or bot doesn't have access to any channels."
+                return note or "No channels found or bot doesn't have access to any channels."
 
             formatted = []
             for c in channels:
@@ -75,9 +72,39 @@ class SlackWorkspace(SlackService):
 
                 formatted.append(f"[{type_str}] #{name} (ID: {c_id})")
 
+            if note:
+                formatted.append(note)
             return "\n".join(formatted)
         except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
             return f"Failed to list Slack channels: {e!s}"
+
+    def _read_channels(self, limit: int) -> tuple[list[dict[str, Any]], str]:
+        """Return up to ``limit`` channels, and a note when the list may be incomplete.
+
+        Slack leaves archived channels out only after it has cut the page, so a page can
+        hold few channels, or none, while more follow.
+        """
+        channels: list[dict[str, Any]] = []
+        params: dict[str, Any] = {
+            "types": "public_channel,private_channel",
+            "exclude_archived": "true",
+            "limit": _CHANNEL_PAGE_SIZE,
+        }
+        for _ in range(_CHANNEL_PAGE_LIMIT):
+            try:
+                page = self._get("/conversations.list", params=params)
+            except Exception as exc:
+                if not channels:
+                    raise
+                return channels, f"[The list stops here because Slack failed: {exc!s}]"
+            channels += page.get("channels", [])
+            cursor = (page.get("response_metadata") or {}).get("next_cursor", "")
+            if len(channels) > limit or (cursor and len(channels) == limit):
+                return channels[:limit], "[More channels may exist. Raise limit to see them.]"
+            if not cursor:
+                return channels, ""
+            params["cursor"] = cursor
+        return channels, f"[Stopped after {_CHANNEL_PAGE_LIMIT} pages. More channels may exist.]"
 
     def register_tools(self, registry: ToolRegistry) -> None:
         registry.register(

@@ -11439,6 +11439,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't rely on a signal to interrupt a long sleep or wait, because another thread can get it.
 - Locked by: `test_signals_that_another_thread_gets_end_the_wait_soon` in `tests/integration/test_stop_signals.py`.
 
+### BB-1464: The Slack channel list was empty in a workspace with channels
+
+- Symptom: `slack_list_channels` answered "No channels found" when the first channels of the workspace were archived.
+- Root cause: Slack filters a page after cutting it, and the code read one page.
+- Fix: It follows `next_cursor` until it has enough channels, and says when it stopped early.
+- Avoid: A short or empty page isn't the last page.
+  Only an empty cursor is.
+- Locked by: `tests/unit/integrations/slack/test_slack_channels.py`.
+
 ### BB-1449: Gmail replies were refused, or went to the wrong address
 
 - Symptom: `google_reply_thread` refused any thread whose last message has a name in its From header, such as `Sam Lee <sam@example.com>`.
