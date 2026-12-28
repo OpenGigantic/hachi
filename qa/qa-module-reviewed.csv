@@ -447,6 +447,7 @@ tests/unit/integrations/test_google_client.py,Tools & Integrations
 tests/unit/integrations/test_google_drive_upload.py,Files & Workspace
 tests/unit/integrations/test_meet_monitor.py,Messaging & Channels
 tests/unit/integrations/test_oauth_token_store.py,Security & Trust
+tests/unit/integrations/notion/test_notion_writes.py,Tools & Integrations
 tests/unit/integrations/test_rest_pinning.py,Security & Trust
 tests/unit/integrations/test_rest_secret_transport.py,Security & Trust
 tests/unit/integrations/test_runtime_failures.py,Tools & Integrations
