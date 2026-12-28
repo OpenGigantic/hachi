@@ -37,7 +37,7 @@ class _StubMemory:
         self.active_skill: str | None = None
         self.completed: list[tuple[str, str]] = []
 
-    def add_message(self, msg: Message) -> None:
+    def add_message(self, msg: Message, *, may_shorten: bool = True) -> None:  # noqa: ARG002
         self.history.append(msg)
 
     def prepare_for_turn(self) -> Any:
@@ -183,7 +183,7 @@ class TestBootAgentApproverSelection:
 class TestPermissionsTierSync:
     """settings.toml permissions.tier and device-permissions.og must stay reconciled."""
 
-    def test_boot_reconciles_stale_og_tier_to_explicit_settings_tier(
+    def test_boot_never_loosens_the_tier_when_the_files_disagree(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from hachi.gateway.orchestrator import boot_agent
@@ -204,9 +204,9 @@ class TestPermissionsTierSync:
 
         session = boot_agent()
         try:
-            assert session.permission_gate.tier == "guided"
+            assert session.permission_gate.tier == "sandbox"
             reloaded = PermissionGate(og_file)
-            assert reloaded.tier == "guided"
+            assert reloaded.tier == "sandbox"
             assert custom_dir.resolve() in reloaded.get_allowed_paths()
         finally:
             session.shutdown()

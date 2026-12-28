@@ -13,6 +13,7 @@
 import { memo, useMemo, useState, useRef, useCallback } from 'react';
 import type { ReactNode, CSSProperties } from 'react';
 import { copyText } from '../../lib/ui/clipboard';
+import { isInsideWord } from './emphasis';
 
 // ---- URL sanitizer --------------------------------------------------
 // Allows only safe URL schemes. Returns null for anything disallowed
@@ -97,6 +98,11 @@ function parseInline(text: string): InlineToken[] {
     // loop. Skip a char and continue. (Not expected with the current pattern.)
     if (m.index === re.lastIndex) {
       re.lastIndex += 1;
+      continue;
+    }
+
+    if (isInsideWord(text, m)) {
+      re.lastIndex = m.index + 1;
       continue;
     }
 

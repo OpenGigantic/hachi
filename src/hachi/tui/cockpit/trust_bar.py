@@ -35,7 +35,7 @@ from hachi.tui.theme import (
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
-    from hachi.client.models import TrustBarSnapshot
+    from hachi.client.models import SpendLimits, TrustBarSnapshot
 
 # Dim color used in design (not in theme.py constants but part of the palette)
 _DIM = "#6E6A74"
@@ -49,12 +49,24 @@ def _bar(filled: int, total: int = 5) -> str:
     return "▓" * filled + "░" * (total - filled)
 
 
-def _spend_bar_fill(cost: float, budget: float = 5.0) -> int:
+def _spend_bar_fill(cost: float, budget: float) -> int:
     """Convert cost/budget ratio to a fill level from 0 to 5."""
     if budget <= 0:
         return 0
     ratio = cost / budget
     return round(ratio * 5)
+
+
+def _today_spend_text(today_usd: float | None, limits: SpendLimits | None) -> Text:
+    """Render today's spend, with a bar only when a daily cap gives it a scale."""
+    if today_usd is None or limits is None:
+        return Text("today's spend: not loaded", style=MUTED)
+    cap = limits.daily_cap_usd
+    if cap is None:
+        return Text(f"${today_usd:.2f} today, no daily cap", style=MUTED)
+    t = Text(f"${today_usd:.2f} / ${cap:.2f} today  ", style=MUTED)
+    t.append(_bar(_spend_bar_fill(today_usd, cap)), style=GREEN)
+    return t
 
 
 def _tier_style(tier: str) -> tuple[str, str]:
@@ -128,6 +140,7 @@ class TrustBar(Widget):
     _snapshot: TrustBarSnapshot | None = None
     _view_label: str = "dashboard"
     _approval_count: int = 0
+    _is_working: bool = False
     _frame: reactive[int] = reactive(0)
 
     def compose(self) -> ComposeResult:
@@ -148,6 +161,8 @@ class TrustBar(Widget):
         snapshot: TrustBarSnapshot,
         view_label: str = "",
         approval_count: int | None = None,
+        *,
+        is_working: bool = False,
     ) -> None:
         """Update the trust bar with new data and re-render.
 
@@ -155,8 +170,10 @@ class TrustBar(Widget):
             snapshot: The TrustBarSnapshot from CockpitData.trust_bar().
             view_label: Human-readable name of the currently active view.
             approval_count: Override the approval count (defaults to snapshot value).
+            is_working: Whether the chat waits for an answer.
         """
         self._snapshot = snapshot
+        self._is_working = is_working
         self._view_label = view_label
         if approval_count is not None:
             self._approval_count = approval_count
@@ -190,11 +207,9 @@ class TrustBar(Widget):
 
         # tier badge
         if snap:
-            tier = snap.tier or "guided"
+            tier = snap.tier
             tier_fg, _tier_bg = _tier_style(tier)
             t.append(tier, style=f"bold {tier_fg}")
-        else:
-            t.append("guided", style=f"bold {NAVY}")
 
         # center view label (padded)
         center = f"  {self._view_label}  " if self._view_label else ""
@@ -205,6 +220,8 @@ class TrustBar(Widget):
         t.append(frame_glyph, style=AMBER)
         if snap and snap.active_job_count > 0:
             t.append(f"  working · {snap.active_job_count} active", style=MUTED)
+        elif self._is_working:
+            t.append("  working", style=MUTED)
         else:
             t.append("  on watch", style=MUTED)
 
@@ -234,11 +251,7 @@ class TrustBar(Widget):
 
         # Spend
         if snap:
-            cost = snap.total_cost_usd
-            budget = 5.0  # default budget display; not yet read from config
-            fill = _spend_bar_fill(cost, budget)
-            t.append(f"${cost:.2f} / ${budget:.2f}  ", style=MUTED)
-            t.append(_bar(fill), style=GREEN)
+            t.append_text(_today_spend_text(snap.today_usd, snap.limits))
 
             # Model name: navy, dotted underline (terminal: use bold navy)
             model = snap.model or EMPTY_VALUE

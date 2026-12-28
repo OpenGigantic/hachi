@@ -11,7 +11,7 @@ from hachi.client.models._time_labels import _format_ts
 
 def _derive_risk(operation: str, tool: str) -> Literal["low", "medium", "high"]:
     combined = f"{operation} {tool}".lower()
-    _high = r"shell|network|delete|rm |exec|subprocess|send_email|post|write_file|trash"
+    _high = r"shell|network|delete|rm |exec|subprocess|send_email|post|write_file|edit_file|trash"
     if re.search(_high, combined):
         return "high"
     if re.search(r"write|update|patch|modify|create|upload|send", combined):
@@ -101,7 +101,7 @@ class AuditEntry:
         }
         decision = decision_map.get(raw_decision, raw_decision)
         return cls(
-            ts=_format_ts(None),  # no ts from gateway; use now
+            ts=_format_ts(d.get("timestamp")),
             op=d.get("operation") or d.get("tool") or "unknown",
             target=d.get("target") or "",
             policy=d.get("reason") or d.get("operation") or "",

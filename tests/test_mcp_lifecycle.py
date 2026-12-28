@@ -24,6 +24,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 import tomlkit
 
+from hachi.core.mcp import configured_servers
+
 
 def _fake_server(tool_names: list[str]) -> MagicMock:
     """A stand-in MCPServerConnection with the attributes the manager touches."""
@@ -291,6 +293,26 @@ class TestRuntimeDelete:
 
         assert res["removed_og"] is True
         assert not og_file.exists()
+
+    def test_a_server_that_was_off_is_on_when_it_is_added_again(self, runtime_with_paths) -> None:
+        """BB-638: the switch of the removed server stayed, and kept the new one off."""
+        runtime, paths, _ = runtime_with_paths
+        (paths.skills_dir / "mcp-custom.og").write_text("::index\ncustom\n", encoding="utf-8")
+        paths.global_config_toml.write_text(
+            "[mcp_servers.custom]\nenabled = false\n", encoding="utf-8"
+        )
+
+        with (
+            patch("hachi.core.config._paths.get_hachi_paths", return_value=paths),
+            patch("hachi.gateway.workspace.get_skills_dir", return_value=paths.skills_dir),
+        ):
+            removed = runtime.delete_mcp_server("custom")
+            runtime.register_mcp_server("custom", transport="http", url="http://x.example/mcp")
+
+        assert removed["removed_og"] is True
+        doc = tomlkit.parse(paths.global_config_toml.read_text(encoding="utf-8"))
+        [server] = configured_servers([], doc["mcp_servers"])
+        assert (server.name, server.enabled) == ("custom", True)
 
     def test_delete_unknown_is_idempotent_not_404(self, runtime_with_paths) -> None:
         runtime, paths, _ = runtime_with_paths

@@ -1,0 +1,16 @@
+.empty {
+  padding: 48px 0;
+  color: var(--hachi-muted);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--hachi-trust);
+  font: 500 14px var(--font-body);
+  cursor: pointer;
+}

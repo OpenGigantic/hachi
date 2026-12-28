@@ -247,3 +247,16 @@ class StartupReportingServer(uvicorn.Server):
         await super().startup(sockets=sockets)
         if self.started:
             self._startup.report_started()
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        """Stop without waiting for open streams, but let the application finish.
+
+        uvicorn leaves out the application's shutdown when it doesn't wait. It then
+        cancels the application's lifespan and prints a traceback about that.
+
+        Args:
+            sockets: The sockets the caller already bound.
+        """
+        await super().shutdown(sockets=sockets)
+        if self.force_exit:
+            await self.lifespan.shutdown()

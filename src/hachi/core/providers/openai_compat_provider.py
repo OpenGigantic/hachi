@@ -21,7 +21,7 @@ from hachi.core.llm import (
     ModelDescriptor,
     create_llm_client,
 )
-from hachi.core.providers.base import ProviderHealth
+from hachi.core.providers.base import ProviderHealth, listed_models
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +43,7 @@ class OpenAICompatProvider:
         kind: The provider kind string (``"openai"``, ``"groq"``, etc.).
         provider_config: Dict-compatible config for :func:`~hachi.core.llm.create_llm_client`.
         secret_store: Optional credential store.
+        name: The registry key. Without one, it is the kind.
     """
 
     def __init__(
@@ -50,16 +51,28 @@ class OpenAICompatProvider:
         kind: str = "openai",
         provider_config: dict[str, Any] | None = None,
         secret_store: Any = None,
+        name: str | None = None,
     ) -> None:
         self._kind = kind
+        self._name = name or kind
         self._provider_config: dict[str, Any] = provider_config or {"kind": kind}
         self._secret_store = secret_store
         self._health = ProviderHealth(provider=self.name)
 
     @property
     def name(self) -> str:
-        """Provider registry key (matches the ``kind`` string)."""
+        """Provider registry key, which is unique among the configured providers."""
+        return self._name
+
+    @property
+    def kind(self) -> str:
+        """The provider kind, such as ``"groq"``."""
         return self._kind
+
+    @property
+    def configured_models(self) -> tuple[str, ...]:
+        """The models that the provider's settings list."""
+        return listed_models(self._provider_config)
 
     def capabilities(self) -> set[Capability]:
         """Return capabilities for this provider kind."""
@@ -75,10 +88,10 @@ class OpenAICompatProvider:
         return caps
 
     def models(self) -> list[ModelDescriptor]:
-        """Return known bundled model descriptors, re-homed to THIS provider's name.
+        """Return known bundled model descriptors, re-homed to THIS provider's kind.
 
         The bundled descriptors declare ``provider="openai"`` or ``provider="google"``;
-        we rewrite the provider to this instance's registry name (e.g.
+        we rewrite the provider to this instance's kind (e.g.
         ``"openai-compatible"`` or ``"gemini"``) so the router resolves them to THIS
         provider (which carries the configured ``base_url`` and API key) instead of
         falling back to a keyless generic client. Without this, routing to gpt-4o-mini
@@ -86,9 +99,9 @@ class OpenAICompatProvider:
         runs on the primary model instead (Issue 11).
         """
         if self._kind in ("openai", "openai-compatible"):
-            return [d.model_copy(update={"provider": self.name}) for d in _OPENAI_DEFAULTS]
+            return [d.model_copy(update={"provider": self._kind}) for d in _OPENAI_DEFAULTS]
         if self._kind == "gemini":
-            return [d.model_copy(update={"provider": self.name}) for d in _GOOGLE_DEFAULTS]
+            return [d.model_copy(update={"provider": self._kind}) for d in _GOOGLE_DEFAULTS]
         # Other compat providers: no bundled descriptors; let config overrides fill them.
         return []
 

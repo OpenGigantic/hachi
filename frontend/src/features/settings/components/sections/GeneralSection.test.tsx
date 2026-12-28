@@ -111,3 +111,14 @@ describe('GeneralSection tier radiogroup: WAI-ARIA commit on activation', () => 
     expect(mockSetTierLive).toHaveBeenCalledWith('recommended');
   });
 });
+
+describe('GeneralSection setup tier text (BB-637)', () => {
+  it('says that a tier turns nothing on or off', async () => {
+    const { default: GeneralSection } = await import('./GeneralSection');
+    render(<GeneralSection />);
+
+    expect(screen.getByText(/A tier turns nothing on or off/)).toBeTruthy();
+    expect(screen.queryByText(/unlock/)).toBeNull();
+    expect(screen.queryByText(/Adds memory/)).toBeNull();
+  });
+});

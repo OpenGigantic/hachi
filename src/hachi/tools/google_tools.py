@@ -116,9 +116,10 @@ def register_google_tools(registry: ToolRegistry, approver: ActionApprover | Non
         return False
 
     from hachi.integrations.google import GoogleIntegrationHub
+    from hachi.integrations.result_labels import register_labeled_tools
 
     hub = GoogleIntegrationHub(approver=approver)
-    hub.register_tools(registry)
+    register_labeled_tools(hub, registry)
 
     # Re-tag every registered google_* tool with the lazy group so the
     # orchestrator's use_tools("google") activates them correctly.

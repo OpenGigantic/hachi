@@ -136,6 +136,7 @@ def build_graph_recall_section(
     user_input: str,
     memory_dir: Path,
     existing_recall: str = "",
+    own_session: str | None = None,
 ) -> str:
     r"""Build a graph-expanded memory section for injection after the semantic recall block.
 
@@ -162,6 +163,8 @@ def build_graph_recall_section(
         memory_dir: Root of the OG memory graph (same dir MemoryWriter targets).
         existing_recall: The semantic/episodic recall block already built for
             this turn; used for deduplication only.
+        own_session: The session that asks. Its own digest only repeats what the model
+            already has (BB-713).
 
     Returns:
         A formatted section string (including the ``\n[Related memory (graph)]\n``
@@ -170,7 +173,12 @@ def build_graph_recall_section(
     if not memory_dir.exists():
         return ""
 
-    node_index = get_node_index(memory_dir)
+    own_digest = f"{own_session}.og"
+    node_index = {
+        name: node
+        for name, node in get_node_index(memory_dir).items()
+        if Path(node.source_file).name != own_digest
+    }
     if not node_index:
         return ""
 

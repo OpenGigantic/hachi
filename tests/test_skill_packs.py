@@ -206,7 +206,7 @@ def test_install_github_shorthand(tmp_path: Path) -> None:
 
     info = install_pack("alice/devops-skills", skills_dir, fetcher=fake_fetch)
     assert info.name == "devops-skills"
-    assert "alice/devops-skills/archive" in captured_url[0]
+    assert captured_url == ["https://codeload.github.com/alice/devops-skills/tar.gz/main"]
     assert info.file_count == 1
 
 

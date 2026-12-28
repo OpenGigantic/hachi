@@ -193,6 +193,7 @@ export function LeashPrompt({
               fontSize: 13,
               lineHeight: '20px',
               color: 'var(--text-muted, var(--hachi-muted, #696460))',
+              overflowWrap: 'anywhere', // A folder path has no spaces to break at.
             }}
           >
             why: {why}

@@ -1,0 +1,24 @@
+.host {
+  position: fixed;
+  bottom: calc(var(--space-5) + var(--space-1));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The chat has its composer and the buttons of an approval request at the bottom. */
+html:has([data-chat]) .host {
+  top: calc(var(--space-8) + var(--space-4));
+  bottom: auto;
+  flex-direction: column;
+}
+
+@media (max-width: 767px) {
+  html:has([data-chat]) .host {
+    top: calc(var(--space-8) * 2);
+  }
+}

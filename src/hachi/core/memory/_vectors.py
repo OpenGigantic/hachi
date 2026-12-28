@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Mapping
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from hachi.core.providers import Embedder
@@ -65,6 +66,39 @@ def _text_hash(text: str, *, episode: bool) -> str:
     return hashlib.sha256(f"{kind}:{text}".encode()).hexdigest()
 
 
+def drop_vectors(db_path: Path, keep: Collection[str]) -> None:
+    """Remove the vectors of every node but some, which needs no model.
+
+    Args:
+        db_path: The SQLite file with the vector tables, if it has any.
+        keep: The ids of the nodes that still exist.
+    """
+    with _open_with_vectors(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'mem_vectors'").fetchone():
+            return
+        stored = conn.execute("SELECT rowid, node_id FROM mem_vector_nodes").fetchall()
+        gone = [(rowid,) for rowid, node_id in stored if node_id not in keep]
+        conn.executemany("DELETE FROM mem_vectors WHERE rowid = ?", gone)
+        conn.executemany("DELETE FROM mem_vector_nodes WHERE rowid = ?", gone)
+
+
+@contextmanager
+def _open_with_vectors(db_path: Path) -> Generator[sqlite3.Connection, None, None]:
+    import sqlite_vec
+
+    conn = sqlite3.connect(str(db_path), timeout=10)
+    try:
+        # The stdlib takes the flag only as a positional argument.
+        conn.enable_load_extension(True)  # noqa: FBT003
+        sqlite_vec.load(conn)
+        conn.enable_load_extension(False)  # noqa: FBT003
+        conn.execute("PRAGMA secure_delete = ON")  # A vector tells roughly what a text said.
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 class VectorStore:
     """One embedding per memory node, searchable by cosine distance."""
 
@@ -79,20 +113,8 @@ class VectorStore:
         self._embedder = embedder
         self._create_tables()
 
-    @contextmanager
-    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
-        import sqlite_vec
-
-        conn = sqlite3.connect(str(self._db_path), timeout=10)
-        try:
-            # The stdlib takes the flag only as a positional argument.
-            conn.enable_load_extension(True)  # noqa: FBT003
-            sqlite_vec.load(conn)
-            conn.enable_load_extension(False)  # noqa: FBT003
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+    def _connect(self) -> AbstractContextManager[sqlite3.Connection]:
+        return _open_with_vectors(self._db_path)
 
     def _create_tables(self) -> None:
         dimensions = int(self._embedder.dimensions)

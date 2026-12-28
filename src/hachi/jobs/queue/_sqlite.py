@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
 """
+# Results of finished recall jobs can repeat what any session said.
+_FORGET = """
+DELETE FROM jobs WHERE (job_type = 'prefetch' AND status NOT IN ('pending', 'running'))
+OR (:session IN (session_id, json_extract(payload, '$.session_id')) AND (
+    :message IS NULL OR status NOT IN ('pending', 'running')
+    OR json_extract(payload, '$.message_id') = :message))
+"""
 
 
 def _default_db_path() -> Path:
@@ -102,11 +109,14 @@ class SQLiteJobQueue(JobQueue):
         # access the queue.  SET HERE before _init_db so the pragma takes effect
         # before any schema writes.  Safe to call on an existing DB: WAL is
         # sticky and survives restarts.
-        self._db_conn.execute("PRAGMA journal_mode=WAL")
-        # NORMAL durability: can lose the last committed transaction on an OS
-        # crash, which is acceptable for ephemeral jobs (prefetch/title/facts)
-        # that are meaningless after a restart anyway (see _recover_running).
-        self._db_conn.execute("PRAGMA synchronous=NORMAL")
+        with file_lock(self._db_path):  # Another process may be creating it now (BB-1428).
+            self._db_conn.execute("PRAGMA journal_mode=WAL")
+            # NORMAL durability: can lose the last committed transaction on an OS
+            # crash, which is acceptable for ephemeral jobs (prefetch/title/facts)
+            # that are meaningless after a restart anyway (see _recover_running).
+            self._db_conn.execute("PRAGMA synchronous=NORMAL")
+            self._db_conn.execute("PRAGMA secure_delete=ON")  # Overwrite deleted text on disk.
+            self._init_db()
         # In-process side-table for callable (``func``) jobs. SQLite cannot persist a
         # live callable, so func-based jobs are dispatched in-process only, the same
         # model InMemoryJobQueue already uses. The SQLite row still records the job for
@@ -118,7 +128,8 @@ class SQLiteJobQueue(JobQueue):
         self._func_table: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] = {}
         self._claims = ExitStack()
         self._claim_slot: int | None = None
-        self._init_db()
+        self._claimed_started_at: dict[str, str] = {}
+        self._closed = False
         recovered = self._recover_running() if recover else 0
         if recovered:
             logger.info("SQLiteJobQueue: reset %d stale RUNNING jobs to PENDING", recovered)
@@ -143,6 +154,22 @@ class SQLiteJobQueue(JobQueue):
             except Exception:
                 self._db_conn.rollback()
                 raise
+
+    @contextmanager
+    def _post_shutdown_conn(self) -> Generator[sqlite3.Connection | None, None, None]:
+        """Open a short-lived connection for an in-flight job finishing after shutdown."""
+        if str(self._db_path) == ":memory:" or not self._db_path.exists():
+            yield None
+            return
+        conn = sqlite3.connect(str(self._db_path), timeout=10)
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_db(self) -> None:
         with self._conn() as conn:
@@ -328,18 +355,21 @@ class SQLiteJobQueue(JobQueue):
         # or func jobs this instance owns (callable present in our side-table).
         # Excluding sibling-owned func rows at the SQL level avoids both stealing
         # them and starving our own runnable rows behind an un-dispatchable one.
-        with self._conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM jobs
-                WHERE status = 'pending'
-                  AND (scheduled_for IS NULL OR scheduled_for <= ?)
-                  AND (owner_id = '' OR owner_id = ?)
-                ORDER BY created_at ASC
-                LIMIT ?
-                """,
-                (now_str, self._instance_id, limit),
-            ).fetchall()
+        with self._lock:
+            if self._closed:
+                return []
+            with self._conn() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM jobs
+                    WHERE status = 'pending'
+                      AND (scheduled_for IS NULL OR scheduled_for <= ?)
+                      AND (owner_id = '' OR owner_id = ?)
+                    ORDER BY created_at ASC
+                    LIMIT ?
+                    """,
+                    (now_str, self._instance_id, limit),
+                ).fetchall()
         return [self._row_to_job(r) for r in rows]
 
     def get_job(self, job_id: str) -> Job | None:
@@ -347,70 +377,124 @@ class SQLiteJobQueue(JobQueue):
             row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
         return self._row_to_job(row) if row else None
 
+    def _persist_status_after_shutdown(
+        self, job_id: str, status: JobStatus, result: JobResult | None, now_str: str
+    ) -> bool:
+        """Save an in-flight job's terminal state without clobbering a newer claim."""
+        claimed = self._claimed_started_at.pop(job_id, None)
+        with self._post_shutdown_conn() as conn:
+            if conn is None:
+                return False
+            if result:
+                out = str(result.output)[:500] if result.output else None
+                fields = (status.value, now_str, result.status.value, out, result.error)
+                cur = conn.execute(
+                    "UPDATE jobs SET status = ?, claim_slot = NULL, completed_at = ?, "
+                    "result_status = ?, result_output = ?, result_error = ?, result_duration = ? "
+                    "WHERE job_id = ? AND ((? IS NOT NULL AND status = 'running' "
+                    "AND started_at = ?) OR (status = 'pending' AND started_at IS NULL))",
+                    (*fields, result.duration_seconds, job_id, claimed, claimed),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE jobs SET status = ?, claim_slot = NULL WHERE job_id = ? "
+                    "AND ((? IS NOT NULL AND status = 'running' AND started_at = ?) "
+                    "OR (status = 'pending' AND started_at IS NULL))",
+                    (status.value, job_id, claimed, claimed),
+                )
+            return cur.rowcount > 0
+
     def update_status(
         self, job_id: str, status: JobStatus, result: JobResult | None = None
     ) -> bool:
         now_str = datetime.now(UTC).isoformat()
-        with self._lock, self._conn() as conn:
-            # Only transition PENDING → RUNNING to avoid double-claiming
-            if status == JobStatus.RUNNING:
-                conn.execute("BEGIN IMMEDIATE")
-                slot = None if job_id in self._func_table else self._reserve_slot(conn)
-                cur = conn.execute(
-                    """
-                    UPDATE jobs SET status = ?, started_at = ?, claim_slot = ?
-                    WHERE job_id = ? AND status = 'pending'
-                    """,
-                    (status.value, now_str, slot, job_id),
-                )
-                if cur.rowcount == 0:
+        with self._lock:
+            if self._closed:
+                if status == JobStatus.RUNNING:
                     return False
-            elif result:
-                conn.execute(
-                    """
-                    UPDATE jobs SET
-                        status = ?,
-                        claim_slot = NULL,
-                        completed_at = ?,
-                        result_status = ?,
-                        result_output = ?,
-                        result_error = ?,
-                        result_duration = ?
-                    WHERE job_id = ?
-                    """,
-                    (
-                        status.value,
-                        now_str,
-                        result.status.value,
-                        str(result.output)[:500] if result.output else None,
-                        result.error,
-                        result.duration_seconds,
-                        job_id,
-                    ),
-                )
-            else:
-                conn.execute(
-                    "UPDATE jobs SET status = ?, claim_slot = NULL WHERE job_id = ?",
-                    (status.value, job_id),
-                )
-            # A terminal or dead-lettered job no longer needs its callable retained.
-            if status in (
-                JobStatus.COMPLETED,
-                JobStatus.FAILED,
-                JobStatus.DEAD_LETTER,
-                JobStatus.CANCELLED,
-            ):
-                self._func_table.pop(job_id, None)
-            return True
+                return self._persist_status_after_shutdown(job_id, status, result, now_str)
+            with self._conn() as conn:
+                # Only transition PENDING → RUNNING to avoid double-claiming
+                if status == JobStatus.RUNNING:
+                    conn.execute("BEGIN IMMEDIATE")
+                    slot = None if job_id in self._func_table else self._reserve_slot(conn)
+                    cur = conn.execute(
+                        """
+                        UPDATE jobs SET status = ?, started_at = ?, claim_slot = ?
+                        WHERE job_id = ? AND status = 'pending'
+                        """,
+                        (status.value, now_str, slot, job_id),
+                    )
+                    if cur.rowcount == 0:
+                        return False
+                    self._claimed_started_at[job_id] = now_str
+                elif result:
+                    conn.execute(
+                        """
+                        UPDATE jobs SET
+                            status = ?,
+                            claim_slot = NULL,
+                            completed_at = ?,
+                            result_status = ?,
+                            result_output = ?,
+                            result_error = ?,
+                            result_duration = ?
+                        WHERE job_id = ?
+                        """,
+                        (
+                            status.value,
+                            now_str,
+                            result.status.value,
+                            str(result.output)[:500] if result.output else None,
+                            result.error,
+                            result.duration_seconds,
+                            job_id,
+                        ),
+                    )
+                    self._claimed_started_at.pop(job_id, None)
+                else:
+                    conn.execute(
+                        "UPDATE jobs SET status = ?, claim_slot = NULL WHERE job_id = ?",
+                        (status.value, job_id),
+                    )
+                    self._claimed_started_at.pop(job_id, None)
+                # A terminal or dead-lettered job no longer needs its callable retained.
+                if status in (
+                    JobStatus.COMPLETED,
+                    JobStatus.FAILED,
+                    JobStatus.DEAD_LETTER,
+                    JobStatus.CANCELLED,
+                ):
+                    self._func_table.pop(job_id, None)
+                return True
 
     def update_attempt(self, job_id: str, attempt: int, scheduled_for: str) -> None:
         """Persist a retry attempt and its backoff timestamp."""
-        with self._conn() as conn:
-            conn.execute(
-                "UPDATE jobs SET attempt = ?, scheduled_for = ?, status = 'pending', "
-                "claim_slot = NULL WHERE job_id = ?",
-                (attempt, scheduled_for, job_id),
-            )
+        with self._lock:
+            claimed_started_at = self._claimed_started_at.pop(job_id, None)
+            if self._closed:
+                with self._post_shutdown_conn() as conn:
+                    if conn is not None:
+                        conn.execute(
+                            "UPDATE jobs SET attempt = ?, scheduled_for = ?, status = 'pending', "
+                            "started_at = NULL, claim_slot = NULL WHERE job_id = ? "
+                            "AND ((? IS NOT NULL AND status = 'running' AND started_at = ?) "
+                            "OR (status = 'pending' AND started_at IS NULL))",
+                            (
+                                attempt,
+                                scheduled_for,
+                                job_id,
+                                claimed_started_at,
+                                claimed_started_at,
+                            ),
+                        )
+                return
+            with self._conn() as conn:
+                conn.execute(
+                    "UPDATE jobs SET attempt = ?, scheduled_for = ?, status = 'pending', "
+                    "claim_slot = NULL WHERE job_id = ?",
+                    (attempt, scheduled_for, job_id),
+                )
 
     def get_recent_jobs(self, limit: int = 50, job_type: str | None = None) -> list[Job]:
         if job_type:
@@ -425,6 +509,14 @@ class SQLiteJobQueue(JobQueue):
                 rows = conn.execute(
                     "SELECT * FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
                 ).fetchall()
+        return [self._row_to_job(r) for r in rows]
+
+    def find_unfinished(self, handler_name: str) -> list[Job]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE handler_name = ? AND status IN ('pending', 'running')",
+                (handler_name,),
+            ).fetchall()
         return [self._row_to_job(r) for r in rows]
 
     def get_failed_jobs(self, limit: int = 20) -> list[Job]:
@@ -443,17 +535,20 @@ class SQLiteJobQueue(JobQueue):
         re-drive and must only be removed by explicit purge or ``redrive_dead_letter``.
         """
         cutoff = (datetime.now(UTC) - timedelta(hours=older_than_hours)).isoformat()
-        with self._conn() as conn:
-            cur = conn.execute(
-                """
-                DELETE FROM jobs
-                WHERE status IN ('completed', 'failed', 'cancelled')
-                  AND completed_at IS NOT NULL
-                  AND completed_at <= ?
-                """,
-                (cutoff,),
-            )
-            count = int(cur.rowcount)
+        with self._lock:
+            if self._closed:
+                return 0
+            with self._conn() as conn:
+                cur = conn.execute(
+                    """
+                    DELETE FROM jobs
+                    WHERE status IN ('completed', 'failed', 'cancelled')
+                      AND completed_at IS NOT NULL
+                      AND completed_at <= ?
+                    """,
+                    (cutoff,),
+                )
+                count = int(cur.rowcount)
         logger.debug("SQLiteJobQueue: cleaned up %d old jobs", count)
         return count
 
@@ -483,8 +578,37 @@ class SQLiteJobQueue(JobQueue):
         logger.info("SQLiteJobQueue: re-drove %d dead-letter job(s)", count)
         return count
 
+    def discard_pending_func_jobs(self, session_id: str) -> int:
+        """Drop the queued in-process callables of a session that has ended."""
+        with self._lock:
+            if self._closed:
+                return 0
+            with self._conn() as conn:
+                rows = conn.execute(
+                    "SELECT job_id FROM jobs WHERE status = 'pending' AND owner_id = ? "
+                    "AND handler_name = '' AND (session_id = ? "
+                    "OR json_extract(payload, '$.session_id') = ?)",
+                    (self._instance_id, session_id, session_id),
+                ).fetchall()
+                job_ids = [str(row[0]) for row in rows]
+                for job_id in job_ids:
+                    conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
+            for job_id in job_ids:
+                self._func_table.pop(job_id, None)
+        return len(job_ids)
+
+    def forget_session(self, session_id: str, message_id: int | None = None) -> int:
+        """Delete the jobs that hold text of a session, because the user took it back."""
+        with self._conn() as conn:
+            deleted = conn.execute(_FORGET, {"session": session_id, "message": message_id})
+        with self._conn() as conn:  # The write-ahead log holds the text too.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return int(deleted.rowcount)
+
     def shutdown(self) -> None:
         with self._lock:
+            if self._closed:
+                return
             # Best-effort: drop our own un-drained func jobs so they do not linger
             # as zombie rows after we exit (their callable dies with this process).
             # Handler-name jobs (owner_id='') are left for other/future workers.
@@ -497,9 +621,11 @@ class SQLiteJobQueue(JobQueue):
             except sqlite3.Error:
                 logger.debug("SQLiteJobQueue: could not drop owned jobs on shutdown", exc_info=True)
             self._claims.close()
+            self._claim_slot = None
             self._func_table.clear()
             try:
                 self._db_conn.close()
             except sqlite3.Error:
                 logger.debug("SQLiteJobQueue: could not close %s", self._db_path, exc_info=True)
+            self._closed = True
         logger.debug("SQLiteJobQueue shutdown (db=%s)", self._db_path)

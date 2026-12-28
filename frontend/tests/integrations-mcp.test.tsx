@@ -1,6 +1,10 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mcpServers } from '../src/lib/data/fixtures';
+import { loadIntegrations } from '../src/lib/data/domains/integrations';
+import type { IntegrationExtended } from '../src/lib/data/domains/integrations';
+import { integrations, mcpServers } from '../src/lib/data/fixtures';
+import type { Integration } from '../src/lib/data/types';
 import { useStore } from '../src/lib/store/store';
 import { Route } from '../src/routes/integrations';
 
@@ -15,11 +19,11 @@ vi.mock('../src/lib/data/domains/integrations', async (importOriginal) => {
 
 const INITIAL = useStore.getState();
 
-function show() {
+function show(integrations: Integration[] = []) {
   const Integrations = Route.options.component;
   if (!Integrations) throw new Error('the integrations route has no component');
   useStore.setState({
-    integrations: [],
+    integrations,
     mcpServers,
     loaded: { ...useStore.getState().loaded, integrations: true },
   });
@@ -75,5 +79,88 @@ describe('Integrations: MCP server remove button (BB-287)', () => {
     // The first path of the trash icon in Icon.tsx.
     expect(icon?.innerHTML).toContain('M3 6h18');
     expect(remove.textContent).toBe('');
+  });
+});
+
+const githubBase: IntegrationExtended = {
+  id: 'github',
+  icon: 'github',
+  name: 'Github',
+  can: 'Browse repos, issues, and PRs; gated writes',
+  status: 'connected',
+  risky: true,
+  auth_type: 'oauth2',
+  connected: true,
+  configured: true,
+  credential_fields: [],
+  source: 'gh',
+  gh_cli: { installed: true, authenticated: true },
+};
+
+describe('Integrations: GitHub gh CLI', () => {
+  it('uses the gh CLI login instead of asking for OAuth client credentials', async () => {
+    show([githubBase]);
+
+    expect(await screen.findByText('Using the gh CLI login on this machine.')).toBeTruthy();
+    expect(screen.queryByText(/Admin needs to set OAuth client credentials/)).toBeNull();
+    const load = vi.mocked(loadIntegrations);
+    load.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'Disconnect integration' })).toBeNull();
+  });
+
+  it('tells you to run gh auth login when gh is installed but logged out', async () => {
+    show([
+      {
+        ...githubBase,
+        status: 'none',
+        connected: false,
+        configured: false,
+        source: null,
+        gh_cli: { installed: true, authenticated: false },
+      },
+    ]);
+
+    const load = vi.mocked(loadIntegrations);
+    load.mockClear();
+
+    expect(
+      await screen.findByText('Run gh auth login in your terminal, then check again.'),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  });
+
+  it('offers the gh CLI when it is not installed and OAuth is not configured', async () => {
+    show([
+      {
+        ...githubBase,
+        status: 'none',
+        connected: false,
+        configured: false,
+        source: null,
+        gh_cli: { installed: false, authenticated: false },
+      },
+    ]);
+
+    expect(
+      await screen.findByText(
+        'Install the gh CLI and run gh auth login, or set OAuth client credentials.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Needs setup' })).toBeDisabled();
+  });
+});
+
+describe('Integrations: web search without a provider (BB-451)', () => {
+  it('says that search is not set up, and claims no fallback', async () => {
+    show();
+    const tavily = { ...integrations[0], id: 'tavily', fallback_active: true };
+    act(() => useStore.setState({ integrations: [tavily] }));
+
+    expect((await screen.findByRole('status')).textContent).toBe(
+      "Web search isn't set up. Connect Tavily below so that Hachi can search the web.",
+    );
   });
 });

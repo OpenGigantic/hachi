@@ -82,8 +82,22 @@ def parse_og_file(filepath: str) -> OGFile:
     Returns:
         An OGFile object containing all parsed metadata, index, and nodes.
     """
-    raw_text = Path(filepath).read_text(encoding="utf-8")
+    return parse_og_text(Path(filepath).read_text(encoding="utf-8"), filepath)
 
+
+def parse_og_text(raw_text: str, filepath: str) -> OGFile:
+    """Parse the text of an .og file, for a caller that has already read it.
+
+    Args:
+        raw_text: The file's text.
+        filepath: The file that the nodes name as their source.
+
+    Returns:
+        An OGFile object containing all parsed metadata, index, and nodes.
+
+    Raises:
+        ValueError: If the text holds more nodes than the parser accepts.
+    """
     # Split the file into individual node sections
     node_splits = NODE_PATTERN.split(raw_text)
 
@@ -129,4 +143,5 @@ __all__ = [
     "OGIndexEntry",
     "OGNode",
     "parse_og_file",
+    "parse_og_text",
 ]

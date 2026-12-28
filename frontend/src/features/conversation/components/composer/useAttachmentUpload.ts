@@ -42,6 +42,7 @@ export function useAttachmentUpload(): AttachmentUpload {
             name: meta?.name ?? file.name,
             mediaType: meta?.media_type ?? optimistic.mediaType,
             size: meta?.size ?? file.size,
+            problem: meta?.problem ?? undefined,
           });
         })
         .catch((err: unknown) => {

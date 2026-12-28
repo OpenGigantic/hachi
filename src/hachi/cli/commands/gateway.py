@@ -15,6 +15,7 @@ from rich.padding import Padding
 from rich.panel import Panel
 
 from hachi.cli.activity_log import ActivityLog
+from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.frontend_build import find_frontend_dist
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, set_active_runtime
@@ -25,9 +26,12 @@ from hachi.cli.gateway_server import (
     _resolve_gateway_auth_token,
     _run_gateway_http_server,
     _start_log_file,
+    _start_wake_worker,
     _wait_for_gateway_readiness,
     _wait_until_interrupted,
 )
+from hachi.cli.open_files import allow_open_files
+from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import read_env
 from hachi.gateway._startup import startup_timeout_seconds
 from hachi.gateway.control_plane import GatewayHTTPServer
@@ -86,12 +90,14 @@ def _start_serve_gateway(
         OSError: If the server cannot start or does not answer the readiness route.
     """
     auth_token = _resolve_gateway_auth_token(host)
+    allow_open_files()
     runtime = _InProcessGatewayRuntime(on_event=activity.on_event)
     # Publish the active runtime so resume.py can rehydrate cold-start sessions.
     set_active_runtime(runtime)
 
+    plane = _build_gateway_control_plane(runtime=runtime, support=runtime)
     server = GatewayHTTPServer(
-        _build_gateway_control_plane(runtime=runtime, support=runtime),
+        plane,
         host=host,
         port=port,
         auth_token=auth_token,
@@ -106,6 +112,8 @@ def _start_serve_gateway(
         runtime.shutdown()
         set_active_runtime(None)
         raise
+    runtime.start_schedules()
+    _start_wake_worker(plane)
     return server, base_url, runtime, auth_token
 
 
@@ -206,11 +214,13 @@ def serve(
     _apply_quick_setup_if_needed()
     if not _pre_flight_check():
         raise typer.Exit(1)
+    stop_if_database_damaged()
 
     log_path = _start_log_file()
     activity = ActivityLog(console)
+    stop_as_with_ctrl_c()
     try:
-        with activity:
+        with activity, finish_first() as stop:
             server, base_url, runtime, auth_token = _start_serve_gateway(
                 host, port, _frontend_dist, activity
             )
@@ -220,6 +230,8 @@ def serve(
 
     try:
         with activity:
+            if stop.is_requested:
+                raise KeyboardInterrupt
             _print_serve_summary(base_url, log_path, web_ui=_frontend_dist is not None)
             # The gateway answers readiness by now, so the browser lands on a working page.
             if open_browser and _frontend_dist is not None:
@@ -228,6 +240,7 @@ def serve(
     except KeyboardInterrupt:
         console.print("\n  [dim]Stopping...[/dim]")
     finally:
+        ignore_repeats()
         # The activity log is closed by now, so closing connections adds no lines to it.
         runtime.shutdown()
         server.stop()

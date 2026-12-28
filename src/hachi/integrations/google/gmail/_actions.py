@@ -6,6 +6,7 @@ import base64
 import logging
 import mimetypes
 from email.message import EmailMessage
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,21 @@ def _attach_files(msg: EmailMessage, attachment_paths: list[str]) -> str | None:
             path.read_bytes(), maintype=maintype, subtype=subtype, filename=path.name
         )
     return None
+
+
+def _header(message: dict[str, Any], *names: str) -> str:
+    """Return the first of ``names`` that a message has, ignoring case as email does."""
+    values: dict[str, str] = {}
+    for header in message.get("payload", {}).get("headers", []):
+        values.setdefault(header["name"].lower(), header["value"])
+    return next((values[name.lower()] for name in names if values.get(name.lower())), "")
+
+
+def _reply_header(message: dict[str, Any]) -> str:
+    """Return the header that names who a reply to this message goes to."""
+    if "SENT" in message.get("labelIds", []):
+        return _header(message, "To")
+    return _header(message, "Reply-To", "From")
 
 
 class _GmailActions(GoogleService):
@@ -232,36 +248,35 @@ class _GmailActions(GoogleService):
 
         # Fetch the thread to get the latest message headers.
         thread_response = self.client.get(f"/gmail/v1/users/me/threads/{thread_id}")
-        messages = thread_response.get("messages", [])
+        messages = [
+            m for m in thread_response.get("messages", []) if "DRAFT" not in m.get("labelIds", [])
+        ]
         if not messages:
             return f"Thread {thread_id} not found."
 
         latest_msg = messages[-1]
-        headers = latest_msg.get("payload", {}).get("headers", [])
+        message_id = _header(latest_msg, "Message-ID")
+        subject = _header(latest_msg, "Subject")
+        reply_header = _reply_header(latest_msg)
 
-        message_id = next((h["value"] for h in headers if h["name"] == "Message-ID"), "")
-        subject = next((h["value"] for h in headers if h["name"] == "Subject"), "")
-        sender = next((h["value"] for h in headers if h["name"] == "From"), "")
-
-        # UC-MAIL-002: detect missing From header before sending to empty To:.
-        if not sender:
+        # UC-MAIL-002: detect a missing address before sending to empty To:.
+        if not reply_header:
             return (
-                f"Cannot reply to thread {thread_id}: the original message has no From: "
-                "header, so the reply recipient is unknown."
+                f"Cannot reply to thread {thread_id}: its last message names no address "
+                "to reply to, so the recipient is unknown."
             )
 
-        # Validate the extracted sender address.
-        ok, val = validate_emails([sender])
+        # The validator takes bare addresses, and a header usually has a name before each one.
+        recipients = [address for _, address in getaddresses([reply_header])]
+        ok, val = validate_emails(recipients)
         if not ok:
-            return (
-                f"Cannot reply to thread {thread_id}: the original From: header "
-                f"({sender!r}) is not a valid email address — {val}"  # prose: ignore
-            )
+            return f"Cannot reply to thread {thread_id} at {reply_header!r}: {val}"
+        to = ", ".join(recipients)
 
         # UC-MAIL-001: approval gate for the outbound send.
         approved, reason = self.require_approval(
             action="send_email",
-            summary=f"Reply to thread {thread_id} (recipient: {sender})",
+            summary=f"Reply to thread {thread_id} (recipient: {to})",
             detail=subject,
         )
         if not approved:
@@ -272,7 +287,7 @@ class _GmailActions(GoogleService):
 
         msg = EmailMessage()
         msg.set_content(body)
-        msg["To"] = sender
+        msg["To"] = to
         msg["Subject"] = subject
         if message_id:
             msg["In-Reply-To"] = message_id

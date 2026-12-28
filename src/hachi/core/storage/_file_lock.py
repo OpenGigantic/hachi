@@ -33,8 +33,11 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from errno import EACCES
 from pathlib import Path
+
+from hachi.core.errors import HachiError
 
 
 def _lock_path(path: Path) -> Path:
@@ -104,3 +107,38 @@ else:
                 yield
             finally:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+class NotWritableError(HachiError):
+    """A file can't be replaced, because Hachi can't write to its folder."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(
+            f"Hachi can't change {path}: {reason}. Make sure that it can write to the folder, "
+            "and try again.",
+            code="io.not_writable",
+        )
+
+
+@contextmanager
+def lock_to_replace(path: Path) -> Generator[None, None, None]:
+    """Hold the lock of *path* for a change that reads the file and then replaces it.
+
+    Args:
+        path: The file to change.
+
+    Yields:
+        None. The block runs while the lock is held.
+
+    Raises:
+        NotWritableError: If the file can't be replaced or locked. The block doesn't run then.
+    """
+    with ExitStack() as held:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not os.access(path.parent, os.W_OK):
+                raise PermissionError(EACCES, os.strerror(EACCES))
+            held.enter_context(file_lock(path))
+        except OSError as exc:
+            raise NotWritableError(path, exc.strerror or str(exc)) from exc
+        yield

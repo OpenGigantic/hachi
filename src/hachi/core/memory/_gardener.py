@@ -20,6 +20,8 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from hachi.core.memory._validity import has_ended
+
 logger = logging.getLogger(__name__)
 
 
@@ -155,19 +157,6 @@ def _jaccard(text_a: str, text_b: str) -> float:
     if not tok_a or not tok_b:
         return 0.0
     return len(tok_a & tok_b) / len(tok_a | tok_b)
-
-
-def _is_expired(valid_until: str) -> bool:
-    """Return True if valid_until is a past ISO-8601 date."""
-    if not valid_until:
-        return False
-    try:
-        import datetime
-
-        dt = datetime.datetime.fromisoformat(valid_until.replace("Z", "+00:00"))
-        return dt < datetime.datetime.now(tz=datetime.UTC)
-    except ValueError:
-        return False
 
 
 # ---------------------------------------------------------------------------
@@ -315,7 +304,7 @@ class MemoryGardener:
         proposals = []
         for name, occurrences in index.items():
             for node in occurrences:
-                if _is_expired(node.valid_until):
+                if has_ended(node.valid_until):
                     proposals.append(
                         GardeningProposal(
                             kind=ProposalKind.EXPIRE_STALE,

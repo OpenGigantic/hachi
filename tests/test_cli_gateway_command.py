@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import webbrowser
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +15,7 @@ from typer.testing import CliRunner
 from hachi.cli.first_run import _apply_quick_setup_if_needed
 from hachi.cli.frontend_build import _checkout_root
 from hachi.cli.main import app
-from hachi.core.config import MemorySettings
+from hachi.core.config import MemorySettings, ResolvedConfig
 from hachi.core.memory import describe_backend
 
 runner = CliRunner()
@@ -593,6 +595,7 @@ def test_run_repl_skips_gateway_bootstrap(monkeypatch) -> None:
     assert state["gateway_started"] is False
 
 
+@pytest.mark.usefixtures("isolated_hachi_home")
 def test_apply_quick_setup_runs_only_when_needed(monkeypatch) -> None:
     state: dict[str, int] = {
         "best_provider": 0,
@@ -631,6 +634,7 @@ def test_apply_quick_setup_runs_only_when_needed(monkeypatch) -> None:
     assert state == {"best_provider": 1, "build": 1, "apply": 1}
 
 
+@pytest.mark.usefixtures("isolated_hachi_home")
 def test_apply_quick_setup_skips_when_already_configured(monkeypatch) -> None:
     state: dict[str, int] = {
         "detect": 0,
@@ -680,6 +684,8 @@ def test_doctor_command_reports_environment(monkeypatch, tmp_path: Path) -> None
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        limits=ResolvedConfig().limits,
+        mcp_servers={},
     )
 
     class FakeOnboardingService:
@@ -749,6 +755,7 @@ def test_doctor_json_is_parseable(monkeypatch, tmp_path: Path) -> None:
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        limits=ResolvedConfig().limits,
     )
 
     class FakeOnboardingService:
@@ -1019,9 +1026,20 @@ def test_serve_reports_session_activity_and_keeps_log_records_off_the_terminal(
     assert "for the log file" not in result.output + "".join(capfd.readouterr())
 
 
+@pytest.fixture
+def heeds_ctrl_c() -> Iterator[None]:
+    """Make Ctrl+C raise KeyboardInterrupt, also in a test run that a script started with ``&``.
+
+    A shell script lets such a command ignore Ctrl+C, and the test would wait forever (BB-477).
+    """
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+@pytest.mark.usefixtures("heeds_ctrl_c")
 def test_ctrl_c_stops_the_wait_at_once() -> None:
     """BB-332: a wait on a lock ignores Ctrl+C on Windows until its timeout ends."""
-    import signal
     import threading
     import time
 

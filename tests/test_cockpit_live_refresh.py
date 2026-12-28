@@ -347,7 +347,7 @@ class TestCapabilityToggleLive:
         from hachi.client.gateway import GatewayClient
         from hachi.tui.cockpit.data import CockpitData
 
-        server = None
+        server = runtime = None
         try:
             token = _resolve_gateway_auth_token("127.0.0.1")
             server, base_url, runtime = _start_gateway_server(
@@ -377,6 +377,8 @@ class TestCapabilityToggleLive:
             )
 
         finally:
+            if runtime is not None:
+                runtime.shutdown()  # Or it runs schedules and tasks of the tests after this one.
             if server is not None:
                 try:
                     server.stop()

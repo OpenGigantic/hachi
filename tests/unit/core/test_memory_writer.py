@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from hachi.core.memory import MemoryIndex, MemoryNode, MemoryWriter
 
 
@@ -56,3 +58,28 @@ def test_a_long_fact_is_saved_whole(tmp_path: Path) -> None:
 
     [saved] = index.read_recent_facts(10)
     assert saved["content"] == fact.strip()
+
+
+@pytest.mark.parametrize(
+    ("dense", "file"),
+    [
+        ("User's sister has her birthday on June 15; user was shopping for a gift.", "sister"),
+        ("The user's husband has been helping a lot with cooking and caring.", "husband"),
+        ("User has a sister, whose birthday was in May 2023.", "sister"),
+        ("A friend of the user wrote 'The Art of Forgetting'.", "friend"),
+        ("User\u2019s nephew plays the piano.", "nephew"),
+        ("The user.", "person"),
+        # A name stays where it was, so a file that is there already gets the next fact too.
+        ("Rachel is getting married in 2024.", "rachel"),
+        ("Jean-Luc is the user's friend.", "jean-luc"),
+        ("Will is the user's brother.", "will"),
+        ("रवि शाकाहारी है।", "रवि"),
+    ],
+)
+def test_a_fact_about_a_person_without_a_name_goes_to_a_file_that_says_who_it_is(
+    tmp_path: Path, dense: str, file: str
+) -> None:
+    """BB-917: ``people/the.og`` and ``people/user-s.og`` held facts about everybody."""
+    MemoryWriter(tmp_path).write_nodes([MemoryNode(name="n", role="person", dense=dense)])
+
+    assert [path.stem for path in (tmp_path / "people").iterdir()] == [file]

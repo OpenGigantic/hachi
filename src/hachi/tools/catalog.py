@@ -10,6 +10,8 @@ from __future__ import annotations
 from hachi.tools.browser_tools import register_browser_tools
 from hachi.tools.config_tools import register_config_tools
 from hachi.tools.delegation_tools import register_delegation_tools
+from hachi.tools.file_query import register_file_query
+from hachi.tools.file_search import register_file_search
 from hachi.tools.file_tools import register_file_tools
 from hachi.tools.google_tools import register_google_tools
 from hachi.tools.memory_tools import register_session_tools
@@ -22,14 +24,24 @@ from hachi.tools.registration import ToolSpec, register_memory_tool_set
 from hachi.tools.sandbox_tools import register_sandbox_tools
 from hachi.tools.schedule_tools import register_schedule_tools
 from hachi.tools.search_tools import register_search_if_available
-from hachi.tools.vision_tools import register_vision_tools
-from hachi.tools.voice_tools import register_voice_tools
+from hachi.tools.vision_tools import register_session_vision_tools
+from hachi.tools.voice_tools import register_session_voice_tools
 from hachi.tools.workflow_tools import register_workflow_tools
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="os",
         register_fn=lambda d: register_os_tools(
+            d.tool_registry, d.gate, checkpoints=d.checkpoint_manager
+        ),
+    ),
+    ToolSpec(
+        name="file_search",
+        register_fn=lambda d: register_file_search(d.tool_registry, d.gate),
+    ),
+    ToolSpec(
+        name="file_query",
+        register_fn=lambda d: register_file_query(
             d.tool_registry, d.gate, checkpoints=d.checkpoint_manager
         ),
     ),
@@ -74,22 +86,14 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         # session model with VISION → inline; else router.select(VISION) → routed;
         # else graceful text fallback.
         name="vision",
-        register_fn=lambda d: register_vision_tools(
-            d.tool_registry,
-            d.gate,
-            provider_kind=d.provider_kind,
-            session_client=d.session_llm,
-            router=d.router,
-        ),
+        register_fn=register_session_vision_tools,
     ),
     ToolSpec(
         # Voice input: transcribe/synthesize audio.  Provider resolved via
-        # ProviderRegistry.get_speech(); falls back to SpeechToText.from_env()
+        # ProviderRegistry.get_speech(); falls back to the saved settings
         # when registry is unavailable.
         name="voice",
-        register_fn=lambda d: register_voice_tools(
-            d.tool_registry, d.gate, provider_registry=d.provider_registry
-        ),
+        register_fn=register_session_voice_tools,
     ),
     ToolSpec(
         # Web search + URL extraction.

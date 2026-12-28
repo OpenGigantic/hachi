@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from hachi.core.config import ProviderSettings
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.fastapi_app import create_gateway_app
 
@@ -33,7 +34,7 @@ def _cfg(
 ) -> SimpleNamespace:
     """Build a minimal config namespace matching what load_effective_config returns."""
     return SimpleNamespace(
-        provider=SimpleNamespace(
+        provider=ProviderSettings(
             kind=kind,
             model=model,
             allowed_models=allowed or [],

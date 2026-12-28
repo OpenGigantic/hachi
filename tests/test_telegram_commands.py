@@ -68,6 +68,7 @@ def test_slugify(name, expected):
 
 def _make_registry(tmp_path: Path, token: str = "test-token") -> TelegramCommandRegistry:
     reg = TelegramCommandRegistry(token=token, skills_dir=tmp_path)
+    reg._tg_call = lambda method, params: {"ok": True}
     return reg
 
 

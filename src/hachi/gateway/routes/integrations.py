@@ -185,7 +185,7 @@ def _add_disconnect_route(integrations_router: APIRouter) -> None:
             return error_response(404, "unknown_connector", f"Unknown connector: {connector_id!r}")
 
         result = await anyio.to_thread.run_sync(lambda: oauth_disconnect(connector_id))
-        status_info = connector_status(connector_id)
+        status_info = await anyio.to_thread.run_sync(lambda: connector_status(connector_id))
         return {**result, **status_info}
 
 

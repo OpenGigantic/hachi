@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from hachi.core.config import DEFAULT_MODEL
 from hachi.core.llm._routing.capability import Capability
 
 if TYPE_CHECKING:
@@ -42,16 +43,17 @@ class RoutingPolicy(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    default_model: str = "claude-haiku-4-5"
+    default_model: str = DEFAULT_MODEL
     capabilities: dict[Capability, list[str]] = {}
     auto: bool = False
 
     def candidates(self, cap: Capability) -> list[str]:
         """Return the ordered candidate model ids for *cap*.
 
-        An empty list means the router should derive candidates from the registry.
+        The first place of an id that the settings list twice counts, and empty ids are left
+        out. An empty list means the router should derive candidates from the registry.
         """
-        return self.capabilities.get(cap, [])
+        return list(dict.fromkeys(m for m in self.capabilities.get(cap, []) if m.strip()))
 
     def costly_capability_warnings(self, registry: ModelRegistry) -> list[str]:
         """Cost-governance guard (pure; never mutates routing).
@@ -82,7 +84,7 @@ class RoutingPolicy(BaseModel):
             return warnings
 
         for cap in (Capability.REASONING, Capability.CODING):
-            models = self.capabilities.get(cap) or [self.default_model]
+            models = self.candidates(cap) or [self.default_model]
             resolved = models[0] if models else self.default_model
             if not resolved or resolved == self.default_model:
                 continue
@@ -210,14 +212,14 @@ class RoutingPolicy(BaseModel):
 
 
 def _get_provider_model(config: object) -> str:
-    """Extract ``provider.model`` from config, defaulting to ``claude-haiku-4-5``."""
+    """Extract ``provider.model`` from config, or the general default."""
     provider = getattr(config, "provider", None)
     if provider is not None:
-        return str(getattr(provider, "model", "claude-haiku-4-5"))
+        return str(getattr(provider, "model", DEFAULT_MODEL))
     # config might be a dict (legacy path)
     if isinstance(config, dict):
         cfg_dict: dict[str, object] = config
         provider_section = cfg_dict.get("provider", {})
         if isinstance(provider_section, dict):
-            return str(provider_section.get("model", "claude-haiku-4-5"))
-    return "claude-haiku-4-5"
+            return str(provider_section.get("model", DEFAULT_MODEL))
+    return DEFAULT_MODEL

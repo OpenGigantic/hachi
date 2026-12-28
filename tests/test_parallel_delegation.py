@@ -261,6 +261,10 @@ def test_schema_structure() -> None:
     assert "tasks" in props
     assert props["tasks"]["type"] == "array"
     assert DELEGATE_PARALLEL_TASKS_SCHEMA["input_schema"]["required"] == ["tasks"]
+    task_props = props["tasks"]["items"]["properties"]
+    assert task_props["write_targets"]["type"] == "array"
+    assert task_props["write_targets"]["items"] == {"type": "string"}
+    assert task_props["model"]["type"] == "string"
 
 
 # ---------------------------------------------------------------------------

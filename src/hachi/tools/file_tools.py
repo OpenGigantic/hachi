@@ -16,6 +16,10 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.runtime.job_handlers import extract_now
+from hachi.core.storage import resolve_media_type
+from hachi.tools._file_reading import PART_PROPERTIES, take_part
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -76,6 +80,7 @@ READ_ATTACHMENT_SCHEMA: dict[str, Any] = {
                 "type": "string",
                 "description": "The file_id returned by attach_file or list_attachments.",
             },
+            **PART_PROPERTIES,
         },
         "required": ["file_id"],
     },
@@ -85,35 +90,6 @@ READ_ATTACHMENT_SCHEMA: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-_MIME_BY_SUFFIX: dict[str, str] = {
-    ".txt": "text/plain",
-    ".md": "text/markdown",
-    ".csv": "text/csv",
-    ".json": "application/json",
-    ".yaml": "application/x-yaml",
-    ".yml": "application/x-yaml",
-    ".toml": "application/toml",
-    ".py": "text/x-python",
-    ".js": "text/x-javascript",
-    ".ts": "text/x-typescript",
-    ".java": "text/x-java-source",
-    ".c": "text/x-c",
-    ".cpp": "text/x-c++",
-    ".rs": "text/x-rust",
-    ".go": "text/x-go",
-    ".rb": "text/x-ruby",
-    ".sh": "text/x-shellscript",
-    ".pdf": "application/pdf",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ".html": "text/html",
-    ".htm": "text/html",
-}
-
-
-def _infer_media_type(path: Path) -> str:
-    return _MIME_BY_SUFFIX.get(path.suffix.lower(), "application/octet-stream")
 
 
 def _get_pipeline() -> FilePipeline:
@@ -158,7 +134,7 @@ def _get_storage() -> Any:
 
 
 def _attach_file(path: str, media_type: str | None = None, **_: Any) -> str:
-    """Ingest *path* into the file store.
+    """Ingest *path* into the file store, and read its text.
 
     Returns a JSON string with the FileMeta fields.
     """
@@ -168,12 +144,12 @@ def _attach_file(path: str, media_type: str | None = None, **_: Any) -> str:
     if not p.is_file():
         return json.dumps({"error": f"Path is not a file: {path}"})
 
-    mime = media_type or _infer_media_type(p)
+    mime = resolve_media_type(p.name, media_type or "")
     try:
         pipeline = _get_pipeline()
         with p.open("rb") as fh:
             meta: FileMeta = pipeline.ingest(name=p.name, media_type=mime, data=fh)
-        return meta.model_dump_json()
+        return extract_now(meta).model_dump_json()
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
     except Exception as exc:
@@ -192,8 +168,14 @@ def _list_attachments(**_: Any) -> str:
         return json.dumps({"error": f"Failed to list attachments: {exc}"})
 
 
-def _read_attachment(file_id: str, **_: Any) -> str:
-    """Return extracted (guard_untrusted-wrapped) text for *file_id*."""
+def _read_attachment(
+    file_id: str, offset: int | None = None, limit: int | None = None, **_: Any
+) -> str:
+    """Return extracted (guard_untrusted-wrapped) text for *file_id*, or a part of it.
+
+    The text isn't put into JSON, which would count its line breaks twice and move the
+    offset at which the next part starts.
+    """
     # Reject path traversal.
     if "/" in file_id or "\\" in file_id or ".." in file_id:
         return json.dumps({"error": "Invalid file_id"})
@@ -206,21 +188,13 @@ def _read_attachment(file_id: str, **_: Any) -> str:
         if meta.status == "quarantined":
             return json.dumps({"error": "File is quarantined and cannot be read."})
         if meta.extracted_text_ref is None:
-            return json.dumps(
-                {
-                    "status": meta.status,
-                    "message": (
-                        "Extracted text not yet available. "
-                        f"Current status: {meta.status!r}. "
-                        "Try again after extraction completes."
-                    ),
-                }
-            )
+            reason = meta.problem or f"This file has no text. Its status is {meta.status!r}."
+            return json.dumps({"error": reason})
 
         storage = _get_storage()
         with storage.open(meta.extracted_text_ref) as fh:
             text = fh.read().decode("utf-8", errors="replace")
-        return json.dumps({"file_id": file_id, "name": meta.name, "text": text})
+        return take_part(text, offset, limit)
     except FileNotFoundError:
         return json.dumps({"error": f"Extracted text blob not found for {file_id!r}"})
     except Exception as exc:
@@ -234,40 +208,28 @@ def _read_attachment(file_id: str, **_: Any) -> str:
 
 
 def register_file_tools(registry: Any, gate: Any) -> None:
-    """Register file attachment tools into *registry*, gated by *gate*.
+    """Register the attachment tools into *registry*.
 
     Args:
         registry: :class:`~hachi.core.agent.ToolRegistry` instance.
-        gate:     :class:`~hachi.core.security.PermissionGate` instance.
+        gate:     :class:`~hachi.core.security.PermissionGate` that allows or refuses the path
+                  of a file to attach.
     """
 
-    def _gated(
-        fn: Callable[..., str], action: str, resource_key: str = "path"
-    ) -> Callable[..., str]:
-        """Wrap *fn* with a permission gate check."""
+    def _gated(tool: Callable[..., str], action: str) -> Callable[..., str]:
+        """Check the path that a call names. An attachment's id isn't a path."""
 
-        def _inner(**kwargs: Any) -> str:
-            resource = kwargs.get(resource_key, "files")
-            decision = gate.check_path(str(resource), action)
-            if not decision.allowed:
-                return json.dumps({"error": f"Permission denied: {decision.reason}"})
-            return fn(**kwargs)
+        def _checked(**kwargs: Any) -> str:
+            if (path := kwargs.get("path")) is not None:
+                decision = gate.check_path(str(path), action)
+                if not decision.allowed:
+                    return json.dumps({"error": f"Permission denied: {decision.reason}"})
+            return tool(**kwargs)
 
-        _inner.__name__ = fn.__name__
-        return _inner
+        return _checked
 
-    registry.register(
-        ATTACH_FILE_SCHEMA,
-        _gated(_attach_file, action="write", resource_key="path"),
-        group="files",
-    )
-    registry.register(
-        LIST_ATTACHMENTS_SCHEMA,
-        _gated(_list_attachments, action="read", resource_key="path"),
-        group="files",
-    )
-    registry.register(
-        READ_ATTACHMENT_SCHEMA,
-        _gated(_read_attachment, action="read", resource_key="file_id"),
-        group="files",
-    )
+    # Without a path, these reach only Hachi's own store. The user put its files there, or
+    # allowed it.
+    registry.register(ATTACH_FILE_SCHEMA, _gated(_attach_file, "write"), group="files")
+    registry.register(LIST_ATTACHMENTS_SCHEMA, _gated(_list_attachments, "read"), group="files")
+    registry.register(READ_ATTACHMENT_SCHEMA, _gated(_read_attachment, "read"), group="files")

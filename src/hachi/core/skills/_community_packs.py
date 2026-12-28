@@ -5,7 +5,7 @@ Lets users share and install `.og` skill packs from GitHub repos or direct URLs.
 Pack resolution order
 ----------------------
 1. ``user/repo`` shorthand  → GitHub archive tarball
-   ``https://github.com/{user}/{repo}/archive/refs/heads/{ref}.tar.gz``
+   ``https://codeload.github.com/{user}/{repo}/tar.gz/{ref}``
 2. Full ``https://...`` URL ending in ``.tar.gz`` / ``.zip``  → direct download
 3. Full ``https://...`` URL ending in ``.og``  → single-skill install
 4. Local ``/path/to/dir``  → directory copy (no HTTP)
@@ -95,6 +95,7 @@ class _FetchResult:
 # ---------------------------------------------------------------------------
 
 _GITHUB_SHORTHAND = re.compile(r"^[\w.-]+/[\w.-]+(?:@[\w/.-]+)?$")
+_GITHUB_ARCHIVE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/archive/(.+)\.(tar\.gz|zip)$")
 
 
 def _parse_shorthand(spec: str) -> tuple[str, str, str]:
@@ -111,7 +112,12 @@ def _parse_shorthand(spec: str) -> tuple[str, str, str]:
 
 
 def _github_archive_url(user: str, repo: str, ref: str) -> str:
-    return f"{_GITHUB_HOST}/{user}/{repo}/archive/refs/heads/{ref}.tar.gz"
+    return f"{_GITHUB_HOST}/{user}/{repo}/archive/{ref}.tar.gz"
+
+
+def _direct_url(url: str) -> str:
+    """Return where a GitHub archive link redirects to, or any other URL unchanged."""
+    return _GITHUB_ARCHIVE.sub(r"https://codeload.github.com/\1/\3/\2", url)
 
 
 def _derive_pack_name(url: str) -> str:
@@ -509,8 +515,9 @@ def install_pack(
         pack_name = repo
 
     dest = _resolve_pack_dir(packs_root, pack_name)
-    net_result = _validate_url(archive_url)
-    raw = fetcher(archive_url) if fetcher is not None else _default_fetcher(archive_url, net_result)
+    url = _direct_url(archive_url)
+    net_result = _validate_url(url)
+    raw = fetcher(url) if fetcher is not None else _default_fetcher(url, net_result)
     dest.mkdir(parents=True, exist_ok=True)
     written = _extract_remote_payload(archive_url, raw, dest)
     dest, effective_name, meta = _finalize_pack_dir(

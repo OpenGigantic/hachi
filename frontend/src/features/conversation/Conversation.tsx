@@ -7,7 +7,7 @@
 // rows, ConversationComposer, and ContinuousVoice) live in ./components. This file
 // keeps only the screen's own state and layout.
 
-import { type ReactNode, useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useSearch, useNavigate } from '@tanstack/react-router';
 import { useStore } from '../../lib/store/store';
 import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
@@ -18,28 +18,30 @@ import { TopBarActions } from '../../components/shell/TopBarActions';
 import { RoundIconButton } from '../../components/ui/RoundIconButton';
 import { HachiMascot } from '../../components/brand/HachiMascot';
 import { LeashPrompt } from '../../components/brand/LeashPrompt';
-import type { Integration } from '../../lib/data/types';
+import type { Integration, Session } from '../../lib/data/types';
 // Side-effect import: registers the "chat" loader with bootstrapLiveData()
 // and makes loadSessions available for the per-route refresh below.
 import {
   loadSessions,
   loadConversationHistory,
-  abortSseLive,
-  deleteSessionLive,
+  leaveConversationPageLive,
   cleanupEmptySessionsLive,
   getLiveSessionId,
 } from '../../lib/data/domains/chat';
 import ContinuousVoice from './components/ContinuousVoice';
 import { getVoiceConfig } from '../../lib/data/domains/voice';
+import { DeleteConversationDialog } from './components/DeleteConversationDialog';
 import { SessionPicker } from './components/SessionPicker';
 import { MessageItem } from './components/MessageItem';
 import { StarterButton } from './components/StarterButton';
 import { ConversationComposer } from './components/composer/ConversationComposer';
 import { JumpToLatest } from '../../components/ui/JumpToLatest';
 import { PendingCard } from '../../components/ui/PendingCard';
+import { canResend, isUnfinished, isWorking } from '../../lib/data/domains/chatTranscript';
 import { editMessage, openPastConversation } from './data';
 import { canEditMessage } from './editing';
 import { CHAT_STARTERS, FIRST_VISIT_STARTERS } from './starters';
+import { useFollowOutput } from './useFollowOutput';
 import styles from './Conversation.module.css';
 
 // ---- Conversation component ----------------------------------------
@@ -73,22 +75,13 @@ export function Conversation({
   );
   const loadingHistory = isPastSession && !pastMessages;
 
-  // Narrow the messages subscription to avoid re-running all derived state on
-  // every store flush (which happens ~20×/s during streaming).
-  // We subscribe to the array reference directly but use a stable memoized
-  // list keyed on a cheap signature so React skips reconciling completed bubbles
-  // when only the streaming tail changes.
-  const messagesRaw = useStore((s) => s.messages);
-  const messagesLen = messagesRaw.length;
-  const lastMsgId = messagesLen > 0 ? messagesRaw[messagesLen - 1].id : -1;
-  // A send's turn is bound to your message after the reply ends, which changes neither the
-  // list's length nor its last message, so the count of bound turns re-creates it too.
-  const boundTurns = useStore((s) => s.messages.reduce((n, m) => (m.turn ? n + 1 : n), 0));
+  const liveMessages = useStore((s) => s.messages);
   const streaming = useStore((s) => !isPastSession && s.streaming);
   const inContext = useStore((s) => (isPastSession ? null : s.inContext));
   const operator = useStore((s) => s.operator);
   const integrations = useStore((s) => s.integrations);
   const startTask = useStore((s) => s.startTask);
+  const retryMessage = useStore((s) => s.retryMessage);
   const openSetup = useStore((s) => s.openSetup);
   const sessionsLoaded = useStore((s) => s.loaded.sessions);
   const isMobile = useIsMobile();
@@ -101,27 +94,14 @@ export function Conversation({
   const dataMode = useStore((s) => s.dataMode);
   const showToast = useStore((s) => s.showToast);
 
-  // Memoize the messages array passed to the list: re-create only when length,
-  // last id, streaming flag, or bound turn count changes (not on every token flush
-  // of the tail).
-  // This means the .map() over the list re-runs only on structural changes, not
-  // on every ~48ms delta flush. MessageItem is already React.memo'd so even
-  // when messages is a new array, unchanged items bail out in reconciliation.
-  const streamingText = streaming && messagesLen > 0 ? messagesRaw[messagesLen - 1].text : '';
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the list re-creates only when its shape or the streaming tail changes, not on every store flush
-  const liveMessages = useMemo(
-    () => messagesRaw,
-    [messagesLen, lastMsgId, streaming, streamingText, boundTurns],
-  );
   const messages = isPastSession ? (pastMessages ?? []) : liveMessages;
+  const chatEmpty = messages.length === 0;
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  // followOutputRef drives the rAF pin (non-stale); followingState drives the pill render.
-  const followOutputRef = useRef(true);
-  const [following, setFollowing] = useState(true);
+  const { scrollRef, contentRef, isAway, onScroll, jumpToEnd } = useFollowOutput(chatEmpty);
   // M8: session picker open state
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerButton = useRef<HTMLButtonElement>(null);
+  const [deleting, setDeleting] = useState<Session | null>(null);
 
   // Continuous-voice overlay state
   const [continuousOpen, setContinuousOpen] = useState(false);
@@ -138,7 +118,12 @@ export function Conversation({
   // re-renders during a turn; all prior messages stay stable. The streaming text
   // itself is chunked (StreamingText) so its own re-render cost is bounded.
   const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
-  const editView = { liveSessionId: getLiveSessionId(), streaming, isPastSession };
+  const editView = {
+    liveSessionId: getLiveSessionId(),
+    // A stopped turn can still say something, which would then stand below the edit.
+    streaming: streaming || liveMessages.some(isUnfinished),
+    isPastSession,
+  };
   const isStreamingLast = streaming && lastMsg?.role === 'hachi';
 
   // Streaming chat was silent to screen readers: no aria-live region existed
@@ -201,54 +186,7 @@ export function Conversation({
     });
   }, [pastId, navigate]);
 
-  // Abort the SSE stream when the conversation screen unmounts so the reader
-  // is released and the idle timeout doesn't keep it alive in the background.
-  useEffect(() => {
-    return () => {
-      abortSseLive();
-    };
-  }, []);
-
-  // Follow output while the user is near the bottom.
-  // Use requestAnimationFrame to batch many rapid flush events into at most one
-  // scrollTop write per frame (~60/s cap), avoiding a forced layout reflow on
-  // every ~48ms token flush (~20/s). The rAF is cancelled and re-scheduled on
-  // each effect run so multiple flushes in the same frame coalesce into one write.
-  const streamingLen = isStreamingLast ? (lastMsg?.text.length ?? 0) : 0;
-  const chatEmpty = messages.length === 0;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new messages and streamed text trigger the pin
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (messages.length === 0) {
-      el.scrollTop = 0;
-      followOutputRef.current = true;
-      setFollowing(true);
-      return;
-    }
-    if (!followOutputRef.current) return;
-    const frame = requestAnimationFrame(() => {
-      if (followOutputRef.current) el.scrollTop = el.scrollHeight;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [messages.length, streamingLen]);
-
-  const handleTranscriptScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
-    followOutputRef.current = atBottom;
-    setFollowing(atBottom);
-  }, []);
-
-  const jumpToLatest = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    followOutputRef.current = true;
-    setFollowing(true);
-    el.focus();
-  }, []);
+  useEffect(() => leaveConversationPageLive, []);
 
   // An empty assistant bubble after a failed send does not mean Hachi is working.
   const { state } = useHachiStatus();
@@ -288,19 +226,12 @@ export function Conversation({
   if (isPastSession) welcomeTitle = 'No messages in this conversation';
   else if (firstVisit) welcomeTitle = 'Welcome. Hachi is ready';
 
-  const handleDeleteSession = (sessionId: string) => {
+  const handleDeleteSession = (session: Session) => {
     if (dataMode !== 'live') {
       showToast('Session deletion is available in live mode only', 'blocked');
       return;
     }
-    void (async () => {
-      const ok = await deleteSessionLive(sessionId);
-      if (ok) {
-        showToast('Session deleted', 'success');
-      } else {
-        showToast('Could not delete session. Please try again', 'blocked');
-      }
-    })();
+    setDeleting(session);
   };
 
   // FIX 3: clean up 0-message sessions via backend route
@@ -315,15 +246,11 @@ export function Conversation({
     })();
   };
 
-  // Retry in place: reuses the failed assistant bubble and
-  // re-sends the last prompt without appending a duplicate "you" message. Also relies
-  // on the SSE session guard (chat.ts) so a stale stream can't render a foreign reply.
-  const handleRetry = useCallback(() => {
-    useStore.getState().retryLastMessage();
-  }, []);
-
   return (
-    <div className={isAsideShown ? [styles.root, styles.withAside].join(' ') : styles.root}>
+    <div
+      className={isAsideShown ? [styles.root, styles.withAside].join(' ') : styles.root}
+      data-chat
+    >
       {/* ---- header ---- */}
       {/* A phone has no room for the header: New chat and the header's actions go to the
           top bar, and conversations are listed in the menu. */}
@@ -414,15 +341,22 @@ export function Conversation({
             {aside}
           </div>
         )}
-        {!following && (streaming || messages.length > 0) && (
-          <JumpToLatest onClick={jumpToLatest} label="↓ New reply" />
+        {isAway && inContext && (
+          <JumpToLatest
+            onClick={jumpToEnd}
+            label="↓ Hachi needs your answer"
+            ariaLabel="Hachi needs your answer. Go to the request"
+          />
+        )}
+        {isAway && !inContext && !chatEmpty && (
+          <JumpToLatest onClick={jumpToEnd} label="↓ New reply" />
         )}
         <div
           ref={scrollRef}
-          onScroll={chatEmpty ? undefined : handleTranscriptScroll}
+          onScroll={chatEmpty ? undefined : onScroll}
           className={['hachi-scroll', styles.scrollArea].filter(Boolean).join(' ')}
         >
-          <div className={styles.transcriptColumn}>
+          <div ref={contentRef} className={styles.transcriptColumn}>
             {/* ---- empty / welcome state ---- */}
             {loadingHistory && <PendingCard label="Loading conversation..." />}
             {chatEmpty && !loadingHistory && (
@@ -463,7 +397,7 @@ export function Conversation({
                 {messages.map((msg, idx) => {
                   const editable = canEditMessage(msg, editView);
                   const isLast = idx === messages.length - 1;
-                  const streamingThis = isLast && isStreamingLast;
+                  const streamingThis = msg.replyTurn ? isWorking(msg) : isLast && isStreamingLast;
                   return (
                     // `contain: content` on the streaming row bounds its reflow/paint
                     // so the growing text never re-lays-out the messages above it.
@@ -473,7 +407,13 @@ export function Conversation({
                         isLast={isLast}
                         isStreaming={streamingThis}
                         operator={operator}
-                        onRetry={isPastSession ? undefined : handleRetry}
+                        onRetry={
+                          isPastSession ||
+                          (streaming && msg.error) ||
+                          !canResend(messages[idx - 1], msg)
+                            ? undefined
+                            : retryMessage
+                        }
                         onEdit={editable ? editMessage : undefined}
                       />
                     </div>
@@ -484,7 +424,7 @@ export function Conversation({
 
             {/* ---- in-context leash prompt ---- */}
             {inContext && (
-              <div className={styles.leashRow}>
+              <div key={inContext.approvalId} className={styles.leashRow}>
                 {/* spacer aligns with Hachi avatar column */}
                 <div className={styles.avatarSpacer} />
                 <LeashPrompt
@@ -513,6 +453,16 @@ export function Conversation({
             gatewayReady={gatewayVoiceReady ?? false}
           />
         </div>
+      )}
+
+      {deleting && (
+        <DeleteConversationDialog
+          session={deleting}
+          onDeleted={() => {
+            if (deleting.id === sessionParam) void navigate({ to: '/', replace: true });
+          }}
+          onClose={() => setDeleting(null)}
+        />
       )}
 
       {/* ---- continuous voice overlay ---- */}

@@ -12,7 +12,12 @@ from __future__ import annotations
 
 from hachi.cli.wizard._guided import WizardResult, run_guided_setup, run_setup_before_start
 from hachi.cli.wizard._menu import SelectOption, select_option
-from hachi.cli.wizard._providers import CUSTOM_ENDPOINT_KIND, PROVIDER_CATALOG, ProviderSpec
+from hachi.cli.wizard._providers import (
+    CUSTOM_ENDPOINT_KIND,
+    PROVIDER_CATALOG,
+    ProviderSpec,
+    normalize_base_url,
+)
 
 __all__ = [
     "CUSTOM_ENDPOINT_KIND",
@@ -20,6 +25,7 @@ __all__ = [
     "ProviderSpec",
     "SelectOption",
     "WizardResult",
+    "normalize_base_url",
     "run_guided_setup",
     "run_setup_before_start",
     "select_option",

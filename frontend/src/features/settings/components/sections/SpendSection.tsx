@@ -6,10 +6,16 @@
 import { useState, useEffect, useRef, useId } from 'react';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
-import { setLimitsLive } from '../../../../lib/data/domains/config';
+import { setSpendCapLive } from '../../../../lib/data/domains/config';
 import { PanelHeader } from '../panel';
 import { apiGet } from '../../../../lib/data/client';
-import { EMPTY_VALUE } from '../../../../lib/ui/format';
+import { describeOtherCaps, type SpendCap } from '../../../../lib/data/spendCap';
+import {
+  EMPTY_VALUE,
+  fmtDailyCap,
+  fmtUSD,
+  TODAY_SPEND_NOT_LOADED,
+} from '../../../../lib/ui/format';
 import styles from './SpendSection.module.css';
 import panelStyles from '../panel.module.css';
 
@@ -51,7 +57,7 @@ interface CSpendResponse {
   modalities?: CSpendModalities;
   // per-session
   session?: CSpendSession;
-  // cumulative all-time
+  // everything spent today
   cumulative_usd?: number;
   // legacy fields still present (don't break existing loading)
   turns?: unknown[];
@@ -62,28 +68,55 @@ interface CSpendResponse {
 
 interface SpendCapInputProps {
   label: string;
-  value: number;
-  onCommit: (v: number) => void;
+  value: SpendCap;
+  /** The environment variable that sets the cap, when the settings have none. */
+  variable: string | undefined;
+  /** Called with the new cap, or with null to remove it. */
+  onCommit: (v: number | null) => void;
 }
 
-function SpendCapInput({ label, value, onCommit }: SpendCapInputProps) {
+/** The cap as editable text. It is exact, so opening and leaving the field changes nothing. */
+function capInputText(value: SpendCap): string {
+  if (value == null) return '';
+  const cents = value.toFixed(2);
+  return Number(cents) === value ? cents : String(value);
+}
+
+function capDisplayText(value: SpendCap): string {
+  if (value === undefined) return 'Not loaded';
+  return value === null ? 'No cap' : `$${capInputText(value)}`;
+}
+
+function SpendCapInput({ label, value, variable, onCommit }: SpendCapInputProps) {
   const [editing, setEditing] = useState(false);
-  const [localVal, setLocalVal] = useState(String(value.toFixed(2)));
+  const [localVal, setLocalVal] = useState(capInputText(value));
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const displayRef = useRef<HTMLButtonElement>(null);
   const inputId = useId();
+  const labelId = `${inputId}-label`;
   const errorId = `${inputId}-error`;
 
   useEffect(() => {
     if (editing) {
-      setLocalVal(String(value.toFixed(2)));
+      setLocalVal(capInputText(value));
       setError(null);
       inputRef.current?.focus();
       inputRef.current?.select();
     }
   }, [editing, value]);
 
+  function removeCap() {
+    // The Remove button goes away with the cap, so move focus to the value first.
+    displayRef.current?.focus();
+    onCommit(null);
+  }
+
   function commit() {
+    if (localVal === capInputText(value)) {
+      setEditing(false);
+      return;
+    }
     const parsed = parseFloat(localVal);
     if (Number.isNaN(parsed) || parsed <= 0) {
       setError('Enter a number greater than $0');
@@ -109,7 +142,7 @@ function SpendCapInput({ label, value, onCommit }: SpendCapInputProps) {
 
   return (
     <div className={styles.capField}>
-      <label htmlFor={inputId} className={styles.capLabel}>
+      <label id={labelId} htmlFor={inputId} className={styles.capLabel}>
         {label}
       </label>
       {editing ? (
@@ -141,18 +174,41 @@ function SpendCapInput({ label, value, onCommit }: SpendCapInputProps) {
           )}
         </>
       ) : (
-        <button
-          type="button"
-          className={['hachi-spend-cap-display-btn', styles.capDisplay].filter(Boolean).join(' ')}
-          id={inputId}
-          onClick={() => setEditing(true)}
-          title="Click to edit"
-        >
-          ${value.toFixed(2)}
-          <span className={styles.editIcon}>
-            <Icon name="pencil" size={13} />
-          </span>
-        </button>
+        <div className={styles.capInputRow}>
+          <button
+            type="button"
+            ref={displayRef}
+            className={['hachi-spend-cap-display-btn', styles.capDisplay].filter(Boolean).join(' ')}
+            id={inputId}
+            aria-labelledby={`${labelId} ${inputId}`}
+            onClick={() => setEditing(true)}
+            disabled={value === undefined}
+            title={value === undefined ? undefined : 'Click to edit'}
+          >
+            {capDisplayText(value)}
+            {value !== undefined && (
+              <span className={styles.editIcon}>
+                <Icon name="pencil" size={13} />
+              </span>
+            )}
+          </button>
+          {value != null && !variable && (
+            <button
+              type="button"
+              className={styles.removeCap}
+              onClick={removeCap}
+              aria-label={`Remove ${label.toLowerCase()}`}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+      )}
+      {value != null && variable && (
+        <div className={styles.capSource}>
+          Set by the environment variable {variable}, so it can't be removed here. A cap that you
+          enter here goes before it.
+        </div>
       )}
     </div>
   );
@@ -182,7 +238,8 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
     return <div className={styles.breakdownLoading}>Loading breakdown…</div>;
   }
 
-  const models = Array.isArray(data?.models) ? data.models : [];
+  // Without an open conversation, the gateway puts today's total in a row of this name.
+  const models = (data?.models ?? []).filter((row) => row.model !== 'durable-ledger');
   const hasModels = models.length > 0;
   const modalities = data?.modalities ?? null;
   const hasModalities = modalities != null && Object.keys(modalities).length > 0;
@@ -204,7 +261,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
       {/* Per-model */}
       {hasModels && (
         <div>
-          <div className={styles.modelsHeading}>Per model (today)</div>
+          <div className={styles.modelsHeading}>Per model (latest conversation)</div>
           <table className={styles.modelsTable}>
             <thead>
               <tr>
@@ -231,7 +288,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
       {/* Per-feature (R10) */}
       {data?.by_feature && Object.keys(data.by_feature).length > 0 && (
         <div>
-          <div className={styles.featuresHeading}>By feature (this session)</div>
+          <div className={styles.featuresHeading}>By feature (latest conversation)</div>
           <table className={styles.featuresTable}>
             <thead>
               <tr>
@@ -262,13 +319,15 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
       {/* Per-modality */}
       {hasModalities && (
         <div>
-          <div className={styles.modalitiesHeading}>By modality (today)</div>
+          <div className={styles.modalitiesHeading}>By modality</div>
           <div className={styles.modalityList}>
             {Object.entries(modalities ?? {}).map(
               ([key, val]) =>
                 val != null && (
                   <div key={key} className={styles.modalityTile}>
-                    <span className={styles.modalityName}>{key}</span>
+                    <span className={styles.modalityName}>
+                      {key === 'text' ? 'Text (latest conversation)' : `${key} (today)`}
+                    </span>
                     <span className={styles.modalityAmount}>{usd(val)}</span>
                   </div>
                 ),
@@ -282,7 +341,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
         <div className={styles.totalsRow}>
           {hasSession && typeof session.cost_usd === 'number' && (
             <div className={styles.sessionTile}>
-              <span className={styles.sessionLabel}>This session</span>
+              <span className={styles.sessionLabel}>Latest conversation</span>
               <span className={styles.sessionAmount}>{usd(session.cost_usd)}</span>
               {typeof session.turns === 'number' && (
                 <span className={styles.sessionTurns}>
@@ -293,7 +352,7 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
           )}
           {hasCumulative && (
             <div className={styles.allTimeTile}>
-              <span className={styles.allTimeLabel}>All time</span>
+              <span className={styles.allTimeLabel}>Today</span>
               <span className={styles.allTimeAmount}>{usd(cumulative)}</span>
             </div>
           )}
@@ -307,12 +366,10 @@ function SpendBreakdown({ data, loading }: SpendBreakdownProps) {
 
 export default function SpendSection() {
   const spent = useStore((s) => s.spent);
-  const budget = useStore((s) => s.budget);
   const taskCap = useStore((s) => s.taskCap);
   const dailyCap = useStore((s) => s.dailyCap);
-  const setTaskCap = useStore((s) => s.setTaskCap);
-  const setDailyCap = useStore((s) => s.setDailyCap);
-  const showToast = useStore((s) => s.showToast);
+  const today = useStore((s) => s.dailySpend);
+  const otherCaps = today ? describeOtherCaps(today) : [];
 
   // C-SPEND breakdown data fetched locally (not in store).
   const [breakdownData, setBreakdownData] = useState<CSpendResponse | null>(null);
@@ -336,27 +393,7 @@ export default function SpendSection() {
     };
   }, []);
 
-  async function persistLimits() {
-    const s = useStore.getState();
-    try {
-      await setLimitsLive(s.taskCap, s.dailyCap);
-      showToast('Spend limits saved', 'success');
-    } catch {
-      showToast('Could not save limits. Try again', 'blocked');
-    }
-  }
-
-  function handleTaskCap(v: number) {
-    setTaskCap(v);
-    void persistLimits();
-  }
-  function handleDailyCap(v: number) {
-    setDailyCap(v);
-    void persistLimits();
-  }
-
-  const spentStr = `$${Number(spent).toFixed(2)}`;
-  const pct = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
+  const isTodayLoaded = spent !== undefined && dailyCap !== undefined;
 
   return (
     <div className={styles.section}>
@@ -371,17 +408,48 @@ export default function SpendSection() {
         </div>
 
         <div className={styles.capRow}>
-          <SpendCapInput label="Per-task cap" value={taskCap} onCommit={handleTaskCap} />
-          <SpendCapInput label="Daily cap" value={dailyCap} onCommit={handleDailyCap} />
+          <SpendCapInput
+            label="Per-task cap"
+            value={taskCap}
+            variable={today?.cap_variables.max_turn_cost_usd}
+            onCommit={(usd) => void setSpendCapLive('taskCap', usd)}
+          />
+          <SpendCapInput
+            label="Daily cap"
+            value={dailyCap}
+            variable={today?.cap_variables.max_daily_cost_usd}
+            onCommit={(usd) => void setSpendCapLive('dailyCap', usd)}
+          />
         </div>
 
-        <div className={styles.todayLabel}>Today, against ${dailyCap.toFixed(2)}</div>
-        <div className={styles.meter}>
-          <div className={styles.meterFill} style={{ width: `${pct}%` }} />
+        {today?.caps_notice && (
+          <div role="alert" className={styles.capError}>
+            {today.caps_notice}
+          </div>
+        )}
+        <div className={styles.capHint}>
+          {otherCaps.length > 0 && <p>Also in force: {otherCaps.join(', ')}.</p>}
+          <p>
+            A change counts for new conversations. An open one keeps the caps that it started with.
+          </p>
         </div>
-        <div className={styles.costSummary}>
-          What's costing money: model calls {spentStr} · tools $0.00
+
+        <div className={styles.todayLabel}>
+          {isTodayLoaded ? `${fmtUSD(spent)} ${fmtDailyCap(dailyCap)}` : TODAY_SPEND_NOT_LOADED}
         </div>
+        {isTodayLoaded && dailyCap !== null && (
+          <div className={styles.meter}>
+            <div
+              className={styles.meterFill}
+              style={{ width: `${Math.min(100, Math.round((spent / dailyCap) * 100))}%` }}
+            />
+          </div>
+        )}
+        {spent !== undefined && (
+          <div className={styles.costSummary}>
+            What's costing money: model calls {fmtUSD(spent)} · tools $0.00
+          </div>
+        )}
       </div>
 
       {/* C-SPEND breakdown */}

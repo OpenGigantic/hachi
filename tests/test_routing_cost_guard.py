@@ -23,6 +23,16 @@ def test_warns_when_reasoning_pinned_to_pricier_model_than_default() -> None:
     assert any("reasoning" in w and "gpt-4o" in w for w in warns), warns
 
 
+def test_an_empty_name_before_the_pricier_model_does_not_hide_it() -> None:
+    """BB-559: the guard looked only at the first name, and chats use the second."""
+    policy = RoutingPolicy(
+        default_model="gpt-4o-mini",
+        capabilities={Capability.REASONING: ["", "gpt-4o"]},
+    )
+    warns = policy.costly_capability_warnings(_registry())
+    assert any("reasoning" in w and "gpt-4o" in w for w in warns), warns
+
+
 def test_silent_when_reasoning_uses_the_default() -> None:
     policy = RoutingPolicy(
         default_model="gpt-4o-mini",

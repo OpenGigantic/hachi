@@ -5,6 +5,9 @@
 
 import { ApiError, isNetworkError } from '../client';
 import type { ChatMessage, Session } from '../types';
+import { withNotice } from './chatTranscript';
+
+export const GATEWAY_UNREACHABLE = 'Cannot reach the gateway. Check that hachi serve is running.';
 
 /** Return a user-facing message for a failed prompt submission. */
 export function promptFailureMessage(err: unknown): string {
@@ -18,20 +21,15 @@ export function promptFailureMessage(err: unknown): string {
     return err.message;
   }
   if (isNetworkError(err)) {
-    return 'Cannot reach the gateway. Check that hachi serve is running.';
+    return GATEWAY_UNREACHABLE;
+  }
+  if (err instanceof ApiError && err.status >= 500 && !err.code) {
+    return 'Something went wrong. Please try again.'; // The gateway names each failure it knows.
   }
   if (err instanceof ApiError && err.message) {
     return err.message;
   }
   return 'Send failed. Please try again.';
-}
-
-export interface RecoveryStore {
-  messages: ChatMessage[];
-  sessions: Session[];
-  hydrate(patch: { streaming?: boolean; messages?: ChatMessage[]; sessions?: Session[] }): void;
-  setReconnecting(value: boolean): void;
-  showToast(message: string, tone: 'info' | 'blocked'): void;
 }
 
 export interface PromptFailureState {
@@ -55,24 +53,18 @@ export function promptFailureState(
   };
 }
 
-/** Apply the failed-prompt state to *store* and return the message shown. */
-export function applyPromptFailure(store: RecoveryStore, hachiMsgId: number, err: unknown): string {
-  const failure = promptFailureState(store.messages, hachiMsgId, err);
-  store.setReconnecting(failure.reconnecting);
-  store.hydrate({ streaming: false, messages: failure.messages });
-  store.showToast(failure.message, 'blocked');
-  return failure.message;
-}
-
-/** Mark the empty assistant bubble as a failed turn with *message*. */
+/** Say in the assistant bubble why the turn failed, after the text it already has. */
 export function failedPromptMessages(
   messages: ChatMessage[],
   hachiMsgId: number,
   message: string,
 ): ChatMessage[] {
-  return messages.map((m) =>
-    m.id === hachiMsgId && m.text === '' ? { ...m, text: message, error: true } : m,
-  );
+  return messages.map((m) => {
+    if (m.id !== hachiMsgId) return m;
+    return m.text === ''
+      ? { ...m, text: message, error: true }
+      : { ...m, text: withNotice(m.text, message) };
+  });
 }
 
 /** Return the message shown when the active session is gone. */
@@ -103,21 +95,6 @@ export function sessionResetState(
   };
 }
 
-/** Apply the lost-session state to *store* and return the message shown. */
-export function applySessionReset(
-  store: RecoveryStore,
-  hachiMsgId: number,
-  isExpired: boolean,
-): string {
-  const reset = sessionResetState(store.messages, store.sessions, hachiMsgId, isExpired);
-  store.hydrate({
-    streaming: false,
-    sessions: reset.sessions,
-    messages: reset.messages,
-  });
-  return reset.message;
-}
-
 /** Fill the assistant bubble from a successful session-expiry retry. */
 export function retriedPromptMessages(
   messages: ChatMessage[],
@@ -126,6 +103,8 @@ export function retriedPromptMessages(
   fallback: string,
 ): ChatMessage[] {
   return messages.map((m) =>
-    m.id === hachiMsgId && m.text === fallback ? { ...m, text: response || fallback } : m,
+    m.id === hachiMsgId && m.text === fallback && response
+      ? { ...m, text: response, error: false }
+      : m,
   );
 }

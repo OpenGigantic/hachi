@@ -14,7 +14,7 @@ Covers:
   11. Sub-agent peek_skill on scope=orchestrator node returns empty result
   12. Main orchestrator peek_skill on scope=orchestrator node returns content
   13. Sub-agent load_skill on scope=orchestrator node returns not-visible error
-  14. register_delegation_tools passes skill_engine to _make_delegate_task
+  14. register_delegation_tools passes skill_engine and lease_manager to delegation
 """
 
 from __future__ import annotations
@@ -301,14 +301,17 @@ def test_register_delegation_tools_passes_engine() -> None:
 
     registry = MagicMock()
     engine = MagicMock()
+    leases = MagicMock()
 
     with patch("hachi.tools.delegation_tools._make_delegate_task") as mock_factory:
         mock_factory.return_value = lambda: None
-        register_delegation_tools(registry, skill_engine=engine)
+        register_delegation_tools(registry, skill_engine=engine, lease_manager=leases)
 
-    # Verify skill_engine keyword arg was passed in at least one call to the factory.
-    # _make_delegate_parallel_tasks also calls _make_delegate_task (without skill_engine)
-    # so we check call_args_list rather than call_args (which is the most recent call).
-    assert any(c.kwargs.get("skill_engine") is engine for c in mock_factory.call_args_list), (
-        f"skill_engine not found in any call: {mock_factory.call_args_list}"
+    # Both the single and parallel delegation handlers must receive the engine and leases.
+    assert len(mock_factory.call_args_list) == 2
+    assert all(c.kwargs.get("skill_engine") is engine for c in mock_factory.call_args_list), (
+        f"skill_engine not found in every call: {mock_factory.call_args_list}"
+    )
+    assert all(c.kwargs.get("lease_manager") is leases for c in mock_factory.call_args_list), (
+        f"lease_manager not found in every call: {mock_factory.call_args_list}"
     )

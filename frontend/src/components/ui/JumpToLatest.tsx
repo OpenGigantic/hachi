@@ -4,9 +4,14 @@
 interface JumpToLatestProps {
   onClick: () => void;
   label?: string;
+  ariaLabel?: string;
 }
 
-export function JumpToLatest({ onClick, label = '↓ Latest' }: JumpToLatestProps) {
+export function JumpToLatest({
+  onClick,
+  label = '↓ Latest',
+  ariaLabel = 'Jump to latest message',
+}: JumpToLatestProps) {
   return (
     <div
       style={{
@@ -24,7 +29,7 @@ export function JumpToLatest({ onClick, label = '↓ Latest' }: JumpToLatestProp
         type="button"
         className="hachi-jump-pill"
         onClick={onClick}
-        aria-label="Jump to latest message"
+        aria-label={ariaLabel}
         style={{
           pointerEvents: 'auto',
           display: 'inline-flex',
@@ -34,6 +39,7 @@ export function JumpToLatest({ onClick, label = '↓ Latest' }: JumpToLatestProp
           borderRadius: 999,
           border: '0.5px solid var(--hachi-line)',
           font: '500 13px var(--font-body)',
+          whiteSpace: 'nowrap',
           cursor: 'pointer',
           boxShadow: '0 2px 8px rgba(28,26,32,.12)',
         }}

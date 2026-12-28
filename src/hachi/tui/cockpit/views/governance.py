@@ -17,7 +17,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Static
 
 from hachi.core.display import EMPTY_VALUE
-from hachi.core.security import permissions_hint
+from hachi.core.security import TIER_DESCRIPTIONS, is_read_only, permissions_hint
 from hachi.tui.cockpit.base import CockpitView
 from hachi.tui.theme import (
     AMBER,
@@ -34,9 +34,32 @@ from hachi.tui.theme import (
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
+    from hachi.client.models import ConfigSnapshot, SpendLimits
     from hachi.tui.cockpit.data import CockpitData
 
+_ASK_BEFORE_NOTE = (
+    "Hachi also asks before it sends data out or deletes files, unless you turned that off "
+    "under permissions.ask_before in settings.toml or in the web UI."
+)
 _RAIL_ITEMS = ["Permissions", "Budgets", "Approval Rules", "Safety", "Integrations"]
+
+
+def _tier_rules_text(tier: str) -> Text:
+    """Say what Hachi does alone, after asking, and never in *tier*."""
+    rules = TIER_DESCRIPTIONS.get(tier)
+    if rules is None:
+        return Text("  not loaded\n", style=MUTED)
+    t = Text()
+    for label, color, actions in (
+        ("on its own", GREEN, rules.alone),
+        ("asks first", AMBER, rules.asks_first),
+        ("never", DANGER, rules.never),
+    ):
+        t.append(f"  {label:<10}  ", style=color)
+        t.append(f"{actions}\n", style=MUTED)
+    if not is_read_only(tier):
+        t.append(f"\n{_ASK_BEFORE_NOTE}\n", style=AMBER)
+    return t
 
 
 def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore[type-arg]
@@ -48,30 +71,12 @@ def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore
     t.append("permissions", style=f"bold {FOREGROUND}")
     t.append("  tier: ", style=MUTED)
     t.append(tier, style=NAVY)
+    if notice := getattr(cfg, "tier_notice", None):
+        t.append(f"\n{notice}", style=AMBER)
     t.append("\n\n")
 
-    # filesystem block
-    t.append("filesystem ", style=FOREGROUND)
-    t.append("write ", style=MUTED)
-    t.append("✓", style=GREEN)
-    t.append("  delete ", style=MUTED)
-    t.append("✗", style=DANGER)
-    t.append("  max 50 MB\n", style=MUTED)
-    t.append("  allowed  ~/Desktop  ~/Downloads  ~/Documents\n", style=MUTED)
-    t.append("  blocked  ~/.ssh  ~/.hachi  ~/Library  (always on)\n\n", style=MUTED)
-
-    # terminal block
-    t.append("terminal ", style=FOREGROUND)
-    t.append("enabled ", style=MUTED)
-    t.append("✓", style=GREEN)
-    t.append("  timeout 120s\n", style=MUTED)
-    t.append("  allowed  git npm pip ls cd cat ...\n", style=MUTED)
-    t.append("  blocked  rm -rf  shutdown  format  reg delete  (always on)\n\n", style=MUTED)
-
-    # mcp
-    t.append("mcp fs ", style=FOREGROUND)
-    t.append("enabled ", style=MUTED)
-    t.append("✓\n\n", style=GREEN)
+    t.append(_tier_rules_text(tier))
+    t.append("\n")
 
     # safety tier note
     t.append("safety posture: ", style=MUTED)
@@ -86,57 +91,63 @@ def _permissions_text(cfg: object, risky_ungated: list) -> Text:  # type: ignore
         n = len(risky_ungated)
         t.append(f"{n} integration tools run WITHOUT an approval gate:\n", style=DANGER)
         t.append(f"  {names}\n", style=MUTED)
-        t.append("  [G] require approval for all of these  (recommended)\n", style=NAVY)
-    else:
-        t.append("All risky tools are gated ", style=GREEN)
-        t.append("✓\n", style=GREEN)
+        t.append("  [T] change the tier, so that Hachi asks first\n", style=NAVY)
+        t.append("\n")
 
-    t.append("\n")
     t.append(f"  edits write {permissions_hint()}\n", style=MUTED)
-    t.append("  changes apply next launch  [H] hot-reload now", style=AMBER)
+    t.append("  a new tier applies to open sessions, an edited file to the next one", style=AMBER)
     return t
 
 
-def _budgets_text() -> Text:
+def _usd_cap(cap: float | None) -> str | None:
+    return None if cap is None else f"${cap:.2f}"
+
+
+def _token_cap(cap: int | None) -> str | None:
+    return None if cap is None else f"{cap:,}".replace(",", " ")
+
+
+def _budgets_text(limits: SpendLimits | None) -> Text:
+    """Render the Budgets pane content. *limits* is None when the gateway hasn't reported them."""
     t = Text()
     t.append("budgets\n\n", style=f"bold {FOREGROUND}")
-    t.append("  daily spend cap   ", style=MUTED)
-    t.append("$5.00\n", style=GREEN)
-    t.append("  per-task cap      ", style=MUTED)
-    t.append("$1.00\n", style=GREEN)
-    t.append("  token cap / turn  ", style=MUTED)
-    t.append("32 000\n\n", style=MUTED)
-    t.append("  Budget caps are enforced by the gateway before each LLM call.\n", style=MUTED)
-    t.append("  [e] edit caps\n", style=NAVY)
+    rows = (
+        ("daily spend cap ", _usd_cap(limits.daily_cap_usd) if limits else None),
+        ("per-task cap    ", _usd_cap(limits.per_task_cap_usd) if limits else None),
+        ("token cap / turn", _token_cap(limits.max_turn_tokens) if limits else None),
+    )
+    unset = "no cap" if limits else "not loaded"
+    for label, cap in rows:
+        t.append(f"  {label}  ", style=MUTED)
+        t.append(f"{cap or unset}\n", style=GREEN if cap else MUTED)
+    t.append("\n  Budget caps are enforced by the gateway before each LLM call.\n", style=MUTED)
+    t.append("  Set them under [limits] in settings.toml or in the web UI.\n", style=MUTED)
     return t
 
 
-def _approval_rules_text() -> Text:
+def _approval_rules_text(tier: str) -> Text:
     t = Text()
     t.append("approval rules\n\n", style=f"bold {FOREGROUND}")
-    t.append("  tier: guided  (asks before each tool call)\n\n", style=MUTED)
-    t.append("  auto-allow  ", style=GREEN)
-    t.append("read_file  list_dir  search_web\n", style=MUTED)
-    t.append("  auto-deny   ", style=DANGER)
-    t.append("shell(rm*)  delete_*  send_email\n", style=MUTED)
-    t.append("  ask-first   ", style=AMBER)
-    t.append("write_file  browse_web  network_*\n\n", style=MUTED)
-    t.append("  [e] edit rules\n", style=NAVY)
+    t.append(f"  tier: {tier}\n\n", style=MUTED)
+    t.append(_tier_rules_text(tier))
+    t.append("\n")
+    t.append("  [T] change tier\n", style=NAVY)
     return t
 
 
-def _safety_text() -> Text:
+def _safety_text(cfg: ConfigSnapshot, blocked_writes: int) -> Text:
+    """Render the Safety pane with what the gateway reports."""
     t = Text()
     t.append("safety\n\n", style=f"bold {FOREGROUND}")
-    t.append("  prompt guard      ", style=MUTED)
-    t.append("enabled ✓\n", style=GREEN)
-    t.append("  memory guard      ", style=MUTED)
-    t.append("enabled ✓\n", style=GREEN)
-    t.append("  tool call signing ", style=MUTED)
-    t.append("enabled ✓\n", style=GREEN)
-    t.append("  sub-agent sandbox ", style=MUTED)
-    t.append("enabled ✓\n\n", style=GREEN)
-    t.append("  [T] change tier\n", style=NAVY)
+    asks = "always" if cfg.asks_before_sending else "as the tier says"
+    for label, value in (
+        ("tier                    ", cfg.tier),
+        ("asks before sending data", asks if cfg.tier in TIER_DESCRIPTIONS else ""),
+        ("blocked memory writes   ", str(blocked_writes)),
+    ):
+        t.append(f"  {label}  ", style=MUTED)
+        t.append(f"{value or 'not loaded'}\n", style=NAVY)
+    t.append("\n  [T] change tier\n", style=NAVY)
     return t
 
 
@@ -253,14 +264,16 @@ class GovernanceView(CockpitView):
         caps = self._data.capabilities()
 
         if self._selected == 0:
-            risky_ungated = [c for c in caps if c.risky and c.enabled]
+            # The other tiers ask before an integration changes something, or refuse it.
+            asks = cfg.tier != "unrestricted" or cfg.asks_before_sending
+            risky_ungated = [] if asks else [c for c in caps if c.risky and c.enabled]
             pane.update(_permissions_text(cfg, risky_ungated))
         elif self._selected == 1:
-            pane.update(_budgets_text())
+            pane.update(_budgets_text(cfg.limits))
         elif self._selected == 2:
-            pane.update(_approval_rules_text())
+            pane.update(_approval_rules_text(cfg.tier))
         elif self._selected == 3:
-            pane.update(_safety_text())
+            pane.update(_safety_text(cfg, len(self._data.memory().blocked)))
         else:
             pane.update(_integrations_text(caps))
 
@@ -278,54 +291,35 @@ class GovernanceView(CockpitView):
     # Authoring actions (keyed a/v from CockpitScreen.on_key)
     # ------------------------------------------------------------------
 
-    def _first_dirty_target(self) -> str | None:
+    def _first_target(self) -> str | None:
         """Return the name of the first authoring target, or None if none exist."""
-        if self._data is None:
-            return None
-        targets = self._data.authoring_targets()
-        if not targets:
-            return None
-        return str(targets[0].name)
+        targets = self._data.authoring_targets() if self._data else []
+        return str(targets[0].name) if targets else None
 
     def authoring_apply(self) -> None:
-        """Apply the pending patch for the first authoring target.
-
-        After the call the view re-renders and a toast is shown on the screen.
-        Gracefully no-ops when there is no target or no data.
-        """
-        if self._data is None:
+        """Apply the change that waits for the first authoring target (key: a)."""
+        name = self._first_target()
+        if self._data is None or name is None:
+            self._toast("no skill file to change", "◈")
             return
-        name = self._first_dirty_target()
-        if name is None:
-            screen: Any = self.app.screen
-            if hasattr(screen, "notify_toast"):
-                screen.notify_toast("no authoring targets to apply", glyph="◈")
-            return
-        self._data.authoring_apply(name)
+        applied = self._data.authoring_apply(name)
         self._render_pane()
-        screen = self.app.screen
-        if hasattr(screen, "notify_toast"):
-            screen.notify_toast(f"{name} applied · re-indexed", glyph="✓")
+        self._toast(f"{name} applied" if applied else f"no change waits for {name}", "◈")
 
     def authoring_revert(self) -> None:
-        """Revert the first authoring target to disk.
-
-        After the call the view re-renders and a toast is shown on the screen.
-        Gracefully no-ops when there is no target or no data.
-        """
-        if self._data is None:
+        """Take back the last change to the first authoring target (key: v)."""
+        name = self._first_target()
+        if self._data is None or name is None:
+            self._toast("no skill file to change", "◈")
             return
-        name = self._first_dirty_target()
-        if name is None:
-            screen: Any = self.app.screen
-            if hasattr(screen, "notify_toast"):
-                screen.notify_toast("no authoring targets to revert", glyph="◈")
-            return
-        self._data.authoring_revert(name)
+        reverted = self._data.authoring_revert(name)
         self._render_pane()
-        screen = self.app.screen
+        self._toast(f"{name} reverted" if reverted else f"no change to take back in {name}", "◈")
+
+    def _toast(self, message: str, glyph: str) -> None:
+        screen: Any = self.app.screen
         if hasattr(screen, "notify_toast"):
-            screen.notify_toast(f"{name} reverted to disk", glyph="⟳")
+            screen.notify_toast(message, glyph=glyph)
 
     def change_tier(self) -> None:
         """Cycle the permission tier: sandbox → guided → unrestricted (key: T).
@@ -345,9 +339,14 @@ class GovernanceView(CockpitView):
         except ValueError:
             next_idx = 0
         next_tier = tiers[next_idx]
-        self._data.change_tier(next_tier)
+        saved = self._data.change_tier(next_tier)
         # Re-render using freshly fetched config so the display reflects the change.
         self._render_pane()
-        screen: Any = self.app.screen
-        if hasattr(screen, "notify_toast"):
-            screen.notify_toast(f"tier → {next_tier}", glyph="⟳")
+        tier_now = self._data.config().tier
+        if not saved:
+            message = "tier not changed: the gateway didn't save it"
+        elif tier_now != next_tier:
+            message = f"{next_tier} saved, but the stricter tier {tier_now} applies"
+        else:
+            message = f"tier → {next_tier}"
+        self._toast(message, "⟳" if saved else "!")

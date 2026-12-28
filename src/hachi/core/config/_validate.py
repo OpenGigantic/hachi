@@ -7,7 +7,6 @@ API-key check result (which is network/env-bound) and renders the report.
 
 from __future__ import annotations
 
-import re
 from typing import Any, get_args
 
 from hachi.core.config._settings import PermissionTier, ProviderKind
@@ -15,7 +14,6 @@ from hachi.core.config._settings import PermissionTier, ProviderKind
 # Derived from the settings Literals so this stays in sync with the schema.
 _VALID_KINDS = set(get_args(ProviderKind))
 _VALID_TIERS = set(get_args(PermissionTier))
-_POSITIVE_INT_RE = re.compile(r"[+]?[0-9]+")
 
 
 def _check(name: str, ok: bool, detail: str = "") -> dict[str, Any]:
@@ -26,12 +24,16 @@ def check_max_active_tokens_env(raw_value: str | None) -> dict[str, Any] | None:
     """Return a failing check dict when ``HACHI_MAX_ACTIVE_TOKENS`` is unusable.
 
     Unset, empty, and positive whole-number overrides return ``None`` so valid
-    and default environments stay quiet.
+    and default environments stay quiet. Parsing matches ``int()`` in
+    ``MemoryManager``.
     """
     if raw_value is None or raw_value == "":
         return None
-    stripped = raw_value.strip()
-    if _POSITIVE_INT_RE.fullmatch(stripped) and int(stripped) > 0:
+    try:
+        parsed = int(raw_value)
+    except ValueError:
+        parsed = 0
+    if parsed > 0:
         return None
     return _check(
         "max_active_tokens_env",
@@ -58,6 +60,8 @@ def validate_config(
         provider_key_ok: Result of the provider API-key check (network/env-bound,
             done by the caller). ``None`` skips that check.
         provider_key_detail: Human-readable detail for the key check.
+        max_active_tokens_env: Raw value of ``HACHI_MAX_ACTIVE_TOKENS`` from the
+            environment. ``None`` or an empty string skips the check.
 
     Returns:
         ``{"ok": bool, "checks": [{"name", "ok", "detail"}, ...]}``.

@@ -26,10 +26,11 @@ Errored-turns definition
 A turn is counted as "errored" when EITHER of the following is true:
   1. ``agent_output`` is None, empty string, or contains only whitespace.
   2. ``agent_output`` starts with one of the known error marker prefixes (case-insensitive):
-     "[error]", "error:", "exception:", "traceback", "[incomplete]".
+     "[error]", "error:", "exception:", "traceback", "[incomplete]", "[declined]".
 
 This is intentionally conservative: it catches outright failures (empty reply,
-crash traces, iteration-limit markers) without over-flagging short-but-valid responses.
+crash traces, iteration-limit markers, a model that declined) without over-flagging
+short-but-valid responses.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ _ERROR_PREFIXES: tuple[str, ...] = (
     "exception:",
     "traceback",
     "[incomplete]",
+    "[declined]",
 )
 
 

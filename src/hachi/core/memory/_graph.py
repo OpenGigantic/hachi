@@ -19,6 +19,12 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from hachi.core.memory._validity import has_ended
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +73,17 @@ _NODE_BLOCK_RE = re.compile(r"::node\[(?P<name>[^\]]+)\]\n(?P<body>(?:->.*\n)*)"
 _DENSE_RE = re.compile(r"::dense\n(?P<text>[^\n:][^\n]*(?:\n[^\n:][^\n]*)*)", re.MULTILINE)
 
 
+def _current_blocks(text: str) -> Iterator[tuple[str, str]]:
+    """Yield the name and the edges of each node in a file's text that is still true."""
+    for block in _NODE_BLOCK_RE.finditer(text):
+        name, body = block.group("name").strip(), block.group("body")
+        edges = _EDGE_RE.findall(body)
+        if not any(key == "valid_until" and has_ended(value.strip()) for key, value in edges):
+            yield name, body
+
+
 def parse_memory_file(og_path: Path) -> list[GraphNode]:
-    """Parse an .og memory file into a list of GraphNode objects."""
+    """Parse the facts in an .og memory file that are still true into GraphNode objects."""
     try:
         text = og_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -86,10 +101,7 @@ def parse_memory_file(og_path: Path) -> list[GraphNode]:
             dense_map[name] = m_dense.group(1).strip().replace("\n", " ")[:300]
 
     nodes: list[GraphNode] = []
-    for m in _NODE_BLOCK_RE.finditer(text):
-        name = m.group("name").strip()
-        body = m.group("body")
-
+    for name, body in _current_blocks(text):
         role = "fact"
         status = ""
         edges: dict[str, list[str]] = {}

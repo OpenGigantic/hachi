@@ -8,6 +8,8 @@ gateway events endpoint pages against.
 
 from __future__ import annotations
 
+import pytest
+
 from hachi.core.events import RuntimeEvent
 from hachi.core.events._read_models import (
     ActivitySnapshot,
@@ -47,11 +49,12 @@ def test_completion_returns_to_idle() -> None:
     assert (out.label, out.state) == ("Idle", "idle")
 
 
-def test_job_failed_returns_to_idle_not_failed() -> None:
+@pytest.mark.parametrize("ending", ["job.failed", "job.dead_letter"])
+def test_job_failed_returns_to_idle_not_failed(ending: str) -> None:
     # A background job failing is surfaced via the warn counter, not by hijacking the
     # main activity status. A successful chat turn must never render as "Failed".
     busy = advance_activity(ActivitySnapshot("Idle", "idle"), "session.chat.started", {})
-    out = advance_activity(busy, "job.failed", {})
+    out = advance_activity(busy, ending, {})
     assert (out.label, out.state) == ("Idle", "idle")
 
 

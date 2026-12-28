@@ -25,21 +25,25 @@ Security:
 import json
 import logging
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
-from concurrent.futures import wait as futures_wait
 from typing import Any
 
 from hachi.core.agent import (
+    LeaseManager,
     RoleResolver,
     SubAgentReport,
     SubAgentRuntime,
     SubAgentStatus,
     ToolRegistry,
+    delegation_terms,
+    seconds_to_work,
 )
-from hachi.core.memory import Delegation, MemoryProvider
+from hachi.core.memory import Delegation, FactSource, MemoryProvider, delegation_fact
+from hachi.core.obs.trace import current as current_trace
 from hachi.core.security import PermissionGate
 from hachi.jobs import Job, JobStatus
+from hachi.og_engine.engine import SkillEngine
 from hachi.og_engine.parser import parse_og_file
+from hachi.tools._parallel_delegation import DelegationCaps, render_results, run_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -110,8 +114,8 @@ DELEGATE_TASK_SCHEMA = {
                 "description": (
                     "Optional model override for this specific sub-agent. "
                     "When set, the sub-agent will be run with this model instead of the "
-                    "session default (e.g. 'claude-opus-4-5' for complex reasoning tasks "
-                    "or 'claude-haiku-4-5' for fast, cheap sub-tasks). "
+                    "session default (e.g. 'claude-opus-5-6' for complex reasoning tasks "
+                    "or 'claude-haiku-5-5' for fast, cheap sub-tasks). "
                     "Omit to use the session's configured sub-agent model."
                 ),
             },
@@ -159,11 +163,9 @@ BLOCKED_TOOL_NAMES = frozenset(
         "core_delete_memory",
         # User profile (sub-agents must never alter user identity)
         "core_save_user_profile",
+        "core_save_user_profile_structured",
         "core_search_user_profile",
         "core_delete_user_profile",
-        # Agent profile (sub-agents must never alter agent personality)
-        "core_save_agent_profile",
-        "core_delete_agent_profile",
         # Session persistence (sub-agents don't have sessions)
         "core_search_sessions",
         # Workflow control (registered name is core_suspend_workflow)
@@ -171,8 +173,10 @@ BLOCKED_TOOL_NAMES = frozenset(
         # Skill authoring + scheduling are privileged main-agent actions
         "save_skill",
         "schedule_task",
+        "create_schedule",
         "list_schedules",
         "cancel_schedule",
+        "delete_schedule",
     }
 )
 
@@ -187,7 +191,10 @@ _CORE_TOOLS = frozenset(
     {
         "run_terminal_command",
         "read_file",
+        "find_files",
+        "query_file",
         "write_file",
+        "edit_file",
         "search_skills",
         "peek_skill",
         "load_skill",
@@ -251,7 +258,7 @@ def _build_scoped_registry(
     Returns:
         A new ToolRegistry with security-blocked and role-filtered tools removed.
     """
-    scoped = ToolRegistry()
+    scoped = ToolRegistry(parent_registry.access)
 
     # Parse tool patterns into prefix list
     allowed_prefixes = []
@@ -583,6 +590,7 @@ def _make_delegate_task(
                 tool_registry=scoped_registry,
                 llm_client=sub_agent_llm,
                 model=model or None,
+                timeout_seconds=seconds_to_work(),
                 on_event=on_event,
                 cost_tracker=cost_tracker,
                 max_cost_usd=max_cost_usd,
@@ -610,7 +618,7 @@ def _make_delegate_task(
             _enqueue_delegation_persistence(job_queue, memory, report)
 
             # Return the compact orchestrator string (not raw JSON)
-            return report.to_orchestrator_string()
+            return report.to_orchestrator_string(delegation_terms().answer_chars)
 
         except FileNotFoundError as exc:
             # Role .og file not found: return a helpful error
@@ -656,10 +664,9 @@ def _make_delegate_parallel_tasks(
     job_queue: Any = None,
     sub_agent_llm: Any = None,
     cost_tracker: Any = None,
-    max_cost_usd: float = 0.0,
-    max_tokens: int = 0,
-    max_cost_per_turn: float = 0.0,
-    max_tokens_per_turn: int = 0,
+    skill_engine: SkillEngine | None = None,
+    lease_manager: LeaseManager | None = None,
+    caps: DelegationCaps | None = None,
 ) -> Callable[..., str]:
     """Factory: creates the delegate_parallel_tasks tool handler.
 
@@ -675,15 +682,18 @@ def _make_delegate_parallel_tasks(
         job_queue:       Optional job queue.
         sub_agent_llm:   Credential-resolved LLM client for sub-agents.
         cost_tracker:    Shared cost tracker (thread-safe).
-        max_cost_usd:        The parent session's per-session cost cap, inherited
-                             by every spawned sub-agent (0 = unlimited).
-        max_tokens:          The parent session's per-session token cap.
-        max_cost_per_turn:   The parent session's per-turn cost cap.
-        max_tokens_per_turn: The parent session's per-turn token cap.
+        skill_engine:    Optional SkillEngine; when provided, parallel sub-agent
+                         OG skill tools are rebound to each role's scope-filtered
+                         engine view, preventing scope=orchestrator leaks.
+        lease_manager:   Optional LeaseManager for write-target leases, so two
+                         concurrent tasks can't write to the same resource.
+        caps:            The parent session's budget caps, inherited by every
+                         spawned sub-agent (0 = unlimited).
 
     Returns:
         A callable that accepts ``tasks`` and returns a JSON result string.
     """
+    effective = caps or DelegationCaps()
     # Build a single-task dispatcher we can call from threads.
     _single = _make_delegate_task(
         parent_registry,
@@ -693,26 +703,29 @@ def _make_delegate_parallel_tasks(
         job_queue,
         sub_agent_llm,
         cost_tracker,
-        max_cost_usd=max_cost_usd,
-        max_tokens=max_tokens,
-        max_cost_per_turn=max_cost_per_turn,
-        max_tokens_per_turn=max_tokens_per_turn,
+        skill_engine=skill_engine,
+        lease_manager=lease_manager,
+        max_cost_usd=effective.max_cost_usd,
+        max_tokens=effective.max_tokens,
+        max_cost_per_turn=effective.max_cost_per_turn,
+        max_tokens_per_turn=effective.max_tokens_per_turn,
     )
 
     def delegate_parallel_tasks(
-        tasks: list[dict[str, str]],
+        tasks: list[dict[str, Any]],
         timeout_sec: int = _PARALLEL_DEFAULT_TIMEOUT,
     ) -> str:
         """Run up to 3 sub-agent tasks in parallel and return all results.
 
         Each item in ``tasks`` must have ``role`` and ``task`` keys and may have
-        an optional ``context`` key.  Sub-agents run concurrently (max 3 at a
-        time).  Slower tasks do not block faster ones from completing.
+        optional ``context``, ``write_targets``, and ``model`` keys.  Sub-agents
+        run concurrently (max 3 at a time).  Slower tasks do not block faster
+        ones from completing.
 
         Args:
-            tasks: List of ``{"role": "...", "task": "...", "context": "..."}``
-                   dicts, at most 10 items.
-            timeout_sec: Per-task timeout in seconds (default 300).
+            tasks: List of task dicts, at most 10 items.
+            timeout_sec: Seconds for each task, counted from its own start (default 300).
+                         The time that is left in the turn limits all of them.
 
         Returns:
             JSON string with ``results`` list (one entry per task), each with
@@ -730,80 +743,14 @@ def _make_delegate_parallel_tasks(
                 {"count": len(items), "roles": [t.get("role", "?") for t in items]},
             )
 
-        results: list[dict[str, Any]] = [{}] * len(items)
-        futures: list[Future[str]] = []
-
-        pool = ThreadPoolExecutor(
-            max_workers=min(_PARALLEL_MAX_WORKERS, len(items)),
-            thread_name_prefix="hachi-subagent",
-        )
-        try:
-            for idx, task_spec in enumerate(items):
-                role = str(task_spec.get("role", "researcher"))
-                task = str(task_spec.get("task", ""))
-                context = str(task_spec.get("context", ""))
-                fut: Future[str] = pool.submit(_single, role, task, context)
-                # Attach metadata to retrieve later
-                fut._hachi_idx = idx  # type: ignore[attr-defined]
-                fut._hachi_role = role  # type: ignore[attr-defined]
-                fut._hachi_task = task  # type: ignore[attr-defined]
-                futures.append(fut)
-
-            done, timed_out = futures_wait(futures, timeout=timeout_sec)
-        finally:
-            # Never wait for timed-out worker threads; otherwise timeout_sec is defeated.
-            pool.shutdown(wait=False, cancel_futures=True)
-
-        for fut in futures:
-            idx = fut._hachi_idx  # type: ignore[attr-defined]
-            role = fut._hachi_role  # type: ignore[attr-defined]
-            task = fut._hachi_task  # type: ignore[attr-defined]
-            if fut in done:
-                exc = fut.exception()
-                if exc is not None:
-                    results[idx] = {
-                        "index": idx,
-                        "role": role,
-                        "task": task[:100],
-                        "status": "error",
-                        "output": f"Sub-agent error: {exc}",
-                    }
-                else:
-                    results[idx] = {
-                        "index": idx,
-                        "role": role,
-                        "task": task[:100],
-                        "status": "ok",
-                        "output": fut.result(),
-                    }
-            else:
-                # Timed out: cancel the future (best-effort)
-                fut.cancel()
-                results[idx] = {
-                    "index": idx,
-                    "role": role,
-                    "task": task[:100],
-                    "status": "timeout",
-                    "output": (
-                        f"Sub-agent did not complete within {timeout_sec}s. "
-                        "Consider breaking the task into smaller steps."
-                    ),
-                }
-
-        ok_count = sum(1 for r in results if r.get("status") == "ok")
+        results = run_tasks(_single, items, timeout_sec, _PARALLEL_MAX_WORKERS, cost_tracker)
         if on_event:
+            ok_count = sum(result.status == "ok" for result in results)
             on_event(
                 "delegation_parallel_complete",
                 {"total": len(items), "ok": ok_count},
             )
-
-        return json.dumps(
-            {
-                "results": results,
-                "summary": f"{ok_count}/{len(items)} tasks completed successfully.",
-            },
-            indent=2,
-        )
+        return render_results(results, left_out=len(tasks) - len(items))
 
     return delegate_parallel_tasks
 
@@ -844,6 +791,10 @@ DELEGATE_PARALLEL_TASKS_SCHEMA: dict[str, Any] = {
                             "type": "string",
                             "description": "Optional background context string.",
                         },
+                        **{
+                            key: DELEGATE_TASK_SCHEMA["input_schema"]["properties"][key]
+                            for key in ("write_targets", "model")
+                        },
                     },
                     "required": ["role", "task"],
                 },
@@ -872,6 +823,8 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
     """
     if memory is None:
         return
+    trace = current_trace()
+    asked_by = (trace.session_id, trace.trace_id) if trace else ("", "")
 
     if job_queue:
         job = Job(
@@ -879,7 +832,7 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
             name="persist_delegation",
             status=JobStatus.PENDING,
             func=_persist_delegation_result,
-            args=(memory, report),
+            args=(memory, report, *asked_by),
             job_type="persist",
         )
 
@@ -889,10 +842,12 @@ def _enqueue_delegation_persistence(job_queue, memory, report: SubAgentReport) -
         except Exception:
             logger.debug("Failed to enqueue delegation persistence job", exc_info=True)
 
-    _persist_delegation_result(memory, report)
+    _persist_delegation_result(memory, report, *asked_by)
 
 
-def _persist_delegation_result(memory, report: SubAgentReport) -> str:
+def _persist_delegation_result(
+    memory, report: SubAgentReport, session_id: str = "", turn_id: str = ""
+) -> str:
     """Persist a delegation result to long-term memory.
 
     Two writes happen:
@@ -905,6 +860,8 @@ def _persist_delegation_result(memory, report: SubAgentReport) -> str:
     Args:
         memory: The session's memory provider, or None when there is none.
         report: The SubAgentReport to persist.
+        session_id: The conversation that asked for it, whose deletion removes it.
+        turn_id: The turn that asked for it. Erasing its message removes it too.
     """
     if memory is None:
         return ""
@@ -919,14 +876,16 @@ def _persist_delegation_result(memory, report: SubAgentReport) -> str:
                 duration_seconds=report.duration_seconds,
                 iterations=report.iterations,
                 tokens=report.token_estimate,
+                session_id=session_id,
+                turn_id=turn_id,
             )
         )
 
         if report.status == SubAgentStatus.SUCCESS and len(report.summary) > 30:
-            memory.upsert(
-                f"[delegation:{report.role}] {report.summary[:500]}",
-                category="delegation_result",
-            )
+            fact = delegation_fact(report.role, report.summary)
+            fact_id = memory.upsert(fact, category="delegation_result")
+            if session_id:
+                memory.add_fact_source(fact_id, FactSource(session_id, 0))
 
         return entry_id
     except Exception:
@@ -1043,10 +1002,9 @@ def register_delegation_tools(
             job_queue,
             sub_agent_llm,
             cost_tracker,
-            max_cost_usd=max_cost_usd,
-            max_tokens=max_tokens,
-            max_cost_per_turn=max_cost_per_turn,
-            max_tokens_per_turn=max_tokens_per_turn,
+            skill_engine=skill_engine,
+            lease_manager=lease_manager,
+            caps=DelegationCaps(max_cost_usd, max_tokens, max_cost_per_turn, max_tokens_per_turn),
         ),
     )
     registry.register(

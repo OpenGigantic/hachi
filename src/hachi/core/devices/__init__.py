@@ -2,8 +2,8 @@
 
 Code outside this package imports only the names below. The modules inside are
 private: ``_browser`` drives a headless browser through Playwright, ``_voice``
-transcribes, speaks, and plays audio, and ``_notifier`` sends desktop
-notifications and email digests.
+transcribes, speaks, and plays audio, ``_audio_length`` tells how long a recording is,
+and ``_notifier`` sends desktop notifications and email digests.
 """
 
 from typing import TYPE_CHECKING
@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from hachi.core.devices._audio_length import estimate_audio_minutes, read_audio_minutes
     from hachi.core.devices._browser import BrowserController, BrowserUnavailable
     from hachi.core.devices._notifier import DesktopNotifier, DigestBuffer, EmailNotifier
     from hachi.core.devices._voice import (
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS = {
+    "estimate_audio_minutes": "_audio_length",
+    "read_audio_minutes": "_audio_length",
     "BrowserController": "_browser",
     "BrowserUnavailable": "_browser",
     "DesktopNotifier": "_notifier",
@@ -46,7 +49,9 @@ __all__ = [
     "SpeechToText",
     "TextToSpeech",
     "VoiceError",
+    "estimate_audio_minutes",
     "probe_audio_info",
+    "read_audio_minutes",
     "summarize_transcript",
 ]
 

@@ -16,12 +16,14 @@ export function AttachmentChip({ attachment, onRemove }: AttachmentChipProps) {
   const hasError = !!attachment.error;
   const canOpen = !attachment.uploading && !hasError && !attachment.fileId.startsWith('local-');
 
-  // Second line: error → upload status → "Type · size".
+  // Second line: error → upload status → unreadable → "Type · size".
   const sub = hasError
     ? attachment.error
     : attachment.uploading
       ? 'Uploading…'
-      : meta.label + (attachment.size ? ` · ${sizeStr(attachment.size)}` : '');
+      : attachment.problem
+        ? "Hachi can't read this"
+        : meta.label + (attachment.size ? ` · ${sizeStr(attachment.size)}` : '');
 
   return (
     <div
@@ -53,7 +55,7 @@ export function AttachmentChip({ attachment, onRemove }: AttachmentChipProps) {
           className={styles.fileIcon}
           style={{ color: hasError ? 'var(--hachi-danger)' : meta.tint }}
         >
-          <Icon name={hasError ? 'circle-alert' : meta.icon} size={17} />
+          <Icon name={hasError || attachment.problem ? 'circle-alert' : meta.icon} size={17} />
         </div>
       )}
 

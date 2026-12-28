@@ -123,7 +123,7 @@ class TestKeylessCustomEndpointOnboarding:
 
         with (
             patch("hachi.cli.gateway_server.get_hachi_paths", return_value=fake_paths),
-            patch("hachi.cli.gateway_server.load_effective_config", return_value=fake_cfg),
+            patch("hachi.cli.gateway_server.load_usable_config", return_value=fake_cfg),
         ):
             _ready, blockers, checks = _gateway_readiness_probe()
 

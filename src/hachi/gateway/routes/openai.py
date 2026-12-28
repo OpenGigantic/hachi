@@ -8,36 +8,24 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, HTTPException, Request, params
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Request, Response, params
 
 from hachi.core.security import RateLimiter
+from hachi.gateway._startup import resolve_thread_limiter
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.openai_chat import (
-    ChatTurn,
-    completion_body,
+    ChatStream,
+    complete_chat_turn,
     stream_chat_turn,
     unrecognized_model_error,
 )
-from hachi.gateway.schemas.openai import OpenAIChatRequest, OpenAIMessage
+from hachi.gateway.openai_errors import OpenAIRoute
+from hachi.gateway.openai_messages import read_conversation
+from hachi.gateway.openai_turn import ChatTurn
+from hachi.gateway.schemas.openai import OpenAIChatRequest
 
-
-def _last_user_text(messages: list[OpenAIMessage]) -> str:
-    """Extract the latest user message text from an OpenAI-style message list."""
-    for message in reversed(messages):
-        if message.role != "user":
-            continue
-        content = message.content
-        if isinstance(content, str):
-            return content.strip()
-        if isinstance(content, list):
-            parts = [
-                str(block.get("text", ""))
-                for block in content
-                if isinstance(block, dict) and block.get("type") == "text"
-            ]
-            return " ".join(parts).strip()
-    return ""
+# What a server logs when the client hung up before the answer. Nobody receives it.
+_CLIENT_LEFT = 499
 
 
 def build_openai_router(
@@ -48,9 +36,11 @@ def build_openai_router(
 ) -> APIRouter:
     """Build the openai router from what create_gateway_app passes in."""
     # OpenAI-compatible facade: lets users point Open WebUI / LibreChat / any
-    # OpenAI client at Hachi. Maps the latest user message to an auto-managed
-    # agent session (the agent keeps its own conversation memory).
-    openai_compat = APIRouter(tags=["openai"], dependencies=protected_dependencies)
+    # OpenAI client at Hachi. The client keeps the conversation and sends all of it
+    # with each request, which gets an agent of its own for one turn.
+    openai_compat = APIRouter(
+        tags=["openai"], dependencies=protected_dependencies, route_class=OpenAIRoute
+    )
     _add_chat_route(openai_compat, control_plane, _require_auth, openai_limiter)
     _add_models_route(openai_compat, control_plane)
     return openai_compat
@@ -63,15 +53,15 @@ def _add_chat_route(
     openai_limiter: RateLimiter,
 ) -> None:
     """Add the route that answers a chat completion, streamed or whole."""
+    # Turns get threads of their own, so the other routes keep theirs.
+    turn_threads = anyio.CapacityLimiter(resolve_thread_limiter())
 
     @openai_compat.post("/v1/chat/completions")
     async def openai_chat_completions(payload: OpenAIChatRequest, request: Request) -> Any:
         # H6: resolve the caller's identity so a facade session created below is
         # stamped with an owner, same as the normal POST /sessions route.
         caller_hash = _require_auth(request)
-        prompt = _last_user_text(payload.messages)
-        if not prompt:
-            raise HTTPException(status_code=400, detail="no user message content")
+        conversation = read_conversation(payload.messages)
         # BB-58: key the rate limiter per-principal (the same caller_hash H6 uses
         # for session ownership) instead of one shared global bucket. Otherwise
         # one caller exhausting the limit locks out every other caller too.
@@ -92,23 +82,19 @@ def _add_chat_route(
             chat_id=f"chatcmpl-{uuid.uuid4().hex[:24]}",
             created=int(time.time()),
             model=payload.model or "hachi",
-            prompt=prompt,
+            prompt=conversation.prompt,
             caller_hash=caller_hash,
+            history=conversation.history,
+            includes_usage=bool(payload.stream_options and payload.stream_options.include_usage),
         )
 
         if not payload.stream:
-            # Full agent turn is synchronous; run it in a thread so the event loop stays free.
-            result = await anyio.to_thread.run_sync(
-                lambda: control_plane.complete_chat(prompt, owner_token_hash=caller_hash)
-            )
-            return completion_body(turn, result.get("response", ""))
+            body = await complete_chat_turn(control_plane, request, turn, turn_threads)
+            return Response(status_code=_CLIENT_LEFT) if body is None else body
 
-        # Streaming path: forward text.stream.delta events as OpenAI SSE chunks.
-        return StreamingResponse(
-            stream_chat_turn(control_plane, request, turn),
-            media_type="text/event-stream",
-            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
-        )
+        chunks = stream_chat_turn(control_plane, request, turn, turn_threads)
+        first = await anext(chunks, None)
+        return Response(status_code=_CLIENT_LEFT) if first is None else ChatStream(first, chunks)
 
 
 def _add_models_route(openai_compat: APIRouter, control_plane: GatewayControlPlane) -> None:

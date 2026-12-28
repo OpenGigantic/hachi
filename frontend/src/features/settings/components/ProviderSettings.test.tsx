@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   getRouting: vi.fn(),
   listAllModels: vi.fn(),
   setRouting: vi.fn(),
+  removeProvider: vi.fn(),
   testConnection: vi.fn(),
 }));
 
@@ -21,7 +22,7 @@ vi.mock('../data', () => ({
   setRouting: api.setRouting,
   addProvider: vi.fn(),
   updateProvider: vi.fn(),
-  removeProvider: vi.fn(),
+  removeProvider: api.removeProvider,
   testConnection: api.testConnection,
 }));
 
@@ -153,5 +154,58 @@ describe('ProviderSettings load error (BB-274)', () => {
 
     expect(await screen.findByText('The provider config file is not readable.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+});
+
+describe('ProviderSettings routing that changed since the page loaded (BB-628)', () => {
+  const routing = (defaultModel: string, reasoning: string, coding: string) => ({
+    default_model: defaultModel,
+    capabilities: [
+      { name: 'reasoning', label: 'Chat / reasoning', models: [reasoning] },
+      { name: 'coding', label: 'Code', models: [coding] },
+    ],
+  });
+
+  async function saveCoding(model: string) {
+    fireEvent.change(await screen.findByLabelText('Code'), { target: { value: model } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save routing' }));
+    await screen.findByText('Routing saved');
+  }
+
+  it('does not put back the model that was replaced somewhere else', async () => {
+    api.getProviders.mockResolvedValue({ providers: [] });
+    api.listAllModels.mockResolvedValue({ __primary__: ['old', 'new', 'cheap'] });
+    api.getRouting.mockResolvedValueOnce(routing('old', 'old', 'old'));
+    api.getRouting.mockResolvedValue(routing('new', 'new', 'new'));
+    api.setRouting.mockResolvedValue(routing('new', 'new', 'cheap'));
+
+    render(<ProviderSettings />);
+    await saveCoding('cheap');
+
+    expect(api.setRouting).toHaveBeenCalledWith('new', { reasoning: ['new'], coding: ['cheap'] });
+    expect(screen.getByLabelText('Default model')).toHaveProperty('value', 'new');
+    expect(screen.getByLabelText('Chat / reasoning')).toHaveProperty('value', 'new');
+  });
+
+  it('does not bring back the model of a provider that was removed on the page', async () => {
+    api.getProviders.mockResolvedValueOnce({
+      providers: [{ name: 'second', kind: 'openai-compatible', model: 'big', configured: true }],
+    });
+    api.getProviders.mockResolvedValue({ providers: [] });
+    api.listAllModels.mockResolvedValue({ __primary__: ['own', 'cheap'] });
+    api.getRouting.mockResolvedValueOnce(routing('own', 'big', 'own'));
+    api.getRouting.mockResolvedValue(routing('own', 'own', 'own'));
+    api.setRouting.mockResolvedValue(routing('own', 'own', 'cheap'));
+    api.removeProvider.mockResolvedValue({ ok: true });
+
+    render(<ProviderSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove second' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm remove second' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Chat / reasoning')).toHaveProperty('value', 'own'),
+    );
+    await saveCoding('cheap');
+    expect(api.setRouting).toHaveBeenCalledWith('own', { reasoning: ['own'], coding: ['cheap'] });
   });
 });

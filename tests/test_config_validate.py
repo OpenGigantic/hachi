@@ -119,7 +119,7 @@ def test_cli_config_validate_human_readable(monkeypatch) -> None:
 
 
 def _patch_doctor_env(monkeypatch, tmp_path) -> None:
-    from hachi.core.config import MemorySettings
+    from hachi.core.config import LimitsSettings, MemorySettings
 
     config_dir = tmp_path / "config"
     data_dir = tmp_path / "data"
@@ -140,6 +140,7 @@ def _patch_doctor_env(monkeypatch, tmp_path) -> None:
         provider=SimpleNamespace(kind="anthropic", model="claude-haiku-4-5", api_key_env=None),
         permissions=SimpleNamespace(tier="guided"),
         memory=MemorySettings(),
+        limits=LimitsSettings(),
     )
 
     class FakeOnboardingService:
@@ -169,7 +170,7 @@ def _patch_doctor_env(monkeypatch, tmp_path) -> None:
 
 
 def test_validate_config_max_active_tokens_env() -> None:
-    for bad in ("24k", "0", "-5", "12.5", "   ", "24_000"):
+    for bad in ("24k", "0", "-5", "12.5", "   "):
         report = validate_config(_cfg(), max_active_tokens_env=bad)
         assert report["ok"] is False
         check = next(c for c in report["checks"] if c["name"] == "max_active_tokens_env")
@@ -177,7 +178,7 @@ def test_validate_config_max_active_tokens_env() -> None:
         assert "HACHI_MAX_ACTIVE_TOKENS" in check["detail"]
         assert "positive whole number" in check["detail"]
 
-    for good in (None, "", "24000", " 24000 "):
+    for good in (None, "", "24000", "24_000", "+24000", " 24000 "):
         report = validate_config(_cfg(), max_active_tokens_env=good)
         assert report["ok"] is True
         assert all(c["name"] != "max_active_tokens_env" for c in report["checks"])

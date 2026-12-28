@@ -4,22 +4,31 @@ from __future__ import annotations
 
 import sys
 from contextlib import suppress
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
+
+from hachi.core.config import get_hachi_paths
+from hachi.core.security._key_deletion import delete_from_stores
+from hachi.core.security._key_records import find_record
+from hachi.core.security._key_store_errors import UnusedKeychainError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from hachi.core.security._secret_store import SecretMetadata, _MetadataStore
+    from hachi.core.security._secret_store import SecretMetadata, SecretStore, _MetadataStore
 
 
 def read_dotenv_value(env_file: Path, name: str) -> str | None:
     """Return the value stored under *name* in *env_file*, or None when it is not set."""
-    prefix = f"{name}="
     for line in _lines(env_file):
-        stripped = line.strip()
-        if stripped.startswith(prefix):
-            return stripped[len(prefix) :].strip().strip('"').strip("'")
+        if _sets(line, name):
+            return line.partition("=")[2].strip().strip('"').strip("'")
     return None
+
+
+def read_own_env_file(name: str) -> str | None:
+    """Return the value of *name* in the ``.env`` file of Hachi's config folder, if it's there."""
+    return read_dotenv_value(get_hachi_paths().config_dir / ".env", name)
 
 
 def write_dotenv_value(env_file: Path, name: str, value: str) -> None:
@@ -27,18 +36,24 @@ def write_dotenv_value(env_file: Path, name: str, value: str) -> None:
 
     The file holds secrets, so it stays at mode 0600 on POSIX.
     """
-    kept = [line for line in _lines(env_file) if not line.strip().startswith(f"{name}=")]
+    kept = [line for line in _lines(env_file) if not _sets(line, name)]
     _rewrite(env_file, [*kept, f"{name}={value}"])
 
 
 def remove_dotenv_value(env_file: Path, name: str) -> bool:
     """Delete ``name=...`` from *env_file*, and report whether a line was removed."""
     lines = _lines(env_file)
-    kept = [line for line in lines if not line.strip().startswith(f"{name}=")]
+    kept = [line for line in lines if not _sets(line, name)]
     if len(kept) == len(lines):
         return False
     _rewrite(env_file, kept)
     return True
+
+
+def _sets(line: str, name: str) -> bool:
+    """Return whether *line* sets *name*, also with spaces, which Hachi's start accepts."""
+    before, separator, _value = line.partition("=")
+    return bool(separator) and before.strip() == name
 
 
 def _lines(env_file: Path) -> list[str]:
@@ -68,9 +83,23 @@ class DotenvSecretStore:
     Keychain off the path entirely.
     """
 
-    def __init__(self, env_file: Path, metadata_store: _MetadataStore | None = None) -> None:
+    def __init__(
+        self,
+        env_file: Path,
+        metadata_store: _MetadataStore | None = None,
+        encrypted_file: SecretStore | None = None,
+    ) -> None:
+        """Keep keys in *env_file*.
+
+        Args:
+            env_file: The file.
+            metadata_store: Where the store of each key is recorded.
+            encrypted_file: The store that can hold an older copy, if this one is in use. A
+                delete clears that one too, and says when the record lists the keychain.
+        """
         self._env_file = env_file
         self._metadata = metadata_store
+        self._encrypted_file = encrypted_file
 
     def get(self, name: str) -> str | None:
         """Return the value stored under *name* in the file, if any."""
@@ -90,10 +119,21 @@ class DotenvSecretStore:
             )
 
     def delete(self, name: str) -> None:
-        """Remove *name* from the file and from the metadata."""
+        """Remove *name* from the file, and an older copy from the encrypted file.
+
+        Raises:
+            KeyStoreError: Another store holds the key, or may hold a copy.
+        """
+        deletions: dict[str, Callable[[str], None]] = {"dotenv": self._delete_line}
+        if self._encrypted_file is not None:
+            deletions["encrypted_file"] = self._encrypted_file.delete
+            deletions["keyring"] = _refuse_the_keychain
+        delete_from_stores(name, deletions, find_record(self.list_metadata(), name))
+
+    def _delete_line(self, name: str) -> None:
         remove_dotenv_value(self._env_file, name)
         if self._metadata is not None:
-            self._metadata.delete(name)
+            self._metadata.delete(name, "dotenv")
 
     def list_metadata(self) -> list[SecretMetadata]:
         """Return stored metadata rows (empty if no metadata store configured)."""
@@ -104,3 +144,7 @@ class DotenvSecretStore:
     def healthcheck(self) -> dict[str, str]:
         """Report that the file backend is in use; it needs no external service."""
         return {"status": "ok", "backend": "dotenv"}
+
+
+def _refuse_the_keychain(_name: str) -> NoReturn:
+    raise UnusedKeychainError

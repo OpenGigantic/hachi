@@ -36,6 +36,9 @@ export const USE_MOCKS: boolean = String(env.VITE_HACHI_USE_MOCKS).toLowerCase()
 /** Optional bearer token for direct (non-proxied) mode. Dev proxy injects its own. */
 const DIRECT_TOKEN: string | undefined = env.VITE_HACHI_TOKEN || undefined;
 
+/** The one route that the UI calls without needing a token. */
+const HEALTH_PATH = '/health';
+
 /** sessionStorage key for the token `hachi serve` handed to the page. */
 const TOKEN_STORAGE_KEY = 'hachi.gatewayToken';
 
@@ -74,6 +77,17 @@ export function captureTokenFromUrlHash(): void {
   if (!token) return;
   setGatewayToken(token);
   window.history.replaceState(null, '', window.location.pathname + window.location.search);
+}
+
+/**
+ * Check a token with the gateway, and keep it for this tab when the gateway accepts it.
+ *
+ * Throws the ApiError of the answer when it doesn't, and the browser's own error when
+ * the page may not store anything.
+ */
+export async function signIn(token: string): Promise<void> {
+  await request('GET', '/capabilities', { headers: { Authorization: `Bearer ${token}` } });
+  sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
 }
 
 /**
@@ -164,6 +178,14 @@ function isGatewayDownStatus(status: number): boolean {
   return status === 502 || status === 503 || status === 504;
 }
 
+/**
+ * True when the gateway answered that the page has no valid token. A model provider that
+ * refuses an API key also ends in a 401, with another code.
+ */
+export function isSignedOut(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && err.code === 'unauthorized';
+}
+
 function buildUrl(path: string, params?: Record<string, unknown>): string {
   const base = path.startsWith('/') ? API_BASE + path : `${API_BASE}/${path}`;
   if (!params) return base;
@@ -222,13 +244,24 @@ export function registerReconnectCallback(cb: ReconnectCallback): void {
   _setReconnecting = cb;
 }
 
-async function request<T>(
-  method: string,
-  path: string,
-  opts?: { body?: unknown; params?: Record<string, unknown>; signal?: AbortSignal },
-): Promise<T> {
+type SignInCallback = (isSignedOut: boolean) => void;
+let _reportSignIn: SignInCallback | null = null;
+
+/** Register what learns from each answer of a protected route whether the page is signed in. */
+export function registerSignInCallback(cb: SignInCallback): void {
+  _reportSignIn = cb;
+}
+
+interface RequestOptions {
+  body?: unknown;
+  params?: Record<string, unknown>;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+}
+
+async function request<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
   const headers = authHeaders(
-    opts?.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    opts?.body !== undefined ? { 'Content-Type': 'application/json' } : opts?.headers,
   );
 
   let res: Response;
@@ -243,6 +276,7 @@ async function request<T>(
     // fetch() rejected: the server is unreachable (connection refused,
     // DNS failure, offline, CORS preflight rejection). Signal reconnecting.
     _setReconnecting?.(true);
+    _reportSignIn?.(false);
     const msg = fetchErr instanceof Error ? fetchErr.message : 'Network error';
     throw new ApiError(msg, 0, 'network_error');
   }
@@ -252,9 +286,12 @@ async function request<T>(
     if (err.status === 401 && err.code === 'unauthorized') markAuthRequired();
     // The gateway answered unless a proxy in front of it reported it unreachable (BB-263).
     _setReconnecting?.(isNetworkError(err));
+    _reportSignIn?.(isSignedOut(err));
     throw err;
   }
   _setReconnecting?.(false);
+  // Anyone may ask for the health, so its answer says nothing about the token.
+  if (path !== HEALTH_PATH) _reportSignIn?.(false);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -275,4 +312,14 @@ export function apiSend<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   return request<T>(method, path, { body, signal });
+}
+
+/** Ask the gateway whether it is there, and return the answer. It also sets the reconnecting flag. */
+export async function checkGateway(): Promise<boolean> {
+  try {
+    await request('GET', HEALTH_PATH);
+    return true;
+  } catch (err) {
+    return !isNetworkError(err);
+  }
 }

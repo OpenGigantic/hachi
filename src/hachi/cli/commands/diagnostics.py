@@ -3,47 +3,59 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
+from rich.text import Text
 
 from hachi.cli.commands.onboarding import _run_quickstart_wizard
+from hachi.cli.damaged_databases import HachiDatabase, describe, find_damaged, set_aside
+from hachi.cli.first_run import _load_usable_settings
 from hachi.core.config import (
     OnboardingService,
+    ResolvedConfig,
     check_max_active_tokens_env,
     get_hachi_paths,
     load_effective_config,
+    permissions_in_force,
     read_env,
+    resolve_enforced_caps,
 )
+from hachi.core.llm import find_model_mistakes
+from hachi.core.mcp import configured_servers
 from hachi.core.memory import describe_backend
 from hachi.core.security import PermissionGate, create_default_secret_store
+from hachi.core.storage import describe_readable_files
 from hachi.gateway.workspace import get_permissions_file
 
 console = Console()
 
 
-def _apply_max_active_tokens_check(checks: dict[str, object]) -> dict[str, object] | None:
-    issue = check_max_active_tokens_env(read_env("HACHI_MAX_ACTIVE_TOKENS"))
-    if issue is not None:
-        checks["max_active_tokens_env"] = issue
-    return issue
+def _doctor_status_lines(
+    notices: Sequence[str], checks: Mapping[str, object], ok: bool | None, msg: str | None
+) -> list[str]:
+    out = [f"[yellow]![/yellow] {escape(n)}" for n in notices if n]
+    if isinstance((issue := checks.get("max_active_tokens_env")), dict):
+        out.append(f"[red]✗[/red] HACHI_MAX_ACTIVE_TOKENS: {escape(str(issue['detail']))}")
+    if msg is not None:
+        out.append(f"{'[green]✓[/green]' if ok else '[red]✗[/red]'} Live probe: {escape(msg)}")
+    return out
 
 
-def _append_doctor_status_lines(
-    summary_lines: list[str],
-    max_active_tokens_issue: dict[str, object] | None,
-    live_probe_ok: bool | None,
-    live_probe_msg: str | None,
-) -> None:
-    if max_active_tokens_issue is not None:
-        summary_lines.append(
-            f"[red]✗[/red] HACHI_MAX_ACTIVE_TOKENS: {max_active_tokens_issue['detail']}"
-        )
-    if live_probe_msg is not None:
-        mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
-        summary_lines.append(f"{mark} Live probe: {live_probe_msg}")
+def _describe_caps(settings: ResolvedConfig) -> dict[str, float | str]:
+    """Return each spending cap in force, from *settings* or the environment, or ``unset``."""
+    caps = resolve_enforced_caps(settings.limits.model_dump())
+    return {
+        "session_cost_cap_usd": caps.max_session_cost_usd or "unset",
+        "session_token_cap": caps.max_session_tokens or "unset",
+        "turn_cost_cap_usd": caps.max_turn_cost_usd or "unset",
+        "turn_token_cap": caps.max_turn_tokens or "unset",
+        "daily_cost_cap_usd": caps.max_daily_cost_usd or "unset",
+    }
 
 
 def doctor(
@@ -51,7 +63,10 @@ def doctor(
         False, "--json", help="Output machine-readable JSON (for CI/automation)."
     ),
     fix: bool = typer.Option(
-        False, "--fix", help="Launch guided setup automatically if configuration issues are found."
+        False,
+        "--fix",
+        help="Move damaged databases aside, and launch guided setup if configuration "
+        "issues are found.",
     ),
     live: bool = typer.Option(
         False, "--live", help="Also run a live network probe against the configured provider."
@@ -60,6 +75,7 @@ def doctor(
     """Run environment diagnostics for onboarding and runtime health."""
     import sys
 
+    _load_usable_settings(Console(stderr=True))
     paths = get_hachi_paths()
     cfg = load_effective_config()
     service = OnboardingService(paths=paths)
@@ -79,6 +95,11 @@ def doctor(
             api_key_env=api_key_env,
         )
 
+    needs_setup = service.needs_setup()
+    # validate_provider doesn't know a keyless endpoint or a key named by api_key_ref.
+    if not (provider_ok or needs_setup or service.needs_provider_key()):
+        provider_ok = True
+
     skill_count = 0
     skills_health = "unknown"
     mcp_servers_declared = 0
@@ -89,7 +110,9 @@ def doctor(
         engine = SkillEngine()
         engine.load_directory(paths.skills_dir)
         skill_count = engine.node_count
-        mcp_servers_declared = len(engine.get_nodes_by_role("mcp"))
+        mcp_servers_declared = len(
+            configured_servers(engine.get_nodes_by_role("mcp"), cfg.mcp_servers)
+        )
 
         if paths.skills_dir.exists():
             og_files = sorted(paths.skills_dir.glob("**/*.og"))
@@ -113,8 +136,7 @@ def doctor(
     # an autonomous run. Surfaced so "why did it halt / get rate-limited / refuse
     # to send" is diagnosable at a glance.
     safety_and_limits = {
-        "session_cost_cap_usd": read_env("HACHI_MAX_SESSION_COST_USD", "unset"),
-        "session_token_cap": read_env("HACHI_MAX_SESSION_TOKENS", "unset"),
+        **_describe_caps(cfg),
         "channel_rate_limit": read_env("HACHI_CHANNEL_RATE_LIMIT", "default"),
         "openai_rate_limit": read_env("HACHI_OPENAI_RATE_LIMIT", "default"),
         "channel_allowlist": read_env("HACHI_CHANNEL_ALLOWLIST", "unset"),
@@ -127,6 +149,10 @@ def doctor(
         "tracing": read_env("HACHI_TRACING", "off"),
     }
 
+    damaged = find_damaged(thorough=True)
+    permissions = permissions_in_force()
+    mistakes = find_model_mistakes(cfg)
+    token_issue = check_max_active_tokens_env(read_env("HACHI_MAX_ACTIVE_TOKENS"))
     checks = {
         "python_version": sys.version.split()[0],
         "config_dir_exists": paths.config_dir.exists(),
@@ -136,7 +162,9 @@ def doctor(
         "provider_kind": cfg.provider.kind,
         "provider_model": cfg.provider.model,
         "provider_api_key": "ok" if provider_ok else provider_msg,
-        "permissions_tier": cfg.permissions.tier,
+        "permissions_tier": permissions.tier,
+        "permissions_notice": permissions.notice,
+        "model_mistakes": list(mistakes),
         "skills_loaded": skill_count,
         "skills_health": skills_health,
         "skills_parse_failures": (
@@ -145,21 +173,35 @@ def doctor(
         "mcp_servers_declared": mcp_servers_declared,
         "session_cost_cap_usd": safety_and_limits["session_cost_cap_usd"],
         "safety_and_limits": safety_and_limits,
-        "onboarding_needs_setup": service.needs_setup(),
+        "onboarding_needs_setup": needs_setup,
         "secret_backend": store.healthcheck(),
         "memory_backend": describe_backend(cfg.memory),
+        "readable_files": describe_readable_files(),
         "environment_detection": service.detect_environment(),
+        "damaged_databases": [str(db.path) for db in damaged],
+        **({"max_active_tokens_env": token_issue} if token_issue is not None else {}),
     }
-    max_active_tokens_issue = _apply_max_active_tokens_check(checks)
     live_probe_msg: str | None = None
     live_probe_ok: bool | None = None
     if live:
-        from hachi.core.config import probe_provider_connection
+        from hachi.core.config import (
+            default_api_key_env_for,
+            probe_provider_connection,
+            sendable_key_variable,
+        )
 
+        provider = cfg.provider
         probe = probe_provider_connection(
-            kind=cfg.provider.kind,
-            api_key_env=getattr(cfg.provider, "api_key_env", None),
-            base_url=getattr(cfg.provider, "base_url", None),
+            kind=provider.kind,
+            api_key=store.get(provider.api_key_ref) if provider.api_key_ref else None,
+            # The check adds the vendor's own variable when it calls the vendor's address.
+            api_key_env=sendable_key_variable(
+                default_api_key_env_for(provider.kind),
+                provider.api_key_env,
+                provider.api_key_ref,
+                is_own_address=False,
+            ),
+            base_url=provider.base_url,
         )
         live_probe_ok = probe.ok
         live_probe_msg = probe.message
@@ -178,24 +220,22 @@ def doctor(
     # Concise status checklist above the structured detail so humans spot failures
     # immediately while existing diagnostic keys remain visible.
     needs_attention = (
-        (not provider_ok)
-        or bool(checks["onboarding_needs_setup"])
-        or (live_probe_ok is False)
-        or (max_active_tokens_issue is not None)
+        not provider_ok or bool(checks["onboarding_needs_setup"])
+        or live_probe_ok is False or token_issue is not None
     )
     summary_lines = [
         f"{'[green]✓[/green]' if provider_ok else '[red]✗[/red]'} Provider: "
-        f"[bold]{cfg.provider.kind}[/bold] ({cfg.provider.model}): "
-        f"{'key ready' if provider_ok else provider_msg}",
+        f"[bold]{cfg.provider.kind}[/bold] ({escape(cfg.provider.model)}): "
+        f"{'key ready' if provider_ok else escape(provider_msg)}",
         f"{'[green]✓[/green]' if paths.global_config_toml.exists() else '[yellow]![/yellow]'} "
-        f"Config: {paths.global_config_toml}",
+        f"Config: {escape(str(paths.global_config_toml))}",
         f"{'[green]✓[/green]' if not checks['onboarding_needs_setup'] else '[yellow]![/yellow]'} "
-        f"Permissions tier: [bold]{cfg.permissions.tier}[/bold]",
+        f"Permissions tier: [bold]{permissions.tier}[/bold]",
         f"[cyan]•[/cyan] Skills: {skills_health}",
+        f"[cyan]•[/cyan] Readable files: {escape(str(checks['readable_files']))}",
     ]
-    _append_doctor_status_lines(
-        summary_lines, max_active_tokens_issue, live_probe_ok, live_probe_msg
-    )
+    notices = (permissions.notice or "", *mistakes)
+    summary_lines.extend(_doctor_status_lines(notices, checks, live_probe_ok, live_probe_msg))
     if needs_attention:
         summary_lines.append(
             "\n[yellow]Action needed:[/yellow] run [bold]hachi quickstart[/bold] "
@@ -209,10 +249,30 @@ def doctor(
             border_style="yellow" if needs_attention else "green",
         )
     )
-    console.print(Panel(json.dumps(checks, indent=2), title="Hachi Doctor", border_style="green"))
+    console.print(
+        Panel(Text(json.dumps(checks, indent=2)), title="Hachi Doctor", border_style="green")
+    )
 
+    _report_databases(damaged, fix=fix)
     if fix and needs_attention:
         _run_quickstart_wizard()
+
+
+def _report_databases(damaged: Sequence[HachiDatabase], *, fix: bool) -> None:
+    """Name the damaged databases, and move them aside if *fix* is set."""
+    if not damaged:
+        return
+    lines = (
+        set_aside(damaged)
+        if fix
+        else [
+            "Damaged databases:",
+            *describe(damaged),
+            "Run hachi doctor --fix to move them aside. Hachi keeps the files.",
+        ]
+    )
+    # A panel would break the paths into pieces.
+    console.print(Text("\n".join(lines), style="yellow"), soft_wrap=True)
 
 
 def security_audit(
@@ -303,7 +363,7 @@ def security_audit(
             "exports.",
         )
 
-    if cfg.permissions.tier == "unrestricted":
+    if "unrestricted" in (cfg.permissions.tier, permissions_in_force(permissions_file).tier):
         add_finding(
             "high",
             "permissions.unrestricted_tier",
@@ -506,20 +566,18 @@ def security_audit(
     else:
         # Human-friendly format with rich rendering
         border = "red" if high_count > 0 else "yellow" if medium_count > 0 else "green"
+        report = {
+            "status": result["status"],
+            "high": high_count,
+            "medium": medium_count,
+            "low": low_count,
+            "total": total_count,
+            "findings": findings,
+            **({"tree_scan": tree_scan_stats} if tree_scan_stats is not None else {}),
+        }
         console.print(
             Panel(
-                json.dumps(
-                    {
-                        "status": result["status"],
-                        "high": high_count,
-                        "medium": medium_count,
-                        "low": low_count,
-                        "total": total_count,
-                        "findings": findings,
-                        **({"tree_scan": tree_scan_stats} if tree_scan_stats is not None else {}),
-                    },
-                    indent=2,
-                ),
+                Text(json.dumps(report, indent=2)),
                 title="Hachi Security Audit",
                 border_style=border,
             )

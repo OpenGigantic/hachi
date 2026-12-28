@@ -83,6 +83,15 @@ _THREAT_SIGNALS: tuple[_ThreatSignal, ...] = (
 # Zero-width and invisible Unicode characters that can be used to hide
 # injections inside seemingly benign text.
 _INVISIBLE_CHARS = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad\u200e\u200f]")
+# The ones that a text needs: a single one after a letter of a script that uses them, such as
+# Persian, Hindi, or Khmer, a direction mark before a right-to-left letter, and the joiner
+# between two emoji.
+_NEEDED_INVISIBLE_CHARS = re.compile(
+    r"(?:(?<=[\u0590-\u109f\u1780-\u18af])[\u200b-\u200f]"
+    r"|[\u200e\u200f](?=[\u0590-\u08ff])"
+    r"|(?<=[\u2190-\u2bff\ufe0f\U0001f000-\U0001faff])\u200d(?=[\u2190-\u2bff\U0001f000-\U0001faff]))"
+    r"(?![\u200b-\u200f\u2060\ufeff\u00ad])"
+)
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")
 
 _THREAT_SCORE_THRESHOLD = 5
@@ -127,8 +136,9 @@ def scan(content: str) -> tuple[bool, str | None]:
     if not content or not isinstance(content, str):
         return True, None
 
-    # Invisible Unicode is blocked directly and tagged for quarantine/review.
-    if _INVISIBLE_CHARS.search(content):
+    # Invisible Unicode is blocked directly and tagged for quarantine/review, unless the
+    # script or the emoji can't be written without it.
+    if _INVISIBLE_CHARS.search(_NEEDED_INVISIBLE_CHARS.sub("", content)):
         return False, "invisible_unicode"
 
     # Control characters frequently indicate encoded/obfuscated payload attempts.

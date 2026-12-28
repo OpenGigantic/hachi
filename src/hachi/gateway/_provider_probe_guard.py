@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from hachi.core.config import ANTHROPIC_ADDRESS, other_anthropic_address
 from hachi.core.security import ValidationResult, pin_url_candidates
 
 if TYPE_CHECKING:
@@ -38,11 +39,18 @@ def normalized_probe_base_url(kind: str, base_url: str, preset_base: Callable[[s
     """Return a canonical base URL for comparing saved vs probed endpoints."""
     normalized = base_url.strip().rstrip("/")
     if kind == "anthropic":
-        return "https://api.anthropic.com/v1"
+        return other_anthropic_address(base_url) or ANTHROPIC_ADDRESS
     if kind == "ollama":
         root = normalized or "http://localhost:11434"
         return root[:-3].rstrip("/") if root.endswith("/v1") else root
     return normalized or preset_base(kind).rstrip("/")
+
+
+def find_saved_provider(config: ResolvedConfig, name: str) -> ProviderSettings | None:
+    """Return the provider that is saved as *name*, where ``__primary__`` is the main one."""
+    if name == "__primary__":
+        return config.provider
+    return (config.providers or {}).get(name)
 
 
 def saved_provider_if_base_url_matches(
@@ -55,13 +63,7 @@ def saved_provider_if_base_url_matches(
     Prevents ``POST /config/providers/probe`` from sending a saved provider's
     API key to an attacker-supplied ``base_url`` (BB-343).
     """
-    if not target.name:
-        return None
-    ps: ProviderSettings | None = (
-        config.provider
-        if target.name == "__primary__"
-        else (config.providers or {}).get(target.name)
-    )
+    ps = find_saved_provider(config, target.name)
     if ps is None:
         return None
     saved_url = normalized_probe_base_url(str(ps.kind).lower(), ps.base_url or "", preset_base)

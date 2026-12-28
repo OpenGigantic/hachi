@@ -495,18 +495,19 @@ class TestListEndpointsBatchHydration:
                 assert single_owner_queries == 0
                 assert bulk_thread_ids and all(tid != caller_thread_id for tid in bulk_thread_ids)
 
-                # 3. GET /runs across 7 runs: 1 bulk owner open, 0 per-row opens/queries.
+                # 3. GET /runs across 7 runs: 1 bulk owner query, 0 per-row queries. The gateway
+                # keeps the connection that it opened before.
                 store_opens = 0
                 bulk_owner_queries = 0
                 resp_runs = client.get("/runs", headers=_auth(_TOKEN_B))
                 assert resp_runs.status_code == 200
                 returned_run_sids = {r["session_id"] for r in resp_runs.json()["runs"]}
                 assert returned_run_sids == {*owned_b_sids, legacy_sid}
-                assert store_opens == 1
+                assert store_opens == 0
                 assert bulk_owner_queries == 1
                 assert single_owner_queries == 0
 
-                # 4. GET /interactions across 9 rows: 1 bulk owner open, 0 per-row opens/queries.
+                # 4. GET /interactions across 9 rows: 1 bulk owner query, 0 per-row queries.
                 store_opens = 0
                 bulk_owner_queries = 0
                 resp_interactions = client.get("/interactions", headers=_auth(_TOKEN_B))
@@ -515,7 +516,7 @@ class TestListEndpointsBatchHydration:
                     item["session_id"] for item in resp_interactions.json()["interactions"]
                 }
                 assert returned_int_sids == set(owned_b_sids)
-                assert store_opens == 1
+                assert store_opens == 0
                 assert bulk_owner_queries == 1
                 assert single_owner_queries == 0
         finally:

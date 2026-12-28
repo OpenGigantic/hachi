@@ -3,6 +3,7 @@ from hachi.core.events import (
     JOB_STARTED,
     TOOL_CALL_COMPLETED,
     TOOL_CALL_STARTED,
+    RuntimeEvent,
     RuntimeReadModelStore,
     adapt_event,
 )
@@ -41,6 +42,19 @@ def test_delegation_start_and_complete_share_job_id() -> None:
     )
 
     assert started.payload["job_id"] == completed.payload["job_id"]
+
+
+def test_a_store_keeps_only_the_last_failures_of_jobs() -> None:
+    """The gateway's own store lives as long as the process."""
+    store = RuntimeReadModelStore()
+    for number in range(600):
+        payload = {"job_id": f"job-{number}", "label": "Wake", "error": "The turn failed"}
+        store.append_event(RuntimeEvent("job.started", payload, "2026-01-01T00:00:00Z"))
+        store.append_event(RuntimeEvent("job.dead_letter", payload, "2026-01-01T00:00:01Z"))
+
+    kept = store.failed_jobs(limit=1_000)
+    assert [job.job_id for job in kept] == [f"job-{number}" for number in range(100, 600)]
+    assert store.active_jobs() == ()
 
 
 def test_completed_subagent_leaves_active_jobs() -> None:

@@ -6,7 +6,7 @@
 import { invalidate } from '../../lib/data/cache';
 import { apiGet, apiSend, USE_MOCKS } from '../../lib/data/client';
 import { registerLoader } from '../../lib/data/live';
-import type { Approval, AuditEntry } from '../../lib/data/types';
+import type { Approval, AuditEntry, HistoryItem, InContextLeash } from '../../lib/data/types';
 import { useStore } from '../../lib/store/store';
 import { EMPTY_VALUE } from '../../lib/ui/format';
 
@@ -32,6 +32,8 @@ interface GatewayApprovalActionResponse {
 }
 
 interface GatewayPermissionAudit {
+  request_id?: string;
+  timestamp?: string;
   operation?: string;
   tool?: string;
   target?: string;
@@ -70,7 +72,11 @@ function requestIdForUiId(uiId: number): string | undefined {
 
 function deriveRisk(operation: string, tool: string): Approval['risk'] {
   const combined = `${operation} ${tool}`.toLowerCase();
-  if (/shell|network|delete|rm |exec|subprocess|send_email|post|write_file|trash/.test(combined)) {
+  if (
+    /shell|network|delete|rm |exec|subprocess|send_email|post|write_file|edit_file|trash/.test(
+      combined,
+    )
+  ) {
     return 'high';
   }
   if (/write|update|patch|modify|create|upload|send/.test(combined)) {
@@ -127,32 +133,47 @@ function adaptApproval(raw: GatewayPendingApproval): Approval {
   };
 }
 
+const DECISION_LABELS: Record<string, AuditEntry['decision']> = {
+  approve: 'allowed',
+  allow_once: 'allowed once',
+  deny: 'declined',
+};
+
 function adaptAuditEntry(raw: GatewayPermissionAudit): AuditEntry {
-  const rawDecision = raw.decision ?? 'automatic';
-
-  // Normalize decision to one of the UI union members where possible
-  let decision: AuditEntry['decision'];
-  if (rawDecision === 'approve' || rawDecision === 'allowed') {
-    decision = 'allowed';
-  } else if (rawDecision === 'allow_once' || rawDecision === 'allowed once') {
-    decision = 'allowed once';
-  } else if (rawDecision === 'deny' || rawDecision === 'declined') {
-    decision = 'declined';
-  } else if (rawDecision === 'automatic') {
-    decision = 'automatic';
-  } else {
-    decision = rawDecision; // passthrough for any future gateway values
-  }
-
+  const decision = raw.decision ?? 'automatic';
   return {
-    // Gateway's PermissionAuditSnapshot carries no timestamp field, so render a
-    // dash placeholder rather than pass off the fetch time as the decision time.
-    ts: EMPTY_VALUE,
+    ts: raw.timestamp ? new Date(raw.timestamp).toLocaleTimeString('en-GB') : EMPTY_VALUE,
     op: raw.operation ?? raw.tool ?? 'unknown',
     target: raw.target ?? '',
     policy: raw.reason ?? raw.operation ?? '',
-    decision,
+    decision: DECISION_LABELS[decision] ?? decision,
   };
+}
+
+/** Read the decision about a request, or nothing from an entry that only asks. */
+function adaptDecision(raw: GatewayPermissionAudit): HistoryItem[] {
+  if (!raw.request_id || !raw.timestamp || raw.decision === 'requested') return [];
+  const { decision } = adaptAuditEntry(raw);
+  const isDeclined = decision === 'declined';
+  return [
+    {
+      id: stableNumericId(raw.request_id),
+      icon: isDeclined ? 'x' : 'circle-check',
+      request: raw.tool || raw.operation || 'unknown',
+      decision: decision === 'allowed' ? 'always allowed' : decision,
+      when: '',
+      ts: Date.parse(raw.timestamp),
+      color: isDeclined ? 'var(--hachi-danger)' : 'var(--hachi-success)',
+    },
+  ];
+}
+
+/** Put the gateway's decisions together with those of this page that it doesn't have. */
+function mergeHistory(audit: GatewayPermissionAudit[], shown: HistoryItem[]): HistoryItem[] {
+  const recorded = audit.flatMap(adaptDecision);
+  const ids = new Set(recorded.map((item) => item.id));
+  const own = shown.filter((item) => !ids.has(item.id));
+  return [...own, ...recorded].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
 }
 
 // ============================================================
@@ -178,9 +199,11 @@ export async function loadApprovals(): Promise<void> {
     ]);
 
     const approvals: Approval[] = (approvalsRes.pending ?? []).map(adaptApproval);
-    const auditLog: AuditEntry[] = (Array.isArray(auditRes) ? auditRes : []).map(adaptAuditEntry);
+    const audit = Array.isArray(auditRes) ? auditRes : [];
+    const auditLog: AuditEntry[] = audit.map(adaptAuditEntry).reverse();
+    const history = mergeHistory(audit, useStore.getState().history);
 
-    useStore.getState().hydrate({ approvals, auditLog });
+    useStore.getState().hydrate({ approvals, auditLog, history });
     _hasEverSucceeded = true;
   } catch {
     if (!_hasEverSucceeded) {
@@ -268,60 +291,41 @@ export async function declineAll(): Promise<void> {
 }
 
 // ============================================================
-// 8. In-context leash helper
-//    For the chat/run LeashPrompt that fires from the SSE
-//    "permission.requested" event. That event carries no request_id
-//    (see InContextLeash in types.ts), so we can only match by
-//    comparing the `request` text against pending approval `request`
-//    fields. This is a best-effort match: if multiple approvals are
-//    pending the first one wins. The `chat.ts` allowLeashLive /
-//    denyLeashLive functions should call these so the decision
-//    reaches the gateway (requires a chat.ts update by its owner).
+// 8. In-context leash
+//    The chat shows a request as soon as "permission.requested" arrives. The
+//    event carries the same fields as an entry of GET /approvals.
 // ============================================================
 
 /**
- * Allow the first pending approval whose `request` field matches the given
- * request text (case-insensitive prefix). Falls back to the very first pending
- * approval if no text match is found. No-ops when there are no pending approvals.
- *
- * Intended to be called from `allowLeashLive` (chat.ts) once that module is
- * updated to wire in-context leash decisions to the gateway.
+ * Read the request in a "permission.requested" event, or null if the event has no
+ * request_id to answer. Pass the `id` it returns to `approve` or `decline`.
  */
-export async function approveFirstMatching(requestText?: string): Promise<void> {
-  const approvals = useStore.getState().approvals;
-  if (approvals.length === 0) return;
-
-  let target = approvals[0];
-  if (requestText) {
-    const needle = requestText.toLowerCase();
-    const matched = approvals.find(
-      (a) => a.request.toLowerCase().includes(needle) || needle.includes(a.request.toLowerCase()),
-    );
-    if (matched) target = matched;
-  }
-
-  await approve(target.id);
+export function approvalFromEvent(payload: Record<string, unknown>): Approval | null {
+  const text = (key: string) => {
+    const value = payload[key];
+    return typeof value === 'string' && value ? value : undefined;
+  };
+  const requestId = text('request_id');
+  if (!requestId) return null;
+  return adaptApproval({
+    request_id: requestId,
+    operation: text('operation'),
+    tool: text('tool'),
+    target: text('target'),
+    reason: text('reason'),
+    policy_summary: text('policy_summary'),
+  });
 }
 
-/**
- * Deny the first pending approval (same matching logic as approveFirstMatching).
- *
- * Intended to be called from `denyLeashLive` (chat.ts).
- */
-export async function denyFirstMatching(requestText?: string): Promise<void> {
-  const approvals = useStore.getState().approvals;
-  if (approvals.length === 0) return;
-
-  let target = approvals[0];
-  if (requestText) {
-    const needle = requestText.toLowerCase();
-    const matched = approvals.find(
-      (a) => a.request.toLowerCase().includes(needle) || needle.includes(a.request.toLowerCase()),
-    );
-    if (matched) target = matched;
-  }
-
-  await decline(target.id);
+/** Return the request in an event as the chat shows it under a message, or null as above. */
+export function leashFromEvent(
+  payload: Record<string, unknown>,
+  msgId: number,
+): InContextLeash | null {
+  const approval = approvalFromEvent(payload);
+  if (!approval) return null;
+  const { id: approvalId, request, action, why } = approval;
+  return { msgId, approvalId, request, action, why };
 }
 
 // ============================================================

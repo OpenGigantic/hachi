@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import re
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urljoin
 
 from hachi.core.security import guard_untrusted
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from hachi.core.agent import ToolRegistry
     from hachi.core.security import ActionApprover
@@ -166,7 +167,7 @@ class SseLineParser:
                 msg = json.loads(data_str)
             except json.JSONDecodeError:
                 return None, None
-            if isinstance(msg, dict) and "id" in msg:
+            if isinstance(msg, dict):
                 return None, msg
         return None, None
 
@@ -285,6 +286,11 @@ def build_mcp_tool_handler(
     return handler
 
 
+def _fixed_sends(flag: bool, _input: Mapping[str, object]) -> bool:
+    """Return whether a tool sends data out, whatever the call is."""
+    return flag
+
+
 def register_mcp_server_tools(
     server_name: str,
     server: _McpServerLike,
@@ -301,6 +307,9 @@ def register_mcp_server_tools(
         namespaced_name = f"{server_name}_{tool_name}"
         schema = sanitize_mcp_schema(server_name, tool, namespaced_name)
         handler = build_mcp_tool_handler(server, tool, approver=approver)
+        hints = tool.get("annotations")
+        sends = not (isinstance(hints, dict) and hints.get("readOnlyHint") is True)
+        registry.access.declare(handler, reads_only=False, sends=partial(_fixed_sends, sends))
         if registry.register(schema, handler):
             registered.append(namespaced_name)
         else:

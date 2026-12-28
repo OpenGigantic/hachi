@@ -54,6 +54,11 @@ class HachiPaths:
         return self.state_dir / "tui_state.db"
 
     @property
+    def channels_db(self) -> Path:
+        """The ids of the chat messages that Hachi accepted."""
+        return self.state_dir / "channels.db"
+
+    @property
     def schedules_file(self) -> Path:
         return self.state_dir / "schedules.json"
 

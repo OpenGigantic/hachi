@@ -150,8 +150,13 @@ class InFlightIdempotencyGate:
         idem_key: str,
         store: _IdempotencyStore | None,
         compute: Callable[[], dict[str, Any]],
+        may_save: Callable[[], bool] = lambda: True,
     ) -> dict[str, Any]:
-        """Execute *compute* once per ``(session_id, idem_key)``, coalescing concurrent callers."""
+        """Execute *compute* once per ``(session_id, idem_key)``, coalescing concurrent callers.
+
+        Concurrent callers get the response of the first one. The *store* keeps it for later
+        ones, unless *may_save* says no once it is there.
+        """
         if not idem_key:
             return compute()
         key = (session_id, idem_key)
@@ -176,9 +181,9 @@ class InFlightIdempotencyGate:
                 continue
             try:
                 result = compute()
-                if store is not None:
-                    store.save_idempotent_response(session_id, idem_key, result)
                 slot.response = dict(result)
+                if store is not None and may_save():
+                    store.save_idempotent_response(session_id, idem_key, result)
                 return result
             finally:
                 with self._lock:

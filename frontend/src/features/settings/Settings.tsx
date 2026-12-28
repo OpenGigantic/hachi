@@ -8,7 +8,9 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { loadConfig } from '../../lib/data/domains/config';
+import { Button } from '../../components/ui/Button';
 import { useMediaQuery } from '../../lib/hooks/useMediaQuery';
+import { useStore } from '../../lib/store/store';
 import { SettingsNav, SETTINGS_SECTIONS } from './components/SettingsNav';
 import GeneralSection from './components/sections/GeneralSection';
 import PermissionsSection from './components/sections/PermissionsSection';
@@ -34,11 +36,32 @@ function renderSection(section: string) {
   }
 }
 
+/** Stands in for a section whose values are in a settings file that can't be read. */
+function UnreadableSettings({ problem }: { problem: string }) {
+  return (
+    <div role="alert" className={styles.problem}>
+      <h2 className={styles.problemTitle}>Your settings can&apos;t be shown</h2>
+      <p className={styles.problemDetail}>{problem}</p>
+      <p>Fix the file, then try again. Hachi didn&apos;t change it.</p>
+      <Button variant="secondary" onClick={() => void loadConfig()}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 export function Settings() {
   const isCompact = useMediaQuery('(max-width: 64rem)');
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
   const section = VALID_SECTIONS.has(hash) ? hash : 'general';
+  const problem = useStore((s) => s.settingsProblem);
+  const content =
+    problem && section !== 'general' ? (
+      <UnreadableSettings problem={problem} />
+    ) : (
+      renderSection(section)
+    );
 
   // Load config from gateway on mount (idempotent; also runs on app boot).
   useEffect(() => {
@@ -63,7 +86,7 @@ export function Settings() {
           <div className={styles.mobileNav}>
             <SettingsNav active={section} onSelect={selectSection} orientation="horizontal" />
           </div>
-          <div className={styles.mobileBody}>{renderSection(section)}</div>
+          <div className={styles.mobileBody}>{content}</div>
         </div>
       </div>
     );
@@ -77,7 +100,7 @@ export function Settings() {
           <SettingsNav active={section} onSelect={selectSection} orientation="vertical" />
         </aside>
         <div className={['hachi-scroll', styles.content].filter(Boolean).join(' ')}>
-          <div className={styles.sectionColumn}>{renderSection(section)}</div>
+          <div className={styles.sectionColumn}>{content}</div>
         </div>
       </div>
     </div>

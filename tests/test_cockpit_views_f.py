@@ -16,8 +16,9 @@ from __future__ import annotations
 import asyncio
 
 from textual.app import App, ComposeResult
-from textual.widgets import Input, Static
+from textual.widgets import Static
 
+from hachi.tui.cockpit.composer import Composer
 from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.views.chat import ChatView
 from hachi.tui.cockpit.views.resources import ResourcesView
@@ -246,20 +247,20 @@ class TestChatView:
         _run(_body())
 
     def test_chat_composer_exists(self) -> None:
-        """ChatView must expose an Input with id='chat-composer'."""
+        """ChatView must expose a Composer with id='chat-composer'."""
 
         async def _body() -> None:
             async with _ChatApp().run_test() as pilot:
                 view = pilot.app.query_one(ChatView)
                 view.populate(CockpitData(None))
                 await pilot.pause()
-                composer = pilot.app.query_one("#chat-composer", Input)
+                composer = pilot.app.query_one("#chat-composer", Composer)
                 assert composer is not None
 
         _run(_body())
 
     def test_chat_activate_selected_focuses_composer(self) -> None:
-        """activate_selected() must focus the composer Input."""
+        """activate_selected() must focus the composer."""
 
         async def _body() -> None:
             async with _ChatApp().run_test() as pilot:
@@ -268,7 +269,7 @@ class TestChatView:
                 await pilot.pause()
                 view.activate_selected()
                 await pilot.pause()
-                composer = pilot.app.query_one("#chat-composer", Input)
+                composer = pilot.app.query_one("#chat-composer", Composer)
                 assert composer.has_focus
 
         _run(_body())

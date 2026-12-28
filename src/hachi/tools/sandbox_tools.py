@@ -122,7 +122,7 @@ def register_sandbox_tools(registry: ToolRegistry, gate: PermissionGate | None =
 
     # Backend is constructed lazily on first call so a missing binary (uv / docker)
     # does not raise during tool registration and block the rest of the registry.
-    from hachi.core.security import SandboxBackend, create_sandbox_backend
+    from hachi.core.security import SandboxBackend, create_sandbox_backend, guard_untrusted
 
     _executor: list[SandboxBackend] = []
 
@@ -172,8 +172,9 @@ def register_sandbox_tools(registry: ToolRegistry, gate: PermissionGate | None =
                     )
                 _executor.append(backend)
             result = _executor[0].execute(script_content, dependencies)
-            output: str = result.formatted_output
-            return output
+            # The first line is Hachi's own report of the exit code.
+            status, _, printed = result.formatted_output.partition("\n")
+            return f"{status}\n{guard_untrusted(printed, source='python_sandbox')[0]}"
         except OSError as e:
             return str(e)
         except Exception as e:

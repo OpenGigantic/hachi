@@ -28,6 +28,7 @@ from hachi.gateway.provider_admin import (
     remove_provider,
     set_routing,
 )
+from tests.settings_edits import edits
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -43,7 +44,7 @@ def _make_config(**kwargs: Any) -> ResolvedConfig:
 
 
 def _patch_config(config: ResolvedConfig):
-    """Context manager: patch load_effective_config + write_global_config."""
+    """Context manager: patch load_effective_config + edit_saved_settings."""
     written: list[ResolvedConfig] = []
 
     def _fake_load(**_kwargs: Any) -> ResolvedConfig:
@@ -56,7 +57,9 @@ def _patch_config(config: ResolvedConfig):
         return Path("/tmp/fake-settings.toml")
 
     ctx_load = patch("hachi.gateway.provider_admin.load_effective_config", side_effect=_fake_load)
-    ctx_write = patch("hachi.gateway.provider_admin.write_global_config", side_effect=_fake_write)
+    ctx_write = patch(
+        "hachi.gateway.provider_admin.edit_saved_settings", edits(config, _fake_write)
+    )
     return ctx_load, ctx_write, written
 
 
@@ -221,7 +224,7 @@ class TestAddOrUpdateProvider:
                 {"kind": "anthropic", "model": "gemini-2.0-flash"},
             )
         assert result["kind"] == "anthropic"
-        assert result["model"] == "claude-haiku-4-5"
+        assert result["model"] == "claude-haiku-5-5"
 
     def test_kind_change_preserves_explicit_new_model(self) -> None:
         cfg = _make_config()
@@ -239,7 +242,7 @@ class TestAddOrUpdateProvider:
         ctx_load, ctx_write, _ = _patch_config(cfg)
         with ctx_load, ctx_write:
             result = add_or_update_provider("__primary__", {"kind": "gemini", "model": ""})
-        assert result["model"] == "gemini-2.0-flash"
+        assert result["model"] == "gemini-3.5-flash-lite"
 
     def test_primary_kind_change_clears_saved_routing(self) -> None:
         from hachi.core.config import RoutingSettings
@@ -256,9 +259,9 @@ class TestAddOrUpdateProvider:
         from hachi.core.llm import Capability
 
         assert cfg.routing is not None
-        assert cfg.routing.default_model == "claude-haiku-4-5"
+        assert cfg.routing.default_model == "claude-haiku-5-5"
         assert set(cfg.routing.capabilities) == {cap.value for cap in Capability}
-        assert all(models == ["claude-haiku-4-5"] for models in cfg.routing.capabilities.values())
+        assert all(models == ["claude-haiku-5-5"] for models in cfg.routing.capabilities.values())
 
     def test_primary_model_change_retargets_saved_routing(self) -> None:
         from hachi.core.config import RoutingSettings

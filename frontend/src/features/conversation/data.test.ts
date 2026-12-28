@@ -2,11 +2,14 @@
 // src/lib/data, so the gateway's replies and refusals drive what the store shows.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const net = vi.hoisted(() => ({ apiSend: vi.fn(), streamSSE: vi.fn() }));
+const net = vi.hoisted(() => ({ apiGet: vi.fn(), apiSend: vi.fn(), streamSSE: vi.fn() }));
+const get = net.apiGet;
+const send = net.apiSend;
 
 vi.mock('../../lib/data/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/data/client')>()),
   USE_MOCKS: false,
+  apiGet: net.apiGet,
   apiSend: net.apiSend,
 }));
 vi.mock('../../lib/data/sse', () => ({ streamSSE: net.streamSSE }));
@@ -15,7 +18,9 @@ import { ApiError } from '../../lib/data/client';
 import { getLiveSessionId } from '../../lib/data/domains/chat';
 import type { ChatMessage } from '../../lib/data/types';
 import { useStore } from '../../lib/store/store';
-import { editMessage } from './data';
+import { deleteConversation, editMessage, loadTaughtFacts } from './data';
+
+const LEFT = { id: 'other', title: 'Another one', ended_at: '2026-10-28' };
 
 function you(id: number, text: string, turnId?: string): ChatMessage {
   return {
@@ -60,7 +65,10 @@ function toastMessages(): string[] {
 }
 
 beforeEach(() => {
+  get.mockReset();
+  get.mockResolvedValue([LEFT]);
   net.apiSend.mockReset();
+  net.apiSend.mockResolvedValue({ closed: true });
   net.streamSSE.mockReset().mockResolvedValue(undefined);
   gatewayAnswers(() => ({
     session_id: 'gw-1',
@@ -68,11 +76,39 @@ beforeEach(() => {
     turn_id: 'bbbb0004',
   }));
   useStore.setState({
+    sessions: [],
     dataMode: 'live',
     streaming: false,
     composer: 'my draft',
     toasts: [],
     messages: conversation,
+  });
+});
+
+it('returns what only this conversation taught', async () => {
+  const items = [{ id: 'profile:pref-1', text: 'The user lives in Pune.' }];
+  get.mockResolvedValue({ items });
+  expect(await loadTaughtFacts('a/b')).toEqual(items);
+  expect(get).toHaveBeenCalledWith('/sessions/a%2Fb/facts');
+});
+
+describe('deleteConversation', () => {
+  it('deletes by the saved id and reloads the list', async () => {
+    await deleteConversation('a/b', false);
+    expect(send.mock.calls).toEqual([['DELETE', '/sessions/a%2Fb']]);
+    expect(useStore.getState().sessions.map((session) => session.id)).toEqual(['other']);
+  });
+
+  it('passes on what the gateway says about a deletion that failed', async () => {
+    const reason = "The conversation wasn't deleted: database is locked";
+    send.mockRejectedValue(new ApiError(reason, 503, 'service_unavailable'));
+    await expect(deleteConversation('saved', true)).rejects.toThrow(reason);
+    expect(send.mock.calls).toEqual([['DELETE', '/sessions/saved?with_facts=true']]);
+  });
+
+  it('does not claim that nothing was deleted when it cannot know', async () => {
+    send.mockRejectedValue(new ApiError('Failed to fetch', 0, 'network_error'));
+    await expect(deleteConversation('saved', false)).rejects.toThrow(/couldn't confirm/);
   });
 });
 
