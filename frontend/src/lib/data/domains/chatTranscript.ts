@@ -506,7 +506,8 @@ export function failTurn(
   const isReply = isReplyTo(requestId);
   return changeReplies(
     messages,
-    (message) => isReply(message) && (message.replyTurn?.state !== 'ended' || message.error === true),
+    (message) =>
+      isReply(message) && (message.replyTurn?.state !== 'ended' || message.error === true),
     (reply) => fail(reply, reason, isLost),
   );
 }

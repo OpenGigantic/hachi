@@ -25,7 +25,7 @@ from hachi.core.memory._vectors import (
 from hachi.core.memory._writer import MemoryWriter
 
 if TYPE_CHECKING:
-    from hachi.core.config import MemorySettings
+    from hachi.core.config import HachiPaths, MemorySettings
     from hachi.core.memory._provider import MemoryProvider
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,9 @@ def describe_backend(memory_settings: MemorySettings) -> str:
     return backend
 
 
-def resolve_provider(memory_settings: MemorySettings) -> MemoryProvider:
+def resolve_provider(
+    memory_settings: MemorySettings, *, paths: HachiPaths | None = None
+) -> MemoryProvider:
     """Factory: return the correct MemoryProvider for the configured backend.
 
     Called once at orchestrator boot.  Keeps provider selection out of the
@@ -96,6 +98,8 @@ def resolve_provider(memory_settings: MemorySettings) -> MemoryProvider:
 
     Args:
         memory_settings: The ``memory`` section of the resolved config.
+        paths: Override the resolved :class:`HachiPaths`, such as for a
+            maintenance pass over another state folder.
 
     Returns:
         An *uninitialized* provider.  The caller must call ``initialize()``
@@ -109,11 +113,12 @@ def resolve_provider(memory_settings: MemorySettings) -> MemoryProvider:
             requested,
             _fallback_note(requested),
         )
+    resolved = paths or get_hachi_paths()
     if backend == "in_memory":
         return InMemoryProvider()
     if backend == "fts5_only":
-        return _with_records(FTS5MemoryProvider())
-    model_dir = get_hachi_paths().cache_dir / "models" / MINILM_NAME
+        return _with_records(FTS5MemoryProvider(), resolved)
+    model_dir = resolved.cache_dir / "models" / MINILM_NAME
     return _with_records(
         SqliteMemoryProvider(
             embedder=MiniLMEmbedder(
@@ -121,11 +126,14 @@ def resolve_provider(memory_settings: MemorySettings) -> MemoryProvider:
                 allow_download=memory_settings.allow_embedding_download,
             ),
             recall_distance_max=memory_settings.recall_distance_max,
-        )
+        ),
+        resolved,
     )
 
 
-def open_memory(memory_settings: MemorySettings) -> MemoryProvider:
+def open_memory(
+    memory_settings: MemorySettings, *, paths: HachiPaths | None = None
+) -> MemoryProvider:
     """Open the configured memory backend outside a session, ready to read and write.
 
     A backend over the memory files gets a freshly built keyword index and a
@@ -133,21 +141,22 @@ def open_memory(memory_settings: MemorySettings) -> MemoryProvider:
 
     Args:
         memory_settings: The ``memory`` section of the resolved config.
+        paths: Override the resolved :class:`HachiPaths`.
 
     Returns:
         The initialized provider.
     """
-    provider = resolve_provider(memory_settings)
-    paths = get_hachi_paths()
-    provider.initialize(brain_dir=str(paths.data_dir))
+    resolved = paths or get_hachi_paths()
+    provider = resolve_provider(memory_settings, paths=resolved)
+    provider.initialize(brain_dir=str(resolved.data_dir))
     if provider.reads_memory_files:
-        index = MemoryIndex(memory_dir=paths.memory_dir, db_path=paths.memory_index_db)
+        index = MemoryIndex(memory_dir=resolved.memory_dir, db_path=resolved.memory_index_db)
         index.refresh()
-        provider.attach_memory_files(index, MemoryWriter(paths.memory_dir, graph_index=index))
+        provider.attach_memory_files(index, MemoryWriter(resolved.memory_dir, graph_index=index))
     return provider
 
 
-def _with_records(provider: FTS5MemoryProvider) -> FTS5MemoryProvider:
+def _with_records(provider: FTS5MemoryProvider, paths: HachiPaths) -> FTS5MemoryProvider:
     """Attach the store in the state folder that keeps the writes the memory guard blocks."""
-    provider.attach_records(MemoryRecords(get_hachi_paths().memory_records_db))
+    provider.attach_records(MemoryRecords(paths.memory_records_db))
     return provider

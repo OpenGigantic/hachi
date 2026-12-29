@@ -9,6 +9,7 @@ import { RecentConversations } from './RecentConversations';
 import { RoundIconButton } from '../ui/RoundIconButton';
 import { TopBarSlot } from './TopBarSlot';
 import { usePageScrolled } from './usePageScrolled';
+import { SummonJarvisButton } from '../../features/jarvis/components/SummonJarvisButton';
 import { useStore } from '../../lib/store/store';
 import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
 import { useIsMobile } from '../../lib/hooks/useMediaQuery';
@@ -234,6 +235,9 @@ function SidebarContents({
           ariaLabel="Operator view"
         />
       </div>
+
+      {/* macOS-only Jarvis desktop companion */}
+      <SummonJarvisButton onBeforeOpen={onNavClick} />
 
       {/* Budget widget */}
       <BudgetWidget spent={spent} budget={budget} onClick={handleBudgetClick} />

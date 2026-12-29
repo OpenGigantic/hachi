@@ -31,6 +31,8 @@ export interface SSEHandlers {
 }
 
 export interface SSEOptions {
+  method?: 'GET' | 'POST';
+  body?: unknown;
   params?: Record<string, unknown>;
   signal?: AbortSignal;
   /** Max ms to wait between chunks before aborting the stream. Default 3 minutes. */
@@ -61,9 +63,14 @@ export async function streamSSE(
 ): Promise<void> {
   let res: Response;
   try {
+    const extraHeaders: Record<string, string> = { Accept: 'text/event-stream' };
+    if (opts?.body !== undefined) {
+      extraHeaders['Content-Type'] = 'application/json';
+    }
     res = await fetch(buildSseUrl(path, opts?.params), {
-      method: 'GET',
-      headers: authHeaders({ Accept: 'text/event-stream' }),
+      method: opts?.method ?? 'GET',
+      headers: authHeaders(extraHeaders),
+      body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
       signal: opts?.signal,
     });
   } catch (err) {

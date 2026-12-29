@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { type ConversationHistory, initialHistory } from '../../features/conversation/store';
 import { type ShellStatus, initialShellStatus } from '../../components/shell/store';
+import { type JarvisSlice, initialJarvisSlice } from '../../features/jarvis/store';
 import { USE_MOCKS, registerReconnectCallback } from '../data/client';
 import {
   allowLeashLive,
@@ -112,7 +113,7 @@ interface RunQueueItem {
 // ============================================================
 // State shape
 // ============================================================
-interface State extends ConversationHistory, ShellStatus {
+interface State extends ConversationHistory, ShellStatus, JarvisSlice {
   // persisted
   operator: boolean;
   theme: 'light' | 'dark' | 'auto';
@@ -267,6 +268,7 @@ interface Actions {
   closePalette: () => void;
   setPaletteQuery: (q: string) => void;
   // setup
+  setJarvisOpen: (open: boolean) => void;
   openSetup: () => void;
   openSetupEditProvider: () => void;
   closeSetup: () => void;
@@ -496,6 +498,7 @@ const domainDefaults = (): Omit<State, 'operator' | 'theme'> => ({
   messages: [],
   ...initialHistory,
   ...initialShellStatus,
+  ...initialJarvisSlice,
   composer: '',
   pendingAttachments: [],
   selectedWork: null,
@@ -766,6 +769,7 @@ export const useStore = create<State & Actions>()(
         setPaletteQuery: (q) => set((s) => ({ palette: { ...s.palette, query: q } })),
 
         // setup
+        setJarvisOpen: (open) => set({ jarvisOpen: open }),
         openSetup: () =>
           set((s) => ({
             setup: {

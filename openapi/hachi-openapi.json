@@ -4945,6 +4945,276 @@
         ]
       }
     },
+    "/jarvis/status": {
+      "get": {
+        "tags": [
+          "jarvis"
+        ],
+        "summary": "Jarvis Status",
+        "operationId": "jarvis_status_jarvis_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JarvisStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/jarvis/install": {
+      "post": {
+        "tags": [
+          "jarvis"
+        ],
+        "summary": "Jarvis Install",
+        "operationId": "jarvis_install_jarvis_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JarvisInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JarvisInstallResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/jarvis/install/stream": {
+      "post": {
+        "tags": [
+          "jarvis"
+        ],
+        "summary": "Jarvis Install Stream",
+        "operationId": "jarvis_install_stream_jarvis_install_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JarvisInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/jarvis/permissions": {
+      "post": {
+        "tags": [
+          "jarvis"
+        ],
+        "summary": "Jarvis Permissions",
+        "operationId": "jarvis_permissions_jarvis_permissions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JarvisPermissionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JarvisPermissionsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/jarvis/models/pull/stream": {
+      "post": {
+        "tags": [
+          "jarvis"
+        ],
+        "summary": "Jarvis Models Pull Stream",
+        "operationId": "jarvis_models_pull_stream_jarvis_models_pull_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JarvisModelPullRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/jarvis/preview-hud": {
+      "post": {
+        "tags": [
+          "jarvis"
+        ],
+        "summary": "Jarvis Preview Hud",
+        "operationId": "jarvis_preview_hud_jarvis_preview_hud_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JarvisPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JarvisPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
     "/interactions": {
       "get": {
         "tags": [
@@ -5556,6 +5826,16 @@
             "title": "Status",
             "default": "received"
           },
+          "scan_status": {
+            "type": "string",
+            "enum": [
+              "unscanned",
+              "clean",
+              "quarantined"
+            ],
+            "title": "Scan Status",
+            "default": "unscanned"
+          },
           "created_at": {
             "type": "string",
             "title": "Created At"
@@ -5871,6 +6151,292 @@
         ],
         "title": "InteractionRecord",
         "description": "One row from ``interaction_log``: the per-turn ground truth for evals.\n\n``tool_calls`` and ``memory_hits`` are decoded JSON arrays (lists of strings). A memory hit\nis the text of a fact, or the id of a past message or of a conversation's digest.\nNumeric fields are optional because they may be NULL for older rows."
+      },
+      "JarvisInstallRequest": {
+        "properties": {
+          "archive_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Url"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "JarvisInstallRequest",
+        "description": "Request body for installing the signed macOS Jarvis companion bundle."
+      },
+      "JarvisInstallResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "binary_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binary Path"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "installed"
+        ],
+        "title": "JarvisInstallResponse",
+        "description": "Result of installing the macOS Jarvis companion binary."
+      },
+      "JarvisLocalModelStatus": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed",
+            "default": false
+          },
+          "cache_path": {
+            "type": "string",
+            "title": "Cache Path",
+            "default": ""
+          },
+          "size_mb": {
+            "type": "number",
+            "title": "Size Mb",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id"
+        ],
+        "title": "JarvisLocalModelStatus",
+        "description": "Local MLX vision model cache status reported by Jarvis."
+      },
+      "JarvisModelPullRequest": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Model Id",
+            "default": "mlx-community/Qwen3.5-9B-4bit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "JarvisModelPullRequest",
+        "description": "Request body for downloading a local MLX model through Jarvis."
+      },
+      "JarvisPermissionsRequest": {
+        "properties": {
+          "request_prompt": {
+            "type": "boolean",
+            "title": "Request Prompt",
+            "default": true
+          },
+          "open_settings": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "screen",
+                  "accessibility",
+                  "microphone"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Settings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "JarvisPermissionsRequest",
+        "description": "Request body for probing or opening macOS permission prompts."
+      },
+      "JarvisPermissionsStatus": {
+        "properties": {
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "screen_recording": {
+            "type": "boolean",
+            "title": "Screen Recording",
+            "default": false
+          },
+          "accessibility": {
+            "type": "boolean",
+            "title": "Accessibility",
+            "default": false
+          },
+          "microphone_available": {
+            "type": "boolean",
+            "title": "Microphone Available",
+            "default": false
+          },
+          "all_required_granted": {
+            "type": "boolean",
+            "title": "All Required Granted",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform"
+        ],
+        "title": "JarvisPermissionsStatus",
+        "description": "Observed macOS privacy grants for the Jarvis companion binary."
+      },
+      "JarvisPreviewRequest": {
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "maximum": 10.0,
+            "minimum": 1.5,
+            "title": "Seconds",
+            "default": 4.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "JarvisPreviewRequest",
+        "description": "Request body for playing a safe Liquid Glass takeover preview."
+      },
+      "JarvisPreviewResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "duration_s": {
+            "type": "number",
+            "title": "Duration S",
+            "default": 0.0
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "JarvisPreviewResponse",
+        "description": "Result of running the native macOS Liquid Glass HUD preview."
+      },
+      "JarvisStatusResponse": {
+        "properties": {
+          "supported": {
+            "type": "boolean",
+            "title": "Supported"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "binary_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binary Path"
+          },
+          "helper_installed": {
+            "type": "boolean",
+            "title": "Helper Installed",
+            "default": false
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/JarvisPermissionsStatus"
+          },
+          "local_model": {
+            "$ref": "#/components/schemas/JarvisLocalModelStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "supported",
+          "platform",
+          "installed",
+          "permissions",
+          "local_model"
+        ],
+        "title": "JarvisStatusResponse",
+        "description": "Overall availability and setup status for the macOS Jarvis companion."
       },
       "LimitsRequest": {
         "properties": {

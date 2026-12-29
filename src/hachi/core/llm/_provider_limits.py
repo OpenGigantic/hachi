@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
@@ -32,10 +33,14 @@ def read_status(exc: Exception) -> int | None:
 
 def read_retry_after(exc: Exception) -> float | None:
     """Return how many seconds the provider asks to wait, if it says so."""
-    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
-    if (milliseconds := _read_number(headers.get("retry-after-ms"))) is not None:
+    headers = (
+        getattr(getattr(exc, "response", None), "headers", None)
+        or getattr(exc, "headers", None)
+        or {}
+    )
+    if (milliseconds := _read_number(_header(headers, "retry-after-ms") or "")) is not None:
         return max(0.0, milliseconds / 1000)
-    value = str(headers.get("retry-after", "")).strip()
+    value = (_header(headers, "retry-after") or "").strip()
     if (seconds := _read_number(value)) is None:
         try:
             until = parsedate_to_datetime(value).astimezone(UTC)
@@ -43,6 +48,20 @@ def read_retry_after(exc: Exception) -> float | None:
             return None
         seconds = (until - datetime.now(UTC)).total_seconds()
     return max(0.0, seconds)
+
+
+def _header(headers: object, name: str) -> str | None:
+    """Return the value of *name* from case-insensitive or plain mapping headers."""
+    if isinstance(headers, Mapping):
+        for key, value in headers.items():
+            if str(key).lower() == name and value is not None:
+                return str(value)
+        return None
+    get = getattr(headers, "get", None)
+    if callable(get):
+        value = get(name)
+        return None if value is None else str(value)
+    return None
 
 
 def read_wait(exc: Exception) -> float | None:

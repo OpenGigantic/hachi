@@ -1989,6 +1989,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jarvis/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jarvis Status */
+        get: operations["jarvis_status_jarvis_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jarvis/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jarvis Install */
+        post: operations["jarvis_install_jarvis_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jarvis/install/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jarvis Install Stream */
+        post: operations["jarvis_install_stream_jarvis_install_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jarvis/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jarvis Permissions */
+        post: operations["jarvis_permissions_jarvis_permissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jarvis/models/pull/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jarvis Models Pull Stream */
+        post: operations["jarvis_models_pull_stream_jarvis_models_pull_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jarvis/preview-hud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jarvis Preview Hud */
+        post: operations["jarvis_preview_hud_jarvis_preview_hud_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/interactions": {
         parameters: {
             query?: never;
@@ -2302,6 +2404,12 @@ export interface components {
              * @enum {string}
              */
             status: "received" | "validated" | "stored" | "extracted" | "indexed" | "quarantined" | "failed";
+            /**
+             * Scan Status
+             * @default unscanned
+             * @enum {string}
+             */
+            scan_status: "unscanned" | "clean" | "quarantined";
             /** Created At */
             created_at?: string;
             /**
@@ -2420,6 +2528,167 @@ export interface components {
             notes?: string | null;
             /** Rewound At */
             rewound_at?: string | null;
+        };
+        /**
+         * JarvisInstallRequest
+         * @description Request body for installing the signed macOS Jarvis companion bundle.
+         */
+        JarvisInstallRequest: {
+            /** Archive Url */
+            archive_url?: string | null;
+            /** Version */
+            version?: string | null;
+        };
+        /**
+         * JarvisInstallResponse
+         * @description Result of installing the macOS Jarvis companion binary.
+         */
+        JarvisInstallResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Installed */
+            installed: boolean;
+            /** Binary Path */
+            binary_path?: string | null;
+            /** Version */
+            version?: string | null;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
+        /**
+         * JarvisLocalModelStatus
+         * @description Local MLX vision model cache status reported by Jarvis.
+         */
+        JarvisLocalModelStatus: {
+            /** Model Id */
+            model_id: string;
+            /**
+             * Installed
+             * @default false
+             */
+            installed: boolean;
+            /**
+             * Cache Path
+             * @default
+             */
+            cache_path: string;
+            /**
+             * Size Mb
+             * @default 0
+             */
+            size_mb: number;
+        };
+        /**
+         * JarvisModelPullRequest
+         * @description Request body for downloading a local MLX model through Jarvis.
+         */
+        JarvisModelPullRequest: {
+            /**
+             * Model Id
+             * @default mlx-community/Qwen3.5-9B-4bit
+             */
+            model_id: string;
+        };
+        /**
+         * JarvisPermissionsRequest
+         * @description Request body for probing or opening macOS permission prompts.
+         */
+        JarvisPermissionsRequest: {
+            /**
+             * Request Prompt
+             * @default true
+             */
+            request_prompt: boolean;
+            /** Open Settings */
+            open_settings?: ("screen" | "accessibility" | "microphone") | null;
+        };
+        /**
+         * JarvisPermissionsStatus
+         * @description Observed macOS privacy grants for the Jarvis companion binary.
+         */
+        JarvisPermissionsStatus: {
+            /** Platform */
+            platform: string;
+            /**
+             * Screen Recording
+             * @default false
+             */
+            screen_recording: boolean;
+            /**
+             * Accessibility
+             * @default false
+             */
+            accessibility: boolean;
+            /**
+             * Microphone Available
+             * @default false
+             */
+            microphone_available: boolean;
+            /**
+             * All Required Granted
+             * @default false
+             */
+            all_required_granted: boolean;
+        };
+        /**
+         * JarvisPreviewRequest
+         * @description Request body for playing a safe Liquid Glass takeover preview.
+         */
+        JarvisPreviewRequest: {
+            /**
+             * Seconds
+             * @default 4
+             */
+            seconds: number;
+        };
+        /**
+         * JarvisPreviewResponse
+         * @description Result of running the native macOS Liquid Glass HUD preview.
+         */
+        JarvisPreviewResponse: {
+            /** Ok */
+            ok: boolean;
+            /**
+             * Duration S
+             * @default 0
+             */
+            duration_s: number;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
+        /**
+         * JarvisStatusResponse
+         * @description Overall availability and setup status for the macOS Jarvis companion.
+         */
+        JarvisStatusResponse: {
+            /** Supported */
+            supported: boolean;
+            /** Platform */
+            platform: string;
+            /** Installed */
+            installed: boolean;
+            /** Binary Path */
+            binary_path?: string | null;
+            /**
+             * Helper Installed
+             * @default false
+             */
+            helper_installed: boolean;
+            /** Version */
+            version?: string | null;
+            permissions: components["schemas"]["JarvisPermissionsStatus"];
+            local_model: components["schemas"]["JarvisLocalModelStatus"];
         };
         /**
          * LimitsRequest
@@ -6726,6 +6995,233 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoiceConfigResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jarvis_status_jarvis_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JarvisStatusResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    jarvis_install_jarvis_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JarvisInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JarvisInstallResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jarvis_install_stream_jarvis_install_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JarvisInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jarvis_permissions_jarvis_permissions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JarvisPermissionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JarvisPermissionsStatus"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jarvis_models_pull_stream_jarvis_models_pull_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JarvisModelPullRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jarvis_preview_hud_jarvis_preview_hud_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JarvisPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JarvisPreviewResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

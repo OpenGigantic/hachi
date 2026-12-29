@@ -107,6 +107,47 @@ class HachiPaths:
         """SQLite database for file attachment metadata."""
         return self.state_dir / "files.db"
 
+    @property
+    def jobs_db(self) -> Path:
+        """SQLite database for the durable background job queue."""
+        return self.state_dir / "jobs.db"
+
+    @property
+    def runs_db(self) -> Path:
+        """SQLite database for durable run state."""
+        return self.data_dir / "runs.db"
+
+    def legacy_jobs_db_candidates(self) -> tuple[Path, ...]:
+        """Return pre-unification ``jobs.db`` locations that differ from ``jobs_db``.
+
+        Before ``jobs.db`` moved onto ``HachiPaths.jobs_db``, ``SQLiteJobQueue``
+        and ``damaged_databases`` resolved it via
+        ``PlatformDirs("hachi", "opengigantic").user_state_dir`` (which adds an
+        ``opengigantic`` folder on Windows). The global ``PlatformDirs``
+        candidates are included only when ``state_dir`` matches the real OS
+        default, so tests using temporary directories never touch the host
+        user's files.
+        """
+        candidates: list[Path] = []
+        default_state = Path(
+            PlatformDirs(appname=APP_NAME, appauthor=False, ensure_exists=False).user_state_path
+        )
+        if self.state_dir == default_state:
+            legacy_dirs = PlatformDirs(
+                appname=APP_NAME,
+                appauthor="opengigantic",
+                ensure_exists=False,
+            )
+            for folder in (legacy_dirs.user_state_path, legacy_dirs.user_data_path):
+                candidate = Path(folder) / "jobs.db"
+                if candidate != self.jobs_db and candidate not in candidates:
+                    candidates.append(candidate)
+
+        data_candidate = self.data_dir / "jobs.db"
+        if data_candidate != self.jobs_db and data_candidate not in candidates:
+            candidates.append(data_candidate)
+        return tuple(candidates)
+
     def journal_shard_path(self, device_id: str | None = None) -> Path:
         """Per-device journal file path for conflict-free git sync.
 

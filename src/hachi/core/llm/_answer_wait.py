@@ -68,6 +68,11 @@ def leave_waits_to_caller() -> Iterator[None]:
         _caller_repeats.reset(token)
 
 
+def waits_belong_to_caller() -> bool:
+    """Return whether an outer caller waits between repeated attempts of a model call."""
+    return _caller_repeats.get()
+
+
 class _WatchedStream(httpx.SyncByteStream):
     """The lines of an answer. A silence in it that is too long says which server went quiet.
 

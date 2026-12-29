@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict
 
 from hachi.core.llm._client import BaseLLMClient
 from hachi.core.llm._pictures import PictureMemory
+from hachi.core.llm._routing._client_pool import RouterClientPool
 from hachi.core.llm._routing.capability import Capability
 from hachi.core.llm._routing.descriptor import ModelDescriptor
 from hachi.core.llm._routing.policy import RoutingPolicy
@@ -148,6 +149,8 @@ class ModelRouter:
         self._max_tokens = max_tokens
         # Per-turn sticky cache: (Capability, constraints_key) → ResolvedModel
         self._sticky: dict[tuple[Capability, str], ResolvedModel] = {}
+        # Persistent client pool across turns with credential-aware eviction (BB-1458, BB-634).
+        self._client_pool = RouterClientPool()
         # Health recorders keyed by provider name.
         self._recorders: dict[str, HealthRecorder] = {}
         # A client lives for one turn, but the pictures stay in the chat.
@@ -160,6 +163,11 @@ class ModelRouter:
     def new_turn(self) -> None:
         """Clear the sticky route cache.  Call at the start of each turn."""
         self._sticky.clear()
+
+    def close(self) -> None:
+        """Close and clear every pooled HTTP client held by this router."""
+        self._sticky.clear()
+        self._client_pool.clear()
 
     def apply_snapshot(self, snap: RoutingSnapshot) -> None:
         """Adopt a new routing config at the turn boundary.
@@ -176,6 +184,7 @@ class ModelRouter:
         self._policy = snap.policy
         self._resilience = snap.resilience
         self._sticky.clear()
+        self._client_pool.clear()
         logger.debug(
             "ModelRouter.apply_snapshot: v%d (source=%s default=%s)",
             snap.version,
@@ -238,7 +247,12 @@ class ModelRouter:
 
         raw_client = self._build_client(desc)
         recorder = self._get_recorder(desc.provider)
-        return ResilientClient(inner=raw_client, policy=self._resilience, recorder=recorder)
+        return ResilientClient(
+            inner=raw_client,
+            policy=self._resilience,
+            recorder=recorder,
+            on_close=self._client_pool.remove,
+        )
 
     # ------------------------------------------------------------------
     # Internal
@@ -303,6 +317,7 @@ class ModelRouter:
             policy=self._resilience,
             recorder=self._get_recorder(primary_desc.provider),
             fallbacks=[(client, self._get_recorder(desc.provider)) for desc, client in built[1:]],
+            on_close=self._client_pool.remove,
         )
 
         logger.debug(
@@ -334,32 +349,43 @@ class ModelRouter:
         return built
 
     def _build_client(self, desc: ModelDescriptor) -> BaseLLMClient:
-        """Build a raw (non-resilient) client for *desc* via its provider adapter."""
+        """Build or reuse a pooled raw client for *desc* via its provider adapter."""
         # BB-117: providers default max_tokens to 4096 when no option is passed, so
         # forward the configured cap (clamped to the model's own output limit).
         opts: dict[str, Any] = {}
+        timeout_opt: float | None = None
         if self._resilience.timeout_s != RetryPolicy().timeout_s:
-            opts["timeout"] = self._resilience.timeout_s
+            timeout_opt = self._resilience.timeout_s
+            opts["timeout"] = timeout_opt
+        max_tokens_opt: int | None = None
         if self._max_tokens is not None:
-            opts["max_tokens"] = (
+            max_tokens_opt = (
                 min(self._max_tokens, desc.max_output) if desc.max_output else self._max_tokens
             )
-        if self._providers is not None:
-            provider = self._providers.get_by_name(desc.provider)
+            opts["max_tokens"] = max_tokens_opt
+
+        provider = (
+            self._providers.get_by_name(desc.provider) if self._providers is not None else None
+        )
+        pool_key = (desc.provider, desc.id, max_tokens_opt, timeout_opt)
+
+        def _create() -> BaseLLMClient:
             if provider is not None:
                 client: BaseLLMClient = provider.build_llm_client(desc.id, **opts)
                 client.pictures = self._pictures[f"{desc.provider}/{desc.id}"]
                 return client
 
-        # Only a router without any provider gets here, because _place drops the rest.
-        from hachi.core.llm._client import create_llm_client
+            # Only a router without any provider gets here, because _place drops the rest.
+            from hachi.core.llm._client import create_llm_client
 
-        fallback_opts = dict(opts)
-        timeout_opt = fallback_opts.pop("timeout", None)
-        provider_cfg: dict[str, Any] = {"kind": desc.provider, "model": desc.id}
-        if timeout_opt is not None:
-            provider_cfg["timeout"] = timeout_opt
-        return create_llm_client(provider_cfg, **fallback_opts)
+            fallback_opts = dict(opts)
+            fallback_timeout = fallback_opts.pop("timeout", None)
+            provider_cfg: dict[str, Any] = {"kind": desc.provider, "model": desc.id}
+            if fallback_timeout is not None:
+                provider_cfg["timeout"] = fallback_timeout
+            return create_llm_client(provider_cfg, **fallback_opts)
+
+        return self._client_pool.get_or_build(pool_key, provider, _create)
 
     def _derive_candidates(
         self, capability: Capability, constraints: RouteConstraints

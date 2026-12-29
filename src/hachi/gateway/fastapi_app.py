@@ -59,6 +59,7 @@ from hachi.gateway.routes.integrations import (
     build_integrations_router,
 )
 from hachi.gateway.routes.interactions import build_interactions_router
+from hachi.gateway.routes.jarvis import build_jarvis_router
 from hachi.gateway.routes.memory import build_memory_router
 from hachi.gateway.routes.og import build_og_router
 from hachi.gateway.routes.openai import build_openai_router
@@ -508,6 +509,7 @@ def create_gateway_app(
         return LocalStorageProvider(get_hachi_paths().blobs_dir)
 
     voice_router = build_voice_router(protected_dependencies)
+    jarvis_router = build_jarvis_router(protected_dependencies)
 
     # ==========================================
     # Eval loop: interaction read and rating
@@ -535,6 +537,7 @@ def create_gateway_app(
     app.include_router(runs_router)
     app.include_router(files_router)
     app.include_router(voice_router)
+    app.include_router(jarvis_router)
     app.include_router(interactions_router)
 
     if _auth_enabled:

@@ -1,0 +1,183 @@
+.stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.stage[data-scene="ready"] {
+  border-color: var(--hachi-trust);
+}
+
+.glassSheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 1px solid transparent;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    var(--hachi-trust-tint) 48%,
+    var(--hachi-brand-tint) 54%,
+    transparent 80%
+  );
+  opacity: 0.35;
+  transform: translateX(-60%);
+  animation: liquid-sheen 6.5s var(--ease) infinite;
+}
+
+.characters {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 158px;
+}
+
+.hachiActor,
+.jarvisActor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.hachiBounce {
+  animation: hachi-breathe 3.4s var(--ease) infinite;
+}
+
+.orbFloat {
+  animation: orb-hover 4.2s ease-in-out infinite;
+}
+
+.actorTag {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--hachi-muted);
+  background: var(--hachi-cream);
+  border: 0.5px solid var(--hachi-line);
+  border-radius: var(--r-pill);
+  padding: 2px var(--sp-3);
+}
+
+.bondWrap {
+  width: 156px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 1;
+}
+
+.bondSvg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.bondTrack {
+  stroke: var(--hachi-line-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 5;
+  opacity: 0.7;
+}
+
+.bondFlowIdle {
+  stroke: var(--hachi-trust);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 32 340;
+  animation: bond-travel 3.2s linear infinite;
+}
+
+.bondFlowActive {
+  stroke: var(--hachi-brand);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-dasharray: 56 320;
+  animation: bond-travel 1.9s linear infinite;
+}
+
+.bondSparkLeft {
+  fill: var(--hachi-brand);
+}
+
+.bondSparkRight {
+  fill: var(--hachi-trust);
+}
+
+.storyCaption {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  max-width: 52ch;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--hachi-ink);
+  min-height: 42px;
+}
+
+@keyframes hachi-breathe {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(-1.2deg);
+  }
+}
+
+@keyframes orb-hover {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes bond-travel {
+  from {
+    stroke-dashoffset: 376;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes liquid-sheen {
+  0%,
+  100% {
+    transform: translateX(-65%);
+  }
+  50% {
+    transform: translateX(65%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glassSheen,
+  .hachiBounce,
+  .orbFloat,
+  .bondFlowIdle,
+  .bondFlowActive {
+    animation: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .bondWrap {
+    width: 72px;
+  }
+}

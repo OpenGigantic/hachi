@@ -17,21 +17,16 @@ import anthropic
 import httpx
 from pydantic import AfterValidator, BaseModel, Field
 
-from hachi.core.config import (
-    DEFAULT_MODEL,
-    default_api_key_env_for,
-    read_env,
-    sendable_key_variable,
-)
+from hachi.core.config import DEFAULT_MODEL, read_env
 from hachi.core.llm import _message_adapt as _msg_adapt
 from hachi.core.llm import _pictures, _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
 from hachi.core.llm._answer_end import OUT_OF_ROOM
 from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
-from hachi.core.llm._anthropic_access import KeyNames, require_own_key, resolve_anthropic_access
+from hachi.core.llm._anthropic_access import require_own_key
 from hachi.core.llm._claude_prompt import claude_prompt
+from hachi.core.llm._provider_credentials import resolve_provider_credentials
 from hachi.core.llm._provider_rules import choose_model, follow_provider_rules
-from hachi.core.llm._saved_key import read_saved_key
 from hachi.core.llm._tool_call_ids import new_tool_call_id, with_own_ids
 from hachi.core.security import SecretStore
 
@@ -871,53 +866,46 @@ def _openai_client(headers: Mapping[str, str] | None, **kwargs: Any) -> OpenAICo
     return client
 
 
+def close_llm_client(client: BaseLLMClient) -> None:
+    """Close *client* and its underlying SDK transport without raising."""
+    try:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+            return
+        sdk_client = getattr(client, "client", None)
+        sdk_close = getattr(sdk_client, "close", None)
+        if callable(sdk_close):
+            sdk_close()
+    except Exception:  # noqa: BLE001 - best-effort cleanup at a shutdown boundary
+        logger.debug("Failed closing LLM client", exc_info=True)
+
+
 def create_llm_client(
     provider_config: dict[str, Any], secret_store: SecretStore | None = None, max_tokens: int = 4096
 ) -> BaseLLMClient:
     """Build an LLM client from provider config plus secret references."""
     kind = str(provider_config.get("kind", "anthropic")).lower()
     model = choose_model(kind, provider_config.get("model"))
-    api_key_ref = provider_config.get("api_key_ref")
-    api_key_env = provider_config.get("api_key_env")
-    base_url = provider_config.get("base_url")
     # stream_usage defaults True for all OpenAI-compat providers; operators of strict
     # local servers that reject unknown fields can set it False in provider config.
     stream_usage: bool = bool(provider_config.get("stream_usage", True))
     extra_headers = provider_config.get("headers")
     timeout_s: float = float(provider_config["timeout"]) if "timeout" in provider_config else 60.0
+    credentials = resolve_provider_credentials(provider_config, secret_store)
+    api_key = credentials.api_key
 
     if kind == "anthropic":
-        names = KeyNames(api_key_ref, api_key_env)
-        key, server = resolve_anthropic_access(names, base_url, secret_store, _resolve_api_key)
-        return AnthropicClient(key, model, max_tokens, timeout_s, server)
-
-    api_key: str | None = None
-    if api_key_ref and secret_store is not None:
-        api_key = secret_store.get(str(api_key_ref))
-    if not api_key:
-        own_url = _OPENAI_COMPAT_PRESETS.get(kind, "https://api.openai.com/v1")
-        owner = "openai-compatible" if kind == "openai" else kind
-        effective_base = base_url or (
-            read_env("OPENAI_BASE_URL") if owner == "openai-compatible" else None
+        return AnthropicClient(
+            api_key, model, max_tokens, timeout_s, credentials.anthropic_base_url
         )
-        same_server = not effective_base or str(effective_base).rstrip("/") == own_url.rstrip("/")
-        # BB-340: built-in kinds fall back to their default env var when unset.
-        effective_env = sendable_key_variable(
-            default_api_key_env_for(owner), api_key_env, api_key_ref, is_own_address=same_server
-        )
-        api_key = _resolve_api_key(effective_env) or read_saved_key(
-            kind, effective_env, secret_store, base_url=effective_base, default_base_url=own_url
-        )
-        if kind == "gemini" and same_server and not api_key:  # BB-590: only for Google itself.
-            api_key = _resolve_api_key("GEMINI_API_KEY") or _resolve_api_key("GOOGLE_AI_API_KEY")
 
     if kind == "ollama":
         from hachi.core.llm._ollama import OllamaClient
 
-        resolved_base = str(base_url or read_env("OLLAMA_HOST") or "http://127.0.0.1:11434/v1")
         return OllamaClient(
             extra_headers,
-            base_url=resolved_base,
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
@@ -929,7 +917,7 @@ def create_llm_client(
         # Google Gemini: official OpenAI-compatible endpoint (free tier).
         return _openai_client(
             extra_headers,
-            base_url=str(base_url or _OPENAI_COMPAT_PRESETS["gemini"]),
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
@@ -967,10 +955,9 @@ def create_llm_client(
     if kind in _OPENAI_COMPAT_PRESETS:
         # Named OpenAI-compatible providers (OpenRouter, Groq, Together, DeepSeek):
         # same wire protocol, different base URL. A config `base_url` still overrides.
-        resolved_base = str(base_url or _OPENAI_COMPAT_PRESETS[kind])
         return _openai_client(
             extra_headers,
-            base_url=resolved_base,
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
@@ -983,10 +970,9 @@ def create_llm_client(
         # it speaks the same wire protocol as "openai-compatible", just defaulting to
         # the canonical OpenAI base URL. Without this, routing to gpt-4o-mini raised
         # "Unsupported provider kind: openai" and silently fell back to the primary model.
-        resolved_base = str(base_url or read_env("OPENAI_BASE_URL") or "https://api.openai.com/v1")
         return _openai_client(
             extra_headers,
-            base_url=resolved_base,
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,

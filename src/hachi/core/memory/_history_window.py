@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.errors import ConfigError
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -22,6 +24,28 @@ DEFAULT_BUDGET = 24_000
 # Room for about 30 full tool results. The whole prompt then stays under 100,000 tokens, where
 # some models cost more.
 _LARGEST_BUDGET = 60_000
+
+
+def parse_active_token_budget(value: str) -> int:
+    """Return the token budget in an environment value, or raise a clear error.
+
+    Args:
+        value: The raw value of ``HACHI_MAX_ACTIVE_TOKENS``.
+
+    Returns:
+        A positive whole number of tokens.
+
+    Raises:
+        ConfigError: The value is not a positive whole number of tokens.
+    """
+    text = value.strip()
+    if not text.isascii() or not text.isdigit() or int(text) <= 0:
+        raise ConfigError(
+            "HACHI_MAX_ACTIVE_TOKENS must be a positive whole number of tokens; "
+            f"got {value!r}. Set it to a whole number such as 24000, or remove it.",
+            http_status=400,
+        )
+    return int(text)
 
 
 def choose_budget(context_window: int | None) -> int:

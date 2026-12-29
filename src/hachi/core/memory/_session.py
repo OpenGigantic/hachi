@@ -43,6 +43,7 @@ from hachi.core.memory._open_questions import (
     place_checkpoint,
     take_open_question,
 )
+from hachi.core.memory._overflow_compaction import OverflowCompactionMixin
 from hachi.core.memory._rewind import HistoryRewindMixin
 
 if TYPE_CHECKING:
@@ -242,7 +243,6 @@ def extract_facts(
         logger.debug("extract_facts: no configured llm_client; skipping")
         return "skipped:no_api_key"
 
-
     if not text or len(text.strip().encode()) < 10:
         return "skipped:too_short"
 
@@ -347,7 +347,7 @@ class TaskRecord:
         return f"[{self.skill_name}] {self.user_query} → {self.summary}"
 
 
-class MemoryManager(HistoryRewindMixin):
+class MemoryManager(OverflowCompactionMixin, HistoryRewindMixin):
     """Production-grade session memory for the Hachi agent.
 
     Responsibilities:
@@ -403,10 +403,11 @@ class MemoryManager(HistoryRewindMixin):
         #   3. The budget that fits the model's context window
         self._find_window: Callable[[], int | None] | None = None
         self._is_restored = False  # Whether the history can be longer than an open chat's.
+        self._client_owned_history = False
         if max_active_tokens is not None:
             self._max_active_tokens: int = max_active_tokens
         elif env_val := read_env("HACHI_MAX_ACTIVE_TOKENS"):
-            self._max_active_tokens = int(env_val)
+            self._max_active_tokens = _history_window.parse_active_token_budget(env_val)
         else:
             if callable(context_window):
                 self._find_window, context_window = context_window, None
@@ -826,6 +827,7 @@ class MemoryManager(HistoryRewindMixin):
         self._request = None
         self._before_turn = ([], 0)
         self._notes_asked = self._is_restored = False
+        self._client_owned_history = False
         self._compaction_in_flight = False
 
     def prepare_for_turn(self) -> IterationState:
@@ -998,6 +1000,7 @@ class MemoryManager(HistoryRewindMixin):
             messages: The conversation so far, oldest first.
         """
         self._fit_to_window()
+        self._client_owned_history = True
         self._find_window = None  # The limits below are for this conversation only.
         self.seed_history(messages)
         self._max_active_messages += len(messages)

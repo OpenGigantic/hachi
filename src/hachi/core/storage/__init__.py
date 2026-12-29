@@ -73,6 +73,14 @@ if TYPE_CHECKING:
     )
     from hachi.core.storage._live_marks import LiveMarks
     from hachi.core.storage._migrations import apply_migrations
+    from hachi.core.storage._retention import (
+        MaintenancePolicy,
+        MaintenanceReport,
+        checkpoint_and_compact_sqlite,
+        prune_dead_letter_jobs,
+        prune_files_and_orphan_blobs,
+        prune_terminal_runs,
+    )
     from hachi.core.storage._word_forms import (
         find_words,
         has_same_words,
@@ -136,6 +144,12 @@ _EXPORTS = {
     "split_unspaced_words": "_full_text",
     "LiveMarks": "_live_marks",
     "apply_migrations": "_migrations",
+    "MaintenancePolicy": "_retention",
+    "MaintenanceReport": "_retention",
+    "checkpoint_and_compact_sqlite": "_retention",
+    "prune_dead_letter_jobs": "_retention",
+    "prune_files_and_orphan_blobs": "_retention",
+    "prune_terminal_runs": "_retention",
 }
 
 __all__ = [
@@ -151,6 +165,8 @@ __all__ = [
     "FileTooLargeError",
     "LiveMarks",
     "LocalStorageProvider",
+    "MaintenancePolicy",
+    "MaintenanceReport",
     "MissingReaderError",
     "NoOpScanner",
     "NotWritableError",
@@ -167,6 +183,7 @@ __all__ = [
     "atomic_write_chunks",
     "atomic_write_json",
     "atomic_write_text",
+    "checkpoint_and_compact_sqlite",
     "decode_text",
     "deleting",
     "describe_readable_files",
@@ -183,6 +200,9 @@ __all__ = [
     "is_picture",
     "lock_to_replace",
     "match_any_word",
+    "prune_dead_letter_jobs",
+    "prune_files_and_orphan_blobs",
+    "prune_terminal_runs",
     "quarantine_corrupt_file",
     "read_content",
     "read_lines",

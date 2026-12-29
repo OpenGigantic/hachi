@@ -34,7 +34,8 @@ function RootLayout() {
       s.setup.open ||
       s.kennelConsent !== null ||
       s.kennelBrowseOpen ||
-      s.activitySheetOpen,
+      s.activitySheetOpen ||
+      s.jarvisOpen,
   );
   useBodyScrollLock(anyOverlayOpen);
   const appRef = useRef<HTMLDivElement>(null);
