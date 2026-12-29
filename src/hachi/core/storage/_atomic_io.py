@@ -194,3 +194,74 @@ def quarantine_corrupt_file(path: Path) -> Path | None:
         quarantine_path,
     )
     return quarantine_path
+
+
+def atomic_write_document(path: Path, data: bytes, *, mode: int | None = None) -> None:
+    """Write *data* to *path* so a write that fails leaves the old file as it was.
+
+    Used by the ``write_file`` and ``edit_file`` tools, which rewrite a document the user
+    may already have: a full disk, a size limit or a crash must not leave it truncated
+    (issue #1024). The bytes go to a sibling temp file that replaces *path* only once it
+    is whole.
+
+    Args:
+        path: Destination file path. Parent directory is created if missing.
+        data: The new contents.
+        mode: The permission bits of the written file. Defaults to the ones *path* has now,
+            since the temp file would otherwise arrive owner-only and replacing a document
+            would quietly narrow who can read it.
+
+    A file with several names (hard links) is the exception: replacing it would leave the
+    other names pointing at the old bytes, so it is written in place and the old bytes are
+    put back if the write fails. Every name keeps seeing one whole version either way.
+    """
+    if _has_several_names(path):
+        _write_in_place(path, data)
+        return
+    if mode is None:
+        try:
+            mode = path.stat().st_mode & 0o7777
+        except OSError:
+            mode = 0o600
+    atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest(), mode=mode)
+
+
+class DamagedFileError(HachiError):
+    """A write failed and the old text could not be put back."""
+
+
+def _has_several_names(path: Path) -> bool:
+    """Whether *path* is one of several names for the same file (a hard link)."""
+    try:
+        return path.stat().st_nlink > 1
+    except OSError:
+        return False
+
+
+def _write_in_place(path: Path, data: bytes) -> None:
+    """Write over *path* and put the old bytes back if the write fails.
+
+    Used for a file with hard links, which cannot be replaced by a rename without breaking
+    the link. If the old text cannot be restored either, the error says the file is damaged
+    rather than leaving the caller to find out later.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        previous = path.read_bytes() if path.exists() else None
+    except OSError:
+        previous = None
+    try:
+        with path.open("wb") as fh:
+            fh.write(data)
+    except OSError as exc:
+        if previous is None:
+            raise
+        try:
+            with path.open("wb") as fh:
+                fh.write(previous)
+        except OSError as restore_exc:
+            raise DamagedFileError(
+                f"{exc}; the old text could not be put back either ({restore_exc}), so "
+                f"'{path}' may be damaged. rollback_changes can restore it from its checkpoint."
+            ) from exc
+        raise

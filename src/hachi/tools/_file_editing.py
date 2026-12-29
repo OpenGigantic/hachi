@@ -9,6 +9,9 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
+from hachi.core.storage._atomic_io import DamagedFileError, atomic_write_document
+from hachi.tools._file_reading import is_utf_8
+from hachi.tools._paths import _normalize_user_path
 from hachi.tools._text_formats import find_format_problem
 
 if TYPE_CHECKING:
@@ -231,3 +234,27 @@ def describe_edit(old: str, new: str, places: int) -> str:
         return f"Replaced {places} {noun}"
     lines = "line" if gone == 1 else "lines"
     return f"Replaced {places} {noun}, which made the file {gone} {lines} shorter,"
+
+
+def _raw_write_file(path: str, content: str) -> str:
+    """Write string content to a local file, creating parent directories if necessary."""
+    try:
+        target = _normalize_user_path(path)
+        if target.exists() and not target.is_file():
+            return f"Error: '{target}' is not a regular file."
+        if problem := find_format_problem(target):
+            return f"Error: {problem}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        is_converted = target.is_file() and not is_utf_8(target)
+
+        # Written beside the file and swapped in, so a failed write (a full disk, a size
+        # limit) leaves the old text whole instead of truncated (issue #1024).
+        atomic_write_document(target, content.encode("utf-8"))
+        note = " It had another encoding before, and is saved as UTF-8 now." if is_converted else ""
+        count = content.count("\n") + (content[-1:] not in {"", "\n"})
+        size = f"{len(content)} characters in {count} {'line' if count == 1 else 'lines'}"
+        return f"Successfully wrote {size} to '{target}'.{note}"
+    except DamagedFileError as e:
+        return f"Error writing file: {e}"
+    except Exception as e:
+        return f"Error writing file: {str(e)} The file was left as it was."
