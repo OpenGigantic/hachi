@@ -11486,13 +11486,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Give parallel delegation the same scope, lease, schema, and status wiring as single delegation, and never save a fact for a stopped sub-agent.
 - Locked by: `tests/test_cancellation_and_subagent_isolation.py` (including `test_delegate_parallel_tasks_propagates_skill_engine_and_lease_manager`, which asserts `shared_info` is visible and `orch_only` is hidden), `tests/test_parallel_delegation.py::test_schema_structure`, and `tests/test_og_rbac.py::test_register_delegation_tools_passes_engine`.
 
-### BB-1455: `doctor` and `config-validate` ignored invalid `HACHI_MAX_ACTIVE_TOKENS` values
-
-- Symptom: Setting `HACHI_MAX_ACTIVE_TOKENS` to an unusable value such as `24k`, `0`, or `-5` passed both `hachi doctor` and `hachi config-validate` in text and JSON output without warning or failing.
-- Root cause: Neither `validate_config` nor `doctor` read or checked `HACHI_MAX_ACTIVE_TOKENS`, even though `MemoryManager` parses it with `int()`.
-- Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` (parsing with `int()` to match `MemoryManager` and rejecting non-positive or non-integer values), passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
-- Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
-- Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 ### BB-1455: The limit on the size of the prompt left out five core tools
 
 - Symptom: The fixed part of each request had grown past the old live baseline ceiling, and `test_offline_total_within_tolerance_of_live_baseline` failed on CI while omitting five core tools.
@@ -11540,6 +11533,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: added `MaintenancePolicy` (with `orphan_blob_grace_seconds`), `MaintenanceReport`, `prune_terminal_runs`, `prune_dead_letter_jobs`, `prune_files_and_orphan_blobs` (skipping sweeps when `files.db` is missing or unreadable, honoring the orphan age grace, and skipping both sweeps when retention days is zero), and `checkpoint_and_compact_sqlite` in `src/hachi/core/storage/_retention.py` (exported through `src/hachi/core/storage/__init__.py`); added `prune_old_sessions` (delegating to `forget_conversations_before`) and `run_storage_maintenance` in `src/hachi/core/runtime/maintenance.py` so `hachi.core.storage` stays independent of `hachi.core.runtime`; added the `hachi maintain` CLI command (including `--dead-letter-days`) in `src/hachi/cli/commands/maintenance.py` (registered in `src/hachi/cli/main.py`); and added best-effort `PRAGMA wal_checkpoint(TRUNCATE)` after periodic retention sweeps in `src/hachi/jobs/queue/_worker.py`.
 - Avoid: keep dead-letter job pruning separate from `cleanup_completed()`, keep `hachi.core.storage` free of imports from `hachi.core.runtime` so `og_engine` stays pure, never prune active `running` or `waiting` runs unless their expired session is forgotten through `forget_conversations_before`, never sweep orphan blobs when `files.db` cannot be read, always honor an orphan age grace so in-progress uploads are not deleted, honor zero retention days by disabling file and orphan sweeps, validate blob paths stay inside `blobs_dir` before unlinking, and run `PRAGMA wal_checkpoint(TRUNCATE)` after retention sweeps so WAL files stay bounded.
 - Locked by: `tests/test_sqlite_retention_and_vacuum.py` and `tests/unit/jobs/test_retention_sweep_steps.py`.
+
+### BB-1460: `doctor` and `config-validate` ignored invalid `HACHI_MAX_ACTIVE_TOKENS` values
+
+- Symptom: Setting `HACHI_MAX_ACTIVE_TOKENS` to an unusable value such as `24k`, `0`, or `-5` passed both `hachi doctor` and `hachi config-validate` in text and JSON output without warning or failing.
+- Root cause: Neither `validate_config` nor `doctor` read or checked `HACHI_MAX_ACTIVE_TOKENS`, even though `MemoryManager` parses it with `int()`.
+- Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` (parsing with `int()` to match `MemoryManager` and rejecting non-positive or non-integer values), passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
+- Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
+- Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
