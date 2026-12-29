@@ -128,7 +128,7 @@ describe('Memory', () => {
     visit('/memory');
     fireEvent.click(await screen.findByRole('button', { name: 'Audit and history' }));
     fireEvent.click(screen.getByRole('button', { name: 'View Reply to Priya about Q3' }));
-    expect(await screen.findByText(/Viewing a past conversation/)).toBeVisible();
+    expect(await screen.findByText(/Viewing a past conversation/, {}, HOME_LOADED)).toBeVisible();
     expect(
       screen.getByRole('button', { name: 'Reply to Priya about Q3: switch conversation' }),
     ).toBeVisible();
