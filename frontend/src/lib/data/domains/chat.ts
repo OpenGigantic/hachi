@@ -504,8 +504,7 @@ function isOfRun({ turn_id: turnId }: transcript.TurnEvent): boolean {
   const { dataMode, messages } = useStore.getState();
   if (dataMode !== 'live') return false;
   return (
-    !turnId ||
-    messages.some((m) => m.replyTurn?.id === turnId && m.replyTurn.requestId === _runKey)
+    !turnId || messages.some((m) => m.replyTurn?.id === turnId && m.replyTurn.requestId === _runKey)
   );
 }
 

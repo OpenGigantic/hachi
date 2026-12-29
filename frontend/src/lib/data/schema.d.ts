@@ -2404,6 +2404,12 @@ export interface components {
              * @enum {string}
              */
             status: "received" | "validated" | "stored" | "extracted" | "indexed" | "quarantined" | "failed";
+            /**
+             * Scan Status
+             * @default unscanned
+             * @enum {string}
+             */
+            scan_status: "unscanned" | "clean" | "quarantined";
             /** Created At */
             created_at?: string;
             /**
