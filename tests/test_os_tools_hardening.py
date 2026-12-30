@@ -505,3 +505,67 @@ def test_notifier_prewarm_skipped_when_runner_injected() -> None:
         "Prewarm runner was called despite a custom runner being injected; "
         "prewarm should be disabled in test mode (runner is not None)."
     )
+
+
+def test_plain_move_allowed_in_guided_tier_without_allow_delete(tmp_path: Path) -> None:
+    """Plain non-overwriting move within allowed writable folders needs no delete permission."""
+    gate, allowed_dir, _blocked_dir = _make_gate(tmp_path)
+
+    src = allowed_dir / "source.txt"
+    src.write_text("payload", encoding="utf-8")
+    dst = allowed_dir / "renamed.txt"
+
+    registry = ToolRegistry()
+    register_os_tools(registry, gate=gate)
+
+    result = registry._tools["run_terminal_command"](
+        command=f"move {src} {dst}",
+        cwd=str(allowed_dir),
+    )
+
+    assert "Permission Denied" not in result, f"Unexpected denial: {result!r}"
+    assert dst.exists()
+    assert not src.exists()
+
+
+def test_move_overwrite_still_denied_without_allow_delete(tmp_path: Path) -> None:
+    """Overwriting an existing destination still requires delete permission."""
+    gate, allowed_dir, _blocked_dir = _make_gate(tmp_path)
+
+    src = allowed_dir / "source.txt"
+    src.write_text("new", encoding="utf-8")
+    dst = allowed_dir / "existing.txt"
+    dst.write_text("old", encoding="utf-8")
+
+    registry = ToolRegistry()
+    register_os_tools(registry, gate=gate)
+
+    result = registry._tools["run_terminal_command"](
+        command=f"move {src} {dst}",
+        cwd=str(allowed_dir),
+    )
+
+    assert "Permission Denied" in result, f"Expected denial, got: {result!r}"
+    assert src.exists()
+    assert dst.read_text(encoding="utf-8") == "old"
+
+
+def test_move_force_still_denied_without_allow_delete(tmp_path: Path) -> None:
+    """Force moves (-f) still require delete permission."""
+    gate, allowed_dir, _blocked_dir = _make_gate(tmp_path)
+
+    src = allowed_dir / "source.txt"
+    src.write_text("payload", encoding="utf-8")
+    dst = allowed_dir / "forced.txt"
+
+    registry = ToolRegistry()
+    register_os_tools(registry, gate=gate)
+
+    result = registry._tools["run_terminal_command"](
+        command=f"mv -f {src} {dst}",
+        cwd=str(allowed_dir),
+    )
+
+    assert "Permission Denied" in result, f"Expected denial, got: {result!r}"
+    assert src.exists()
+    assert not dst.exists()

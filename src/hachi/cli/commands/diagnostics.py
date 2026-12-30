@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import typer
@@ -18,6 +18,7 @@ from hachi.cli.first_run import _load_usable_settings
 from hachi.core.config import (
     OnboardingService,
     ResolvedConfig,
+    check_max_active_tokens_env,
     get_hachi_paths,
     load_effective_config,
     permissions_in_force,
@@ -32,6 +33,17 @@ from hachi.core.storage import describe_readable_files
 from hachi.gateway.workspace import get_permissions_file
 
 console = Console()
+
+
+def _doctor_status_lines(
+    notices: Sequence[str], checks: Mapping[str, object], ok: bool | None, msg: str | None
+) -> list[str]:
+    out = [f"[yellow]![/yellow] {escape(n)}" for n in notices if n]
+    if isinstance((issue := checks.get("max_active_tokens_env")), dict):
+        out.append(f"[red]✗[/red] HACHI_MAX_ACTIVE_TOKENS: {escape(str(issue['detail']))}")
+    if msg is not None:
+        out.append(f"{'[green]✓[/green]' if ok else '[red]✗[/red]'} Live probe: {escape(msg)}")
+    return out
 
 
 def _describe_caps(settings: ResolvedConfig) -> dict[str, float | str]:
@@ -140,6 +152,7 @@ def doctor(
     damaged = find_damaged(thorough=True)
     permissions = permissions_in_force()
     mistakes = find_model_mistakes(cfg)
+    token_issue = check_max_active_tokens_env(read_env("HACHI_MAX_ACTIVE_TOKENS"))
     checks = {
         "python_version": sys.version.split()[0],
         "config_dir_exists": paths.config_dir.exists(),
@@ -166,6 +179,7 @@ def doctor(
         "readable_files": describe_readable_files(),
         "environment_detection": service.detect_environment(),
         "damaged_databases": [str(db.path) for db in damaged],
+        **({"max_active_tokens_env": token_issue} if token_issue is not None else {}),
     }
     live_probe_msg: str | None = None
     live_probe_ok: bool | None = None
@@ -206,7 +220,8 @@ def doctor(
     # Concise status checklist above the structured detail so humans spot failures
     # immediately while existing diagnostic keys remain visible.
     needs_attention = (
-        (not provider_ok) or bool(checks["onboarding_needs_setup"]) or (live_probe_ok is False)
+        not provider_ok or bool(checks["onboarding_needs_setup"])
+        or live_probe_ok is False or token_issue is not None
     )
     summary_lines = [
         f"{'[green]✓[/green]' if provider_ok else '[red]✗[/red]'} Provider: "
@@ -219,11 +234,8 @@ def doctor(
         f"[cyan]•[/cyan] Skills: {skills_health}",
         f"[cyan]•[/cyan] Readable files: {escape(str(checks['readable_files']))}",
     ]
-    for notice in filter(None, (permissions.notice, *mistakes)):
-        summary_lines.append(f"[yellow]![/yellow] {escape(notice)}")
-    if live_probe_msg is not None:
-        mark = "[green]✓[/green]" if live_probe_ok else "[red]✗[/red]"
-        summary_lines.append(f"{mark} Live probe: {escape(live_probe_msg)}")
+    notices = (permissions.notice or "", *mistakes)
+    summary_lines.extend(_doctor_status_lines(notices, checks, live_probe_ok, live_probe_msg))
     if needs_attention:
         summary_lines.append(
             "\n[yellow]Action needed:[/yellow] run [bold]hachi quickstart[/bold] "

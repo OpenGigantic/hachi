@@ -399,7 +399,7 @@ def test_a_repository_with_its_files_elsewhere_is_not_used(computer: _Computer) 
 
 
 @NEEDS_LINKS
-@pytest.mark.parametrize("command", ["rm -r l/photos", "mv l/photos here"])
+@pytest.mark.parametrize("command", ["rm -r l/photos"])
 def test_a_person_sees_what_a_link_would_remove(computer: _Computer, command: str) -> None:
     photos = computer.desk / "all" / "photos"
     photos.mkdir(parents=True)
@@ -408,6 +408,20 @@ def test_a_person_sees_what_a_link_would_remove(computer: _Computer, command: st
     computer.run(command, asks=True)
 
     assert str(photos.resolve()) in computer.asked[0]
+
+
+@NEEDS_LINKS
+def test_a_plain_move_through_a_link_in_the_allowed_folder_runs(computer: _Computer) -> None:
+    photos = computer.desk / "all" / "photos"
+    photos.mkdir(parents=True)
+    (computer.desk / "l").symlink_to(computer.desk / "all")
+
+    answer = computer.run("mv l/photos here", asks=True)
+
+    assert not answer.startswith("Permission Denied")
+    assert computer.asked == []
+    assert (computer.desk / "here").is_dir()
+    assert not photos.exists()
 
 
 @NEEDS_LINKS

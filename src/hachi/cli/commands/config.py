@@ -24,6 +24,7 @@ from hachi.core.config import (
     load_effective_config,
     parse_cost_cap,
     permissions_in_force,
+    read_env,
     resolve_enforced_caps,
     save_permission_tier,
     use_provider_in_force,
@@ -134,7 +135,12 @@ def _check_effective_config(paths: HachiPaths) -> list[dict[str, Any]]:
     )
     if not key_ok and not service.needs_provider_key():
         key_ok, key_msg = True, "A key was found, or this server needs none."
-    report = validate_config(cfg, provider_key_ok=key_ok, provider_key_detail=key_msg)
+    report = validate_config(
+        cfg,
+        provider_key_ok=key_ok,
+        provider_key_detail=key_msg,
+        max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS"),
+    )
     checks: list[dict[str, Any]] = report["checks"]
     return checks + [
         {"name": "model_descriptions", "ok": False, "detail": mistake}

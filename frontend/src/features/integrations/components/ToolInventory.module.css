@@ -1,0 +1,83 @@
+.headingRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: var(--space-3);
+}
+
+.headingRow h2 {
+  margin: 0;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--hachi-trust);
+  background: var(--hachi-trust-tint);
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+}
+
+.list {
+  padding: 6px 18px;
+}
+
+.empty {
+  padding: var(--space-5) 0;
+  font-size: 13px;
+  color: var(--hachi-muted);
+  text-align: center;
+}
+
+.tool {
+  padding: 13px 0;
+  border-bottom: var(--border);
+}
+
+.tool:last-child {
+  border-bottom: none;
+}
+
+.toolHead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.toolHead.withArgs {
+  margin-bottom: var(--space-2);
+}
+
+.toolName {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--hachi-ink);
+}
+
+.server {
+  font-size: 11px;
+  color: var(--hachi-muted);
+  background: var(--hachi-cream);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+}
+
+.args {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.arg {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--hachi-muted);
+  background: var(--hachi-canvas);
+  border: var(--border);
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.argName {
+  color: var(--hachi-ink);
+}

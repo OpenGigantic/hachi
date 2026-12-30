@@ -5,18 +5,49 @@ Handles creating, reading, and updating pages in the Notion workspace.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING, Any
 
 from hachi.integrations.notion.service import NotionService
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from hachi.core.agent import ToolRegistry
 
-# Notion caps one rich-text item at 2,000 characters.
+# Notion's limits: 2,000 characters in one rich-text item, 100 such items in one block,
+# and 100 blocks and 500 KB in one request.
 _TEXT_LIMIT = 2000
+_BLOCK_LIMIT = 100
+_REQUEST_BYTES = 450_000
+# 50 items, so that one block in any script stays below the size of a request.
+_BLOCK_TEXT_LIMIT = 50 * _TEXT_LIMIT
 _HEADINGS = (("# ", "heading_1"), ("## ", "heading_2"), ("### ", "heading_3"))
 _NUMBERED_RE = re.compile(r"^\d+\.\s")
+
+
+def _text_blocks(kind: str, text: str) -> list[dict[str, Any]]:
+    """Return blocks of ``kind`` that hold ``text``: one, unless it is very long."""
+    return [
+        _text_block(kind, text[i : i + _BLOCK_TEXT_LIMIT])
+        for i in range(0, max(1, len(text)), _BLOCK_TEXT_LIMIT)
+    ]
+
+
+def _batches(blocks: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
+    """Split blocks into groups that fit into one request each."""
+    batch: list[dict[str, Any]] = []
+    size = 0
+    for block in blocks:
+        block_size = len(json.dumps(block, ensure_ascii=False).encode())
+        if batch and (len(batch) == _BLOCK_LIMIT or size + block_size > _REQUEST_BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(block)
+        size += block_size
+    if batch:
+        yield batch
 
 
 def _text_block(kind: str, text: str) -> dict[str, Any]:
@@ -24,7 +55,12 @@ def _text_block(kind: str, text: str) -> dict[str, Any]:
     return {
         "object": "block",
         "type": kind,
-        kind: {"rich_text": [{"type": "text", "text": {"content": text}}]},
+        kind: {
+            "rich_text": [
+                {"type": "text", "text": {"content": text[i : i + _TEXT_LIMIT]}}
+                for i in range(0, max(1, len(text)), _TEXT_LIMIT)
+            ]
+        },
     }
 
 
@@ -54,24 +90,24 @@ def _flush_paragraph(paragraph: list[str], blocks: list[dict[str, Any]]) -> None
     paragraph.clear()
 
 
-def _line_block(stripped: str) -> dict[str, Any] | None:
-    """Return the block a single Markdown line becomes, or None for paragraph text."""
+def _line_blocks(stripped: str) -> list[dict[str, Any]]:
+    """Return the blocks a single Markdown line becomes, or none for paragraph text."""
     if stripped in ("---", "***"):
-        return {"object": "block", "type": "divider", "divider": {}}
+        return [{"object": "block", "type": "divider", "divider": {}}]
     for prefix, kind in _HEADINGS:
         if stripped.startswith(prefix) and len(stripped) > len(prefix):
-            return _text_block(kind, stripped[len(prefix) : _TEXT_LIMIT])
+            return _text_blocks(kind, stripped[len(prefix) :])
     if stripped.startswith(("- ", "* ")):
-        return _text_block("bulleted_list_item", stripped[2:_TEXT_LIMIT])
+        return _text_blocks("bulleted_list_item", stripped[2:])
     if _NUMBERED_RE.match(stripped):
-        return _text_block("numbered_list_item", _NUMBERED_RE.sub("", stripped)[:_TEXT_LIMIT])
+        return _text_blocks("numbered_list_item", _NUMBERED_RE.sub("", stripped))
     if stripped.startswith("> "):
-        return _text_block("quote", stripped[2:_TEXT_LIMIT])
-    return None
+        return _text_blocks("quote", stripped[2:])
+    return []
 
 
 def _markdown_to_blocks(content: str) -> list[dict[str, Any]]:
-    """Convert simple Markdown to at most 100 Notion blocks."""
+    """Convert simple Markdown to Notion blocks."""
     blocks: list[dict[str, Any]] = []
     paragraph: list[str] = []
     # The lines of the open code fence, or None outside one.
@@ -97,19 +133,19 @@ def _markdown_to_blocks(content: str) -> list[dict[str, Any]]:
             _flush_paragraph(paragraph, blocks)
             continue
 
-        block = _line_block(stripped)
-        if block is None:
+        line_blocks = _line_blocks(stripped)
+        if not line_blocks:
             paragraph.append(stripped)
             continue
         _flush_paragraph(paragraph, blocks)
-        blocks.append(block)
+        blocks.extend(line_blocks)
 
     _flush_paragraph(paragraph, blocks)
 
     if code:
         blocks.extend(_code_blocks("\n".join(code), at_least_one=False))
 
-    return blocks[:100]
+    return blocks
 
 
 class NotionPages(NotionService):
@@ -126,17 +162,41 @@ class NotionPages(NotionService):
             properties = {"title": {"title": [{"text": {"content": title}}]}}
         else:
             parent = {"database_id": parent_id}
-            properties = {"Name": {"title": [{"text": {"content": title}}]}}
-
-        blocks = self._parse_markdown_to_blocks(content)
-
-        payload = {"parent": parent, "properties": properties, "children": blocks}
+            # The title column can have any name, but its id is always "title".
+            properties = {"title": {"title": [{"text": {"content": title}}]}}
 
         try:
+            first, *rest = [*_batches(self._parse_markdown_to_blocks(content))] or [[]]
+            payload = {"parent": parent, "properties": properties, "children": first}
             res = self._post("/pages", json_data=payload)
-            return f"Successfully created page '{title}'. Link: {res.get('url')}"
         except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
             return f"Failed to create Notion page: {e!s}"
+        try:
+            self._append_batches(str(res.get("id", "")), rest, done=len(first))
+            return f"Successfully created page '{title}'. Link: {res.get('url')}"
+        except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
+            return f"Created page '{title}' ({res.get('url')}), but not all of its content: {e!s}"
+
+    def _append_batches(
+        self, page_id: str, batches: list[list[dict[str, Any]]], *, done: int = 0
+    ) -> None:
+        """Append batches of blocks to a page, one request each.
+
+        Args:
+            page_id: The page to append to.
+            batches: The blocks that are still missing.
+            done: How many blocks of the content the page already has.
+
+        Raises:
+            RuntimeError: Notion refused a request; the message says how many blocks went in.
+        """
+        total = done + sum(map(len, batches))
+        for batch in batches:
+            try:
+                self._patch(f"/blocks/{page_id}/children", json_data={"children": batch})
+            except Exception as exc:
+                raise RuntimeError(f"{exc} ({done} of {total} blocks were added)") from exc
+            done += len(batch)
 
     def _parse_markdown_to_blocks(self, content: str) -> list[dict[str, Any]]:
         return _markdown_to_blocks(content)
@@ -187,10 +247,8 @@ class NotionPages(NotionService):
         """Appends markdown content to an existing Notion page."""
         blocks = self._parse_markdown_to_blocks(content)
 
-        payload = {"children": blocks}
-
         try:
-            self._patch(f"/blocks/{page_id}/children", json_data=payload)
+            self._append_batches(page_id, [*_batches(blocks)])
             return f"Successfully appended content to page ID: {page_id}"
         except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
             return f"Failed to append to Notion page: {e!s}"

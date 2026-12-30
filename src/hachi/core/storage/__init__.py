@@ -16,7 +16,9 @@ from hachi.core._lazy_exports import lazy_exports
 if TYPE_CHECKING:
     from hachi.core.storage._atomic_io import (
         ChecksumError,
+        WriteRestoreError,
         atomic_write_chunks,
+        atomic_write_document,
         atomic_write_json,
         atomic_write_text,
         deleting,
@@ -91,7 +93,9 @@ if TYPE_CHECKING:
 
 _EXPORTS = {
     "ChecksumError": "_atomic_io",
+    "WriteRestoreError": "_atomic_io",
     "atomic_write_chunks": "_atomic_io",
+    "atomic_write_document": "_atomic_io",
     "atomic_write_json": "_atomic_io",
     "atomic_write_text": "_atomic_io",
     "deleting": "_atomic_io",
@@ -178,9 +182,11 @@ __all__ = [
     "StorageProvider",
     "UnreadableFileError",
     "VirusScanHook",
+    "WriteRestoreError",
     "_build_extractor_chain",
     "apply_migrations",
     "atomic_write_chunks",
+    "atomic_write_document",
     "atomic_write_json",
     "atomic_write_text",
     "checkpoint_and_compact_sqlite",
