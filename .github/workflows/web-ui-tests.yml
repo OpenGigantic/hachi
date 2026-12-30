@@ -1,0 +1,54 @@
+name: Web UI tests
+
+# What a person does in the web UI, on a real gateway with a stand-in for the model
+# (tests/e2e/web_ui). Each test runs in WebKit and in Chromium.
+on:
+  pull_request:
+    paths:
+      - "frontend/**"
+      - "src/hachi/**"
+      - "tests/e2e/web_ui/**"
+      - "tests/integration/model_server.py"
+      - ".github/workflows/web-ui-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-ui-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: "1"
+
+jobs:
+  browsers:
+    name: Web UI in WebKit and Chromium
+    # Playwright 1.60, the version in uv.lock, has no browsers for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build the web UI
+        run: |
+          npm ci --prefix frontend
+          npm run --prefix frontend build
+
+      - name: Install the browsers
+        run: uv run --extra dev --extra browser playwright install --with-deps webkit chromium
+
+      # Each file has a gateway of its own, so files can run at the same time.
+      - name: Run the tests
+        run: >
+          uv run --extra dev --extra browser pytest -q -rs -n 3 --dist loadfile
+          tests/e2e/web_ui
