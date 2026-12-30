@@ -1,0 +1,112 @@
+/* The layout and form controls of the two Integrations dialogs. */
+.head {
+  padding: 20px 22px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-weight: var(--weight-medium);
+  font-size: 18px;
+}
+
+.subtitle {
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+}
+
+.close {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--space-2);
+  border: none;
+  background: transparent;
+  color: var(--hachi-muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.close:disabled {
+  cursor: not-allowed;
+}
+
+.body {
+  padding: var(--space-4) 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  padding: 0 22px 22px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  color: var(--hachi-muted);
+}
+
+.required {
+  color: var(--hachi-danger);
+}
+
+.input {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--space-2);
+  border: var(--border);
+  background: var(--hachi-canvas);
+  color: var(--hachi-ink);
+  font: 13px var(--font-body);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--hachi-danger);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.help {
+  font-size: 11px;
+  color: var(--hachi-muted);
+}
+
+.error {
+  font-size: 11.5px;
+  color: var(--hachi-danger);
+  margin-top: 2px;
+}
+
+.submitError {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 12.5px;
+  color: var(--hachi-danger-fg);
+  background: var(--hachi-danger-tint);
+  padding: 10px var(--space-3);
+  border-radius: var(--space-2);
+}
+
+.alignedIcon {
+  margin-top: 1px;
+}

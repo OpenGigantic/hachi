@@ -44,6 +44,7 @@ from hachi.core.memory._graph import (
     retrieve_and_compose,
 )
 from hachi.core.memory._graph_recall import build_graph_recall_section
+from hachi.core.memory._history_window import parse_active_token_budget
 from hachi.core.memory._importer import ImportResult, ingest, parse_file
 from hachi.core.memory._in_memory_provider import InMemoryProvider
 from hachi.core.memory._index import MemoryIndex, rrf_merge
@@ -148,6 +149,7 @@ __all__ = [
     "note_forgotten_fact",
     "note_reminder",
     "open_memory",
+    "parse_active_token_budget",
     "parse_file",
     "parse_memory_file",
     "profile_file",

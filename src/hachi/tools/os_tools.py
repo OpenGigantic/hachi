@@ -9,7 +9,6 @@ every call is checked against the user's device-permissions.og before execution.
 If no gate is provided, tools run unrestricted (used only during internal boot operations).
 """
 
-import contextlib
 import os
 import shutil
 import tempfile
@@ -18,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.agent import ToolRegistry, take_time
-from hachi.core.errors import HachiError
 from hachi.core.llm import repair_text
 from hachi.core.security import (
     InteractivePermissionGate,
@@ -26,19 +24,19 @@ from hachi.core.security import (
     command_words,
     run_contained,
 )
-from hachi.core.storage import CheckpointManager
+from hachi.core.storage import CheckpointManager, WriteRestoreError, atomic_write_document
 from hachi.tools import _terminal_path_guard as _tpg
 from hachi.tools._file_editing import (
     EDIT_FILE_SCHEMA,
     EditError,
     RepeatedPassages,
+    _raw_write_file,
     describe_edit,
 )
 from hachi.tools._file_labels import label_terminal_output
 from hachi.tools._file_reading import (
     READ_FILE_SCHEMA,
     find_refusal,
-    is_utf_8,
     read_labeled_file,
     read_text,
     take_part,
@@ -52,63 +50,9 @@ from hachi.tools._native_commands import (
     program_name,
     resolve_operand,
 )
+from hachi.tools._paths import UnusableNameError as UnusableNameError
+from hachi.tools._paths import _normalize_user_path as _normalize_user_path
 from hachi.tools._text_formats import find_format_problem
-
-_HOME_ALIAS_NAMES = {"desktop", "downloads", "documents"}
-_SHOWN_NAME_CHARS = 80
-_TOO_LARGE_TO_WRITE = (
-    "Permission Denied: Content exceeds configured max_file_size_mb. "
-    "Split the file or increase the limit in device-permissions.og."
-)
-
-
-class UnusableNameError(HachiError):
-    """No file or folder can have the name that a tool call gives."""
-
-    def __init__(self, name: str, reason: object) -> None:
-        shown = name if len(name) <= _SHOWN_NAME_CHARS else f"{name[:_SHOWN_NAME_CHARS]}..."
-        super().__init__(
-            f"{shown!r} can't be used as a name: {reason}", code="tools.name", http_status=422
-        )
-
-
-def _normalize_user_path(raw_path: str) -> Path:
-    """Resolve paths with friendly aliases like 'Desktop' to user home folders.
-
-    Raises:
-        UnusableNameError: If the operating system can't use the path.
-    """
-    try:
-        target = _find_place(raw_path)
-        # Those three are for the caller to find out, after its permission check.
-        with contextlib.suppress(FileNotFoundError, NotADirectoryError, PermissionError):
-            os.lstat(target)
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise UnusableNameError(raw_path, exc) from exc
-    return target
-
-
-def _find_place(raw_path: str) -> Path:
-    raw = raw_path.strip()
-    if not raw:
-        return Path(raw_path).resolve()
-
-    if raw.startswith("~"):
-        return Path(raw).expanduser().resolve()
-
-    candidate = Path(raw)
-    if candidate.is_absolute():
-        return candidate.resolve()
-
-    parts = [part for part in candidate.parts if part and part != "."]
-    if parts and parts[0].lower() in _HOME_ALIAS_NAMES:
-        home_candidate = Path.home().joinpath(*parts)
-        cwd_candidate = Path.cwd().joinpath(*parts)
-        if home_candidate.exists() or not cwd_candidate.exists():
-            return home_candidate.resolve()
-
-    return candidate.resolve()
-
 
 # ==========================================
 # Raw Tool Implementations (Ungated)
@@ -116,6 +60,12 @@ def _find_place(raw_path: str) -> Path:
 # These are the actual executors. They contain no permission logic.
 # They can be called directly by internal boot code that needs
 # unrestricted access (e.g., reading config files during startup).
+
+
+_TOO_LARGE_TO_WRITE = (
+    "Permission Denied: Content exceeds configured max_file_size_mb. "
+    "Split the file or increase the limit in device-permissions.og."
+)
 
 
 def _raw_read_file(path: str, offset: int | None = None, limit: int | None = None) -> str:
@@ -132,27 +82,6 @@ def _raw_read_file(path: str, offset: int | None = None, limit: int | None = Non
         return take_part(read_text(target), offset, limit)
     except Exception as e:
         return f"Error reading file: {str(e)}"
-
-
-def _raw_write_file(path: str, content: str) -> str:
-    """Write string content to a local file, creating parent directories if necessary."""
-    try:
-        target = _normalize_user_path(path)
-        if target.exists() and not target.is_file():
-            return f"Error: '{target}' is not a regular file."
-        if problem := find_format_problem(target):
-            return f"Error: {problem}"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        is_converted = target.is_file() and not is_utf_8(target)
-
-        with open(target, "w", encoding="utf-8") as f:
-            f.write(content)
-        note = " It had another encoding before, and is saved as UTF-8 now." if is_converted else ""
-        count = content.count("\n") + (content[-1:] not in {"", "\n"})
-        size = f"{len(content)} characters in {count} {'line' if count == 1 else 'lines'}"
-        return f"Successfully wrote {size} to '{target}'.{note}"
-    except Exception as e:
-        return f"Error writing file: {str(e)}"
 
 
 def _raw_run_terminal_command(
@@ -374,10 +303,10 @@ def _make_edit_file(
                 return _TOO_LARGE_TO_WRITE
             failure = take_snapshot(checkpoints, target, "edit_file")
             if failure is None:
-                target.write_bytes(data)
+                atomic_write_document(target, data)
         except (UnusableNameError, EditError) as exc:
             return f"Error: {exc}"
-        except OSError as exc:
+        except (WriteRestoreError, OSError) as exc:
             return f"Error editing file: {exc}"
         return failure or f"{describe_edit(old_text, new_text, places)} in '{target}'."
 
