@@ -164,15 +164,21 @@ def test_the_call_of_a_sub_agent_that_a_stop_ends_is_counted(
 
     session.chat("go")
 
-    def _spent() -> dict[str, float | int]:
+    def _features() -> dict[str, dict[str, float | int]]:
         """What the chat calls used, without the one that writes a title."""
-        return session.loop.cost_tracker.per_feature_snapshot()["chat"]
+        return session.loop.cost_tracker.per_feature_snapshot()
 
     ends_at = time.monotonic() + 20
-    while _spent()["call_count"] < 2 and time.monotonic() < ends_at:
+    while (
+        sum(int(spent["call_count"]) for spent in _features().values()) < 2
+        and time.monotonic() < ends_at
+    ):
         time.sleep(0.05)
-    assert (len(chosen.chats), _spent()["call_count"]) == (2, 2)
-    assert _spent()["input_tokens"] > 2_000  # The first call used 1,000.
+    features = _features()
+    assert len(chosen.chats) == 2
+    assert features["chat"]["call_count"] == 1
+    assert features["subagent"]["call_count"] == 1
+    assert sum(int(spent["input_tokens"]) for spent in features.values()) > 2_000
 
 
 @pytest.mark.parametrize("ended_by", ["time limit", "Stop"])

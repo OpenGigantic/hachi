@@ -20,6 +20,7 @@ from hachi.core.llm._client import TokenUsage
 from hachi.core.llm._saved_prices import SavedPrices
 from hachi.core.llm._spend_scope import SpendScope
 from hachi.core.llm._usage_cost import prompt_tokens, read_rates, usage_cost
+from hachi.core.obs.instrumentation import record_usage_metrics
 
 if TYPE_CHECKING:
     from hachi.core.llm._routing.descriptor import Pricing
@@ -311,6 +312,7 @@ def record_background_usage(
     try:
         prices = registry or SavedPrices()
         cost = usage_cost(usage, known_pricing(model, prices, prompt_tokens(usage)))
+        record_usage_metrics(model, usage, feature=feature or "background", cost_usd=cost)
         if cost <= 0:
             return 0.0
 
@@ -539,6 +541,10 @@ class CostTracker:
             facc[3] += usage.cache_creation_tokens
             facc[4] += cost
             facc[5] += 1
+        prov = self._provider_for_model(model)
+        record_usage_metrics(
+            model, usage, provider=prov, feature=feature or "unattributed", cost_usd=cost
+        )
         self.spend_scope.save_call()
 
     def carry_over(self, total_tokens: int, cost_usd: float) -> None:

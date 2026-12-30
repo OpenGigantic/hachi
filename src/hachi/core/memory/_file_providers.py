@@ -135,7 +135,10 @@ class FTS5MemoryProvider(MemoryProvider):
 
     def search(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:
         """FTS5 similarity search via the attached MemoryIndex; episodes are left out."""
-        return self._keyword_results(query, top_k, episodes=False)
+        from hachi.core.obs.instrumentation import observed_memory_recall
+
+        with observed_memory_recall(backend="fts5"):
+            return self._keyword_results(query, top_k, episodes=False)
 
     def _keyword_results(self, query: str, top_k: int, *, episodes: bool) -> list[dict[str, Any]]:
         if self._graph_index is None:
@@ -383,10 +386,13 @@ class SqliteMemoryProvider(FTS5MemoryProvider):
         return self._merged_results(query, top_k, episodes=True)
 
     def _merged_results(self, query: str, top_k: int, *, episodes: bool) -> list[dict[str, Any]]:
-        keyword = self._keyword_results(query, top_k, episodes=episodes)
-        semantic = self._vector_results(query, top_k, episodes=episodes)
-        found = {result["id"] for result in semantic}
-        return (semantic + [result for result in keyword if result["id"] not in found])[:top_k]
+        from hachi.core.obs.instrumentation import observed_memory_recall
+
+        with observed_memory_recall(backend="sqlite"):
+            keyword = self._keyword_results(query, top_k, episodes=episodes)
+            semantic = self._vector_results(query, top_k, episodes=episodes)
+            found = {result["id"] for result in semantic}
+            return (semantic + [result for result in keyword if result["id"] not in found])[:top_k]
 
     def _overwrite_forgotten(self) -> None:
         """Take what facts that are gone said out of the search index, and their vectors."""

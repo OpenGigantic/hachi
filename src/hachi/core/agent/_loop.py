@@ -64,13 +64,18 @@ from hachi.core.llm import (
     stream_well_formed,
     tool_use_history_block,
 )
+from hachi.core.obs.instrumentation import (
+    observed_llm_call,
+    observed_permission_check,
+    observed_tool_call,
+    stamp_llm_usage,
+)
 from hachi.core.obs.trace import (
     TraceContext,
     attach_otel_context,
     copy_otel_context,
     detach_otel_context,
 )
-from hachi.core.obs.tracing import span
 from hachi.core.security import ToolAccess, truncate_guarded
 
 logger = logging.getLogger(__name__)
@@ -371,7 +376,9 @@ class ToolRegistry:
         func = self._tools[tool_call.name]
         schema = next((item for item in self._schemas if item["name"] == tool_call.name), {})
         arguments = without_nulls(tool_call.input, schema)
-        if (refusal := self.access.refusal(tool_call.name, func, arguments)) is not None:
+        with observed_permission_check(tool_call.name):
+            refusal = self.access.refusal(tool_call.name, func, arguments)
+        if refusal is not None:
             return refusal
         arguments = prepare_arguments(func, arguments, schema)
         return func(**arguments)  # The loop handles a suspension, and tells the model of an error.
@@ -389,6 +396,7 @@ class ExecutionLoop:
     # infinite tool-loop. It counts from the last message of a person (BB-706).
     _TOKEN_SAFETY_CEILING: int = 2_000_000
     _ask_before_guard: _safety_guards.AskBeforeGuard = _safety_guards.AskBeforeGuard(None, None)
+    usage_feature: str = "chat"
 
     def __init__(
         self,
@@ -446,7 +454,9 @@ class ExecutionLoop:
         self.on_event = on_event or (lambda *a, **kw: None)
         self.skill_engine = skill_engine
         self.cost_tracker = cost_tracker
-        self._calls = ChatCalls(lambda: self.cost_tracker, self._refuse_next_call)
+        self._calls = ChatCalls(
+            lambda: self.cost_tracker, self._refuse_next_call, lambda: self.usage_feature
+        )
         # Optional ModelRouter. When None, the loop uses llm_client directly (back-compat).
         self.router = router
         # Optional hot-reload store; None disables snapshot polling.
@@ -535,7 +545,7 @@ class ExecutionLoop:
                     denied = self._ask_before_guard.check_tool(tool_call)
                     if denied is not None:
                         return (denied, True, None)
-                    with span("tool.call", tool=tool_call.name):
+                    with observed_tool_call(tool_call.name):
                         result = self.registry.execute(tool_call)
                     return (result, False, None)
                 except SuspendWorkflow as exc:
@@ -747,7 +757,9 @@ class ExecutionLoop:
         if not is_cut:
             return
         text = "".join(arrived)
-        _spend_guard.record_cut_call(self.cost_tracker, self._turn_client, sent, text)
+        _spend_guard.record_cut_call(
+            self.cost_tracker, self._turn_client, sent, text, feature=self.usage_feature
+        )
         raise (_StreamCancelled(text) if is_stopped else _StreamTimedOut(text)) from cause
 
     def _time_is_up(self) -> bool:
@@ -1117,7 +1129,7 @@ class ExecutionLoop:
                 try:
                     _llm_model = getattr(self._turn_client, "model", "unknown")
                     with (
-                        span("llm.generate", model=_llm_model),
+                        observed_llm_call(_llm_model),
                         stoppable_by(self._cancel_event, ends_at=self._wall_deadline),
                     ):
                         response = _retry_policy.generate_with_overflow_recovery(
@@ -1127,31 +1139,15 @@ class ExecutionLoop:
                             on_event=self.on_event,
                         )
                         if response is None:
-                            # Defense in depth: a resilient/streaming provider path can
-                            # complete with a None value instead of raising when the
-                            # upstream call fails (commonly: out of API credits, invalid
-                            # key, or model unavailable). Surface a clear, logged error
-                            # instead of crashing below on `response.usage` with an opaque
-                            # AttributeError that masks the real cause.
                             raise RuntimeError(
                                 "LLM returned no response: the AI provider call failed "
                                 "(check API credits, key, and model configuration)."
                             )
-                        # Enrich the span with token/cost telemetry while still inside
-                        # the span context so attributes land on the correct span.
-                        from hachi.core.obs.tracing import add_span_attributes
-
-                        # ``usage`` can be absent on a degraded/empty provider response
-                        # (e.g. a swallowed upstream failure); guard so telemetry never
-                        # crashes the turn with an opaque AttributeError.
-                        if response.usage is not None:
-                            add_span_attributes(
-                                llm_input_tokens=response.usage.input_tokens,
-                                llm_output_tokens=response.usage.output_tokens,
-                                llm_cache_read_tokens=response.usage.cache_read_tokens,
-                                llm_cache_creation_tokens=response.usage.cache_creation_tokens,
-                                llm_model=_llm_model,
-                            )
+                        stamp_llm_usage(
+                            response.model or _llm_model,
+                            response.usage,
+                            request_model=_llm_model,
+                        )
                 except _StreamCancelled as exc:
                     return self._stop_at_cancel(user_input_for_turn, exc.partial_text)
                 except _StreamTimedOut as exc:
@@ -1161,7 +1157,9 @@ class ExecutionLoop:
                 if self.cost_tracker is not None:
                     # The history names it too, because a list or a fallback can choose it (BB-568).
                     self.answered_by = response.model or getattr(self._turn_client, "model", "")
-                    self.cost_tracker.record(self.answered_by, response.usage, feature="chat")
+                    self.cost_tracker.record(
+                        self.answered_by, response.usage, feature=self.usage_feature
+                    )
                     self.on_event("usage", self.cost_tracker.snapshot().to_dict())
                     # Per-call cache/cost breakdown (hit-rate + fresh/cached/no-cache
                     # spread) so cache effectiveness is observable per request as well

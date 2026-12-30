@@ -114,6 +114,8 @@ from hachi.core.memory import (
     separate_questions,
     watch_memory,
 )
+from hachi.core.obs.instrumentation import register_queue_depth_gauge
+from hachi.core.obs.metrics import TurnTimer
 from hachi.core.obs.trace import TraceContext
 from hachi.core.obs.trace import bind as _bind_trace_ctx
 from hachi.core.obs.tracing import configure_from_env, span
@@ -1374,6 +1376,7 @@ class AgentSession(TurnRewindMixin):
 
         with (
             _bind_trace_ctx(_trace_ctx),
+            TurnTimer(surface=surface),
             span(
                 "agent.turn",
                 turn_id=turn_id,
@@ -2540,6 +2543,9 @@ def boot_agent(
 
     _shared = ProcessSharedServices.get_or_create(config, str(get_hachi_paths().data_dir))
     job_queue: JobQueue = _shared.ensure_job_queue()
+    register_queue_depth_gauge(
+        job_queue, enabled=bool(_obs_cfg.enabled and _obs_cfg.metrics_enabled)
+    )
 
     if _events_cfg.bus_funnel:
         from hachi.core.events import EventBus

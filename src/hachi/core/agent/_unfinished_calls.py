@@ -80,6 +80,11 @@ def count_unfinished_calls(
             _record_up_to(len(requests) - has_reply)
 
 
+def _chat_feature() -> str:
+    """Return the default usage feature label for chat calls."""
+    return "chat"
+
+
 class ChatCalls:
     """Asks the model for one execution loop, and counts the calls without a whole reply.
 
@@ -91,6 +96,7 @@ class ChatCalls:
         self,
         get_tracker: Callable[[], CostTracker | None],
         refuse: Callable[[dict[str, Any], LoggedRequest], Refusal | None],
+        get_feature: Callable[[], str] = _chat_feature,
     ) -> None:
         """Start without any call.
 
@@ -98,10 +104,12 @@ class ChatCalls:
             get_tracker: Returns what counts the loop's spending, if anything does.
             refuse: Returns the cap that a request doesn't fit under, if any. It takes the
                 arguments of the call and the request that is about to go out for it.
+            get_feature: Returns the usage feature label for calls this loop makes.
         """
         self._refusal: Refusal | None = None
         self._get_tracker = get_tracker
         self._refuse = refuse
+        self._get_feature = get_feature
         self._known: dict[str, KnownCall] = {}
 
     def ask(
@@ -123,7 +131,7 @@ class ChatCalls:
         self._refusal = None
         asked_at = time.monotonic()
         tracker = self._get_tracker()
-        record = None if tracker is None else partial(tracker.record, feature="chat")
+        record = None if tracker is None else partial(tracker.record, feature=self._get_feature())
 
         def _estimate(call: UnfinishedCall) -> TokenUsage:
             used = best_estimate(call, request, self._known.get(call.model), asked_at)
