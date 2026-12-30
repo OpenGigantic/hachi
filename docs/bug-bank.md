@@ -198,7 +198,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the backend reports `pending_restart` (registered, not connected this session), but `adaptMcpServer.statusMap` and `mcpMeta` had no entry for it and fell back to `starting`.
 - Avoid: keep the frontend status vocabulary in sync with the backend.
   `pending_restart` and `stopped` map to a distinct `pending` ("needs restart") state, not the `starting` fallback.
-- Locked by: `frontend/src/lib/data/domains/integrations.test.ts` (the `adaptMcpServer` real-mapping tests, BB-16).
+- Locked by: `frontend/src/features/integrations/adapters.test.ts` (the `adaptMcpServer` real-mapping tests, BB-16).
 
 ### BB-17: MCP servers table columns misaligned with their headers
 
@@ -214,7 +214,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the backend (correctly) refuses raw secret-looking env/header values and wants them stored via `/runtime/secrets` then referenced as `secret:<name>`, but the dialog had no support for that two-step flow.
 - Avoid: when a backend requires store-then-reference for secrets, drive it transparently: detect secret-looking env/header keys, `POST /runtime/secrets` first, then send `secret:<name>` in the register payload.
   The raw value never reaches `settings.toml`.
-- Locked by: `frontend/src/lib/data/domains/integrations.test.ts` (the `extractMcpSecrets` transparent secret handling tests).
+- Locked by: `frontend/src/features/integrations/mcpData.test.ts` (the `extractMcpSecrets` transparent secret handling tests).
 
 ### BB-19: Re-registering an MCP server clobbered its persisted `enabled` flag
 
@@ -11863,6 +11863,79 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: On Windows, `find_token` looks in the local folder.
 - Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
 - Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
+
+### BB-1503: The calendar's day was a day in UTC
+
+- Symptom: `google_get_events_for_date` and `google_plan_my_day` left out events in the first or last hours of the user's day, and listed some of the day before or after.
+- Root cause: Both built the range from the date and a fixed `Z`.
+- Fix: `day_bounds` returns two local midnights, and both tools use it.
+- Avoid: A date alone names no instant.
+  Attach the user's time zone before you turn it into one.
+- Locked by: `tests/unit/integrations/google/test_calendar_day_bounds.py`.
+### BB-1507: The Slack channel list was empty in a workspace with channels
+
+- Symptom: `slack_list_channels` answered "No channels found" when the first channels of the workspace were archived.
+- Root cause: Slack filters a page after cutting it, and the code read one page.
+- Fix: It follows `next_cursor` until it has enough channels, and says when it stopped early.
+- Avoid: A short or empty page isn't the last page.
+  Only an empty cursor is.
+- Locked by: `tests/unit/integrations/slack/test_slack_channels.py`.
+### BB-1506: Long Notion pages lost their end, and Hachi reported success
+
+- Symptom: A page with more than 100 blocks was cut, a heading, list item, or quote was cut after about 2,000 characters, and a page in a database failed unless its title column was called "Name".
+- Root cause: The code cut the content down to what one request can hold.
+  It also took the name of the title column for granted.
+- Fix: Content goes out in batches, and the title goes out under the property ID `title`.
+- Avoid: When an API limits the size of a request, send more requests.
+  Never cut what the user wrote without saying so.
+- Locked by: `tests/unit/integrations/notion/test_notion_writes.py`.
+### BB-1505: Contact search missed everyone after the first 1,000
+
+- Symptom: `google_search_contact` answered "No contacts found" for people who are in a large address book.
+- Root cause: It read one page and ignored `nextPageToken`.
+- Fix: It reads every page, and says so when a later page fails.
+- Avoid: "Not found" is only true after the last page.
+- Locked by: `tests/unit/integrations/google/test_contacts_pagination.py`.
+### BB-1504: Text inside a table was missing from a Google document
+
+- Symptom: `google_read_doc` returned a document without its tables, and didn't say so.
+- Root cause: `read_doc` read only elements of the kind `paragraph`, and a table is an element of its own.
+- Fix: `_document_text` also reads tables and the table of contents, in reading order.
+- Avoid: When you read a format with several kinds of element, handle each kind or say what was left out.
+- Locked by: `tests/unit/integrations/google/test_docs_read_tables.py`.
+
+### BB-1508: History navigation timed out while loading the home route
+
+- Symptom: The history link test sometimes failed before the past conversation appeared.
+- Root cause: The assertion used Testing Library's one-second default while the home route loads as a separate chunk.
+- Fix: Use the existing five-second home load timeout for every assertion that waits for the route to load a past conversation.
+- Avoid: Allow the home route to load in tests that open a conversation.
+- Locked by: `frontend/tests/navigation.test.tsx` and `frontend/src/features/memory/Memory.test.tsx`.
+
+### BB-1511: A move took a link out of a blocked folder
+
+- Symptom: `mv ../private/link here` moved a link out of a blocked folder when the link pointed at an allowed file.
+- Root cause: the plain-move allowance checked the resolved sources, and `PermissionGate.check_path` follows a link, so the folder that the link is in was never checked.
+- Fix: the allowance checks the folder of each source that is a link with `locate_entry`, so the link's own folder is checked as well as the path it points to.
+- Avoid: When a move can bypass delete permission, check the entry's own folder without following the link as well as the path it points to.
+- Locked by: `tests/unit/tools/test_one_reading_of_commands.py` (`test_a_link_does_not_hide_the_folder_that_changes`).
+### BB-1510: A failed write left the document truncated
+
+- Symptom: when `write_file` or `edit_file` could not finish, for example because the disk was full or `RLIMIT_FSIZE` was reached, the file held the first part of the new text and the old text was gone.
+  The tool said only "Error writing file", without saying the file was damaged or that `rollback_changes` could bring the old text back.
+- Root cause: both tools opened the target file and wrote into it, so the old text was destroyed before the new text was complete.
+- Fix: both tools write through `atomic_write_document`, which puts the bytes in a sibling temp file and replaces the file once they are whole, carrying over its permission bits.
+  A file with several names is written in place, since a rename would break the link, and its old bytes are put back if the write fails.
+  When that also fails the error says the file may be damaged and names `rollback_changes`.
+- Avoid: Never write into a document the user may already have; write beside it and swap, and keep the mode of the file being replaced.
+- Locked by: `tests/test_os_tools_atomic_write.py`.
+### BB-1509: `doctor` and `config-validate` ignored invalid `HACHI_MAX_ACTIVE_TOKENS` values
+
+- Symptom: Setting `HACHI_MAX_ACTIVE_TOKENS` to an unusable value such as `24k`, `0`, or `-5` passed both `hachi doctor` and `hachi config-validate` in text and JSON output without warning or failing.
+- Root cause: Neither `validate_config` nor `doctor` read or checked `HACHI_MAX_ACTIVE_TOKENS`, even though `MemoryManager` parses it with `int()`.
+- Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
+- Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
+- Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

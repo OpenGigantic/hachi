@@ -2,7 +2,7 @@
 // GitHub card state for the Integrations screen.
 // ============================================================
 
-import type { IntegrationExtended } from '../../lib/data/domains/integrations';
+import type { IntegrationExtended } from './adapters';
 
 export interface GithubCardState {
   /** True for the GitHub connector. */

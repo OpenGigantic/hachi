@@ -20,11 +20,35 @@ def _check(name: str, ok: bool, detail: str = "") -> dict[str, Any]:
     return {"name": name, "ok": bool(ok), "detail": detail}
 
 
+def check_max_active_tokens_env(raw_value: str | None) -> dict[str, Any] | None:
+    """Return a failing check dict when ``HACHI_MAX_ACTIVE_TOKENS`` is unusable.
+
+    Unset, empty, and valid overrides return ``None`` so valid and default
+    environments stay quiet. The rule is the one in ``parse_active_token_budget``
+    in ``hachi.core.memory``; a test keeps the two in step, since ``config``
+    cannot import ``memory`` without breaking the ``og_engine`` purity contract.
+    """
+    if raw_value is None or raw_value == "":
+        return None
+    text = raw_value.strip()
+    if text.isascii() and text.isdigit() and int(text) > 0:
+        return None
+    return _check(
+        "max_active_tokens_env",
+        ok=False,
+        detail=(
+            "HACHI_MAX_ACTIVE_TOKENS must be a positive whole number of tokens; "
+            f"got {raw_value!r}. Set it to a whole number such as 24000, or remove it."
+        ),
+    )
+
+
 def validate_config(
     config: Any,
     *,
     provider_key_ok: bool | None = None,
     provider_key_detail: str = "",
+    max_active_tokens_env: str | None = None,
 ) -> dict[str, Any]:
     """Run the schema/consistency checks over a resolved ``config``.
 
@@ -34,6 +58,8 @@ def validate_config(
         provider_key_ok: Result of the provider API-key check (network/env-bound,
             done by the caller). ``None`` skips that check.
         provider_key_detail: Human-readable detail for the key check.
+        max_active_tokens_env: Raw value of ``HACHI_MAX_ACTIVE_TOKENS`` from the
+            environment. ``None`` or an empty string skips the check.
 
     Returns:
         ``{"ok": bool, "checks": [{"name", "ok", "detail"}, ...]}``.
@@ -90,5 +116,9 @@ def validate_config(
 
     if provider_key_ok is not None:
         checks.append(_check("provider_api_key", provider_key_ok, provider_key_detail))
+
+    max_active_tokens_issue = check_max_active_tokens_env(max_active_tokens_env)
+    if max_active_tokens_issue is not None:
+        checks.append(max_active_tokens_issue)
 
     return {"ok": all(c["ok"] for c in checks), "checks": checks}
