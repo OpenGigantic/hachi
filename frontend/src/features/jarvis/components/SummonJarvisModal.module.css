@@ -1,0 +1,266 @@
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+}
+
+.scrimBackdrop {
+  position: fixed;
+  inset: 0;
+  border: none;
+  padding: 0;
+  background: rgba(22, 21, 26, 0.56);
+  cursor: default;
+}
+
+.dialog {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 660px;
+  max-height: 92dvh;
+  overflow-y: auto;
+  border-radius: var(--r-lg);
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-surface);
+  color: var(--hachi-ink);
+  box-shadow: 0 24px 64px rgba(22, 21, 26, 0.28);
+  padding: var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-wrap: pretty;
+}
+
+.subtitle {
+  margin: var(--sp-1) 0 0;
+  font-size: 13px;
+  color: var(--hachi-muted);
+}
+
+.closeBtn {
+  border: 0.5px solid var(--hachi-line);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--hachi-muted);
+  font: inherit;
+  font-size: 13px;
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.closeBtn:hover {
+  background: var(--hachi-cream);
+  color: var(--hachi-ink);
+}
+
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.stepBtn,
+.stepActive {
+  border-radius: var(--r-md);
+  border: 0.5px solid var(--hachi-line);
+  padding: var(--sp-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+  transition:
+    background var(--transition),
+    border-color var(--transition),
+    color var(--transition);
+}
+
+.stepBtn {
+  background: transparent;
+  color: var(--hachi-muted);
+}
+
+.stepBtn:hover {
+  background: var(--hachi-cream);
+  color: var(--hachi-ink);
+}
+
+.stepActive {
+  background: var(--hachi-trust-tint);
+  border-color: var(--hachi-trust);
+  color: var(--hachi-trust);
+}
+
+.errorBanner {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--hachi-danger-tint);
+  color: var(--hachi-danger-fg);
+  font-size: 13px;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.panelCopy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.panelLead {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--hachi-ink);
+}
+
+.progressTrack {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--hachi-cream);
+  overflow: hidden;
+  border: 0.5px solid var(--hachi-line);
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--hachi-trust);
+  transition: width var(--dur-slow) var(--ease);
+}
+
+.permList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.permRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 0.5px solid var(--hachi-line);
+  background: var(--hachi-canvas);
+}
+
+.permName {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--hachi-ink);
+}
+
+.permDesc {
+  display: block;
+  font-size: 12px;
+  color: var(--hachi-muted);
+  margin-top: 2px;
+}
+
+.permRight {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.pillOk,
+.pillWait {
+  border-radius: var(--r-pill);
+  padding: 2px var(--sp-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pillOk {
+  background: var(--hachi-success-tint);
+  color: var(--hachi-success-fg);
+}
+
+.pillWait {
+  background: var(--hachi-working-tint);
+  color: var(--hachi-working-fg);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.primaryBtn,
+.secondaryBtn {
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-4);
+  min-height: 38px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--transition),
+    border-color var(--transition);
+}
+
+.primaryBtn {
+  border: 0.5px solid var(--hachi-brand-hover);
+  background: var(--hachi-brand-hover);
+  color: var(--text-on-brand);
+}
+
+.secondaryBtn {
+  border: 0.5px solid var(--hachi-line-strong);
+  background: transparent;
+  color: var(--hachi-ink);
+}
+
+.primaryBtn:disabled,
+.secondaryBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.primaryBtn:hover:not(:disabled) {
+  background: var(--hachi-brand-active);
+}
+
+.secondaryBtn:hover:not(:disabled) {
+  background: var(--hachi-cream);
+}

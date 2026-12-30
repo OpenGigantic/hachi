@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
     from datetime import datetime
 
+    from hachi.core.config import HachiPaths
     from hachi.core.memory import MemoryProvider
     from hachi.core.sessions import SessionStore, Turn
     from hachi.jobs.queue import JobQueue
@@ -53,21 +54,35 @@ class Stores:
 
 
 @contextmanager
-def open_stores(memory: MemoryProvider | None = None) -> Iterator[Stores]:
+def open_stores(
+    memory: MemoryProvider | None = None, *, paths: HachiPaths | None = None
+) -> Iterator[Stores]:
     """Open everything that forgetting changes, which also works while a gateway runs.
 
     Args:
         memory: The memory to use. Defaults to the one in the settings.
+        paths: Override the resolved :class:`HachiPaths`. Defaults to the
+            standard folders.
     """
     from hachi.core.config import load_effective_config
     from hachi.core.memory import open_memory
     from hachi.core.sessions import SessionStore
     from hachi.jobs.queue import SQLiteJobQueue
 
-    sessions = SessionStore()
-    jobs = SQLiteJobQueue(recover=False)
+    if paths is None:
+        sessions = SessionStore()
+        jobs = SQLiteJobQueue(recover=False)
+    else:
+        sessions = SessionStore(db_path=str(paths.sessions_db))
+        jobs = SQLiteJobQueue(db_path=paths.jobs_db, recover=False)
     try:
-        yield Stores(memory or open_memory(load_effective_config().memory), sessions, jobs)
+        if memory is not None:
+            memory_provider = memory
+        elif paths is None:
+            memory_provider = open_memory(load_effective_config().memory)
+        else:
+            memory_provider = open_memory(load_effective_config(paths=paths).memory, paths=paths)
+        yield Stores(memory_provider, sessions, jobs)
     finally:
         jobs.shutdown()
         sessions.shutdown()

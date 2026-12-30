@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import typer
-from platformdirs import PlatformDirs
 from rich.console import Console
 from rich.text import Text
 
@@ -43,14 +42,12 @@ def find_damaged(*, thorough: bool = False) -> list[HachiDatabase]:
         thorough: Read every page of each file, which takes longer for a large one.
     """
     paths = get_hachi_paths()
-    # The job queue names its folder with an author, which only matters on Windows.
-    jobs_folder = Path(PlatformDirs("hachi", "opengigantic").user_state_dir)
     databases = (
         HachiDatabase(paths.sessions_db, "your chats and what you spent today"),
-        HachiDatabase(jobs_folder / "jobs.db", "background jobs"),
+        HachiDatabase(paths.jobs_db, "background jobs"),
         HachiDatabase(paths.memory_records_db, "the memory changes that Hachi blocked"),
         HachiDatabase(paths.files_db, "the list of files attached to chats", needed=False),
-        HachiDatabase(paths.data_dir / "runs.db", "paused tasks", needed=False),
+        HachiDatabase(paths.runs_db, "paused tasks", needed=False),
         HachiDatabase(paths.channels_db, "which chat messages were handled", needed=False),
     )
     return [db for db in databases if is_damaged_database(db.path, thorough=thorough)]

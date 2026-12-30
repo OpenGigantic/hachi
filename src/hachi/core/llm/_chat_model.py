@@ -52,9 +52,12 @@ def chat_model(config: ResolvedConfig) -> str:
     models = ModelRegistry.build(config, providers)
     policy = RoutingPolicy.from_config(config).derive_auto_policy(models)
     router = ModelRouter(models, policy, providers, RetryPolicy.from_config(config))
-    with suppress(NoRouteError):
-        return router.select(Capability.REASONING).descriptor.id
-    with suppress(NoRouteError, *CLIENT_ERRORS):
-        router.default_client()
-        return policy.default_model
-    return config.provider.model
+    try:
+        with suppress(NoRouteError):
+            return router.select(Capability.REASONING).descriptor.id
+        with suppress(NoRouteError, *CLIENT_ERRORS):
+            router.default_client()
+            return policy.default_model
+        return config.provider.model
+    finally:
+        router.close()

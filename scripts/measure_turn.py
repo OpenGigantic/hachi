@@ -41,7 +41,12 @@ os.environ.setdefault("HACHI_DISABLE_DOTENV_AUTOLOAD", "1")
 
 _REPO_ROOT = Path(__file__).parent.parent
 _BASELINE_FILE = _REPO_ROOT / "benchmarks" / "COST_BASELINE.json"
+_SHIPPED_BRAIN_FILE = _REPO_ROOT / "src" / "hachi" / "default_skills" / "brain.og"
 CANONICAL_QUERY = "What is my name? My name is Aditya"
+
+# What the offline mode counted on 2026-12-26, with 24 core tools. Two tests fail when a prompt
+# is more than 10 % larger. Raise it only if the maintainer accepts a larger prompt.
+OFFLINE_BASELINE_TOKENS = 6_855
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +110,12 @@ class _StubSessionStore:
         return None
 
 
+class _StubSearchProvider:
+    """The name that the search tools log when they are registered."""
+
+    name = "stub"
+
+
 # ---------------------------------------------------------------------------
 # Core-tool registry builder (used by both offline and live modes)
 # ---------------------------------------------------------------------------
@@ -113,20 +124,29 @@ class _StubSessionStore:
 def build_core_registry():  # noqa: ANN201 (avoids circular import in type hint)
     """Build a ToolRegistry populated with all core tool *schemas*.
 
+    That includes the web search tools, which a session has only with a search key.
     Uses stub backends so no memory store, SkillEngine index, or API keys are needed.
     The schemas are identical to what the real boot sequence registers, so token
     counts are accurate.
     """
     from hachi.core.agent import ToolRegistry
     from hachi.gateway.orchestrator import _CORE_TOOL_NAMES, _GROUP_BY_TOOL_NAME
+    from hachi.tools.browser_tools import register_browser_tools
+    from hachi.tools.file_query import register_file_query
+    from hachi.tools.file_search import register_file_search
     from hachi.tools.memory_tools import register_memory_tools, register_session_tools
     from hachi.tools.og_tools import USE_TOOLS_SCHEMA, _make_use_tools, register_og_tools
     from hachi.tools.os_tools import register_os_tools
+    from hachi.tools.search_tools import register_search_tools
 
     registry = ToolRegistry()
 
-    # OS tools: no gate needed for schema extraction (unrestricted handlers).
-    register_os_tools(registry, gate=None)
+    # No tool runs here, so none gets a gate. Any store adds rollback_changes.
+    register_os_tools(registry, gate=None, checkpoints=object())
+    register_file_search(registry, None)
+    register_file_query(registry, None)
+    register_search_tools(registry, _StubSearchProvider())
+    register_browser_tools(registry, gate=None)  # The browser starts on first use.
 
     # OG / skill tools: the engine is only called when tools are *invoked*, not registered.
     register_og_tools(registry, _StubSkillEngine())
@@ -137,14 +157,6 @@ def build_core_registry():  # noqa: ANN201 (avoids circular import in type hint)
     # Memory and session tools: with no provider the memory tools say memory isn't available.
     register_memory_tools(registry, None)
     register_session_tools(registry, _StubSessionStore())
-
-    # Browser tools: browse_web is a core tool; the controller is lazy (no browser launched).
-    try:
-        from hachi.tools.browser_tools import register_browser_tools
-
-        register_browser_tools(registry, gate=None)
-    except Exception:
-        pass  # playwright not installed; schema absent but not a test-failure condition
 
     # Stamp lazy-loading groups (mirrors the orchestrator's classify call).
     registry.classify(
@@ -169,7 +181,8 @@ def count_prompt_tokens(
     """Assemble the turn prompt and count tokens without an API call.
 
     Args:
-        brain_content: System prompt text (loads from ``paths.brain_file`` when ``None``).
+        brain_content: System prompt text. With ``None``, it is the one that Hachi ships, so
+            the result doesn't depend on the computer.
         registry: Pre-built ``ToolRegistry`` (built from :func:`build_core_registry` when
             ``None``).  Pass an explicit registry to speed up repeated calls in tests.
 
@@ -177,11 +190,8 @@ def count_prompt_tokens(
         Dict with ``system_tokens``, ``tool_tokens``, ``user_tokens``, ``total_tokens``,
         ``core_tool_count``, and ``method`` (always ``"offline"``) fields.
     """
-    from hachi.core.config import get_hachi_paths
-
     if brain_content is None:
-        brain_file = get_hachi_paths().brain_file
-        brain_content = brain_file.read_text(encoding="utf-8") if brain_file.exists() else ""
+        brain_content = _SHIPPED_BRAIN_FILE.read_text(encoding="utf-8")
 
     if registry is None:
         registry = build_core_registry()

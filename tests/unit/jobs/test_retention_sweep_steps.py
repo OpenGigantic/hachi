@@ -179,6 +179,29 @@ def test_a_failing_step_does_not_stop_the_steps_after_it(
         queue.shutdown()
 
 
+def test_checkpoint_wal_stores_truncates_both_wal_files(tmp_path: Path) -> None:
+    """The sweep checkpoints jobs.db and sessions.db WAL files to zero bytes."""
+    queue = SQLiteJobQueue(db_path=tmp_path / "jobs.db")
+    store = SessionStore(db_path=str(tmp_path / "sessions.db"))
+    _seed_job(queue, "job-new", _ago(hours=1))
+    _seed_store(store)
+    jobs_wal = tmp_path / "jobs.db-wal"
+    sessions_wal = tmp_path / "sessions.db-wal"
+    assert jobs_wal.exists() and jobs_wal.stat().st_size > 0
+    assert sessions_wal.exists() and sessions_wal.stat().st_size > 0
+    thread = ResidentWorkerThread(
+        JobWorker(queue, registry=JobRegistry()),
+        session_store=store,
+    )
+    try:
+        thread._checkpoint_wal_stores()
+        assert not jobs_wal.exists() or jobs_wal.stat().st_size == 0
+        assert not sessions_wal.exists() or sessions_wal.stat().st_size == 0
+    finally:
+        queue.shutdown()
+        store.shutdown()
+
+
 def test_retention_defaults_are_the_sweep_defaults() -> None:
     """``ResidentWorkerThread`` without ``retention`` sweeps with these TTLs."""
     assert RetentionSettings().model_dump() == {

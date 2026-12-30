@@ -11,8 +11,19 @@ thread pool for the lifetime of the process.
 from __future__ import annotations
 
 import threading
+from typing import Any
 from unittest.mock import MagicMock
 
+from hachi.core.agent import ToolRegistry
+from hachi.core.agent._loop import ExecutionLoop
+from hachi.core.llm._routing.capability import Capability
+from hachi.core.llm._routing.descriptor import ModelDescriptor
+from hachi.core.llm._routing.policy import RoutingPolicy
+from hachi.core.llm._routing.registry import ModelRegistry
+from hachi.core.llm._routing.router import ModelRouter
+from hachi.core.providers.base import ProviderHealth
+from hachi.core.providers.registry import ProviderRegistry
+from hachi.core.resilience import RetryPolicy
 from hachi.gateway.orchestrator import AgentSession
 
 
@@ -47,6 +58,71 @@ def _minimal_agent_session() -> AgentSession:
     return agent
 
 
+class _PooledClient:
+    """Minimal pooled client recording close()."""
+
+    def __init__(self, model: str) -> None:
+        self.model = model
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _PoolProvider:
+    """Provider double that gives the router closable pooled clients."""
+
+    name = "openai"
+    kind = "openai"
+    configured_models: tuple[str, ...] = ()
+
+    def __init__(self) -> None:
+        self.clients: list[_PooledClient] = []
+        self._health = ProviderHealth(provider=self.name)
+
+    def capabilities(self) -> set[Capability]:
+        return {Capability.REASONING, Capability.CODING}
+
+    def models(self) -> list[ModelDescriptor]:
+        return []
+
+    def build_llm_client(self, model_id: str, **opts: Any) -> _PooledClient:
+        client = _PooledClient(model_id)
+        self.clients.append(client)
+        return client
+
+    def health(self) -> ProviderHealth:
+        return self._health
+
+    def update_health(self, health: ProviderHealth) -> None:
+        self._health = health
+
+
+def _router_with_pool(provider: _PoolProvider) -> ModelRouter:
+    registry = ModelRegistry()
+    for model_id in ("gpt-4o-mini", "gpt-4o"):
+        registry.register(
+            ModelDescriptor(
+                id=model_id,
+                provider="openai",
+                capabilities=frozenset({Capability.REASONING, Capability.CODING}),
+                context_window=128_000,
+                max_output=16_384,
+            )
+        )
+    providers = ProviderRegistry()
+    providers.register(provider)
+    return ModelRouter(
+        registry=registry,
+        policy=RoutingPolicy(
+            default_model="gpt-4o-mini",
+            capabilities={Capability.CODING: ["gpt-4o"]},
+        ),
+        providers=providers,
+        resilience=RetryPolicy(),
+    )
+
+
 class TestAgentSessionShutdown:
     def test_shutdown_shuts_down_tool_pool(self) -> None:
         agent = _minimal_agent_session()
@@ -54,6 +130,25 @@ class TestAgentSessionShutdown:
         agent.shutdown()
 
         agent.loop.shutdown.assert_called_once()
+
+    def test_shutdown_closes_pooled_model_clients_and_clears_pool(self) -> None:
+        provider = _PoolProvider()
+        router = _router_with_pool(provider)
+        default_client = router.default_client()
+        router.select(Capability.CODING)
+        agent = _minimal_agent_session()
+        agent.loop = ExecutionLoop(
+            llm_client=default_client,
+            registry=ToolRegistry(),
+            memory=MagicMock(),
+            router=router,
+        )
+
+        agent.shutdown()
+
+        assert len(provider.clients) == 2
+        assert all(client.closed for client in provider.clients)
+        assert router._client_pool._entries == {}  # type: ignore[attr-defined]
 
 
 class TestUnstartedScheduleRunner:
@@ -202,4 +297,3 @@ class TestScheduleRunnerHandoff:
         assert shared.scheduler_runner_started is False
         assert shared._active_schedule_runner is None
         assert shared._schedule_runners == []
-

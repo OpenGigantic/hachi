@@ -52,12 +52,14 @@ OR (:session IN (session_id, json_extract(payload, '$.session_id')) AND (
 
 
 def _default_db_path() -> Path:
-    from platformdirs import PlatformDirs
+    from hachi.core.config import get_hachi_paths
+    from hachi.jobs.queue._migration import migrate_legacy_jobs_db
 
-    dirs = PlatformDirs("hachi", "opengigantic")
-    state_dir = Path(dirs.user_state_dir)
-    state_dir.mkdir(parents=True, exist_ok=True)
-    return state_dir / "jobs.db"
+    paths = get_hachi_paths()
+    db_path = paths.jobs_db
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    migrate_legacy_jobs_db(db_path, paths.legacy_jobs_db_candidates())
+    return db_path
 
 
 class SQLiteJobQueue(JobQueue):

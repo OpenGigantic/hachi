@@ -31,7 +31,7 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from hachi.core.agent import _safety_guards, _spend_guard, _turn_outcome
+from hachi.core.agent import _retry_policy, _safety_guards, _spend_guard, _turn_outcome
 from hachi.core.agent._answer_room import AnswerRoom
 from hachi.core.agent._retry_wait import describe_retry, plan_retry
 from hachi.core.agent._tool_arguments import prepare_arguments, without_nulls
@@ -679,8 +679,11 @@ class ExecutionLoop:
         self._cancel_event.set()
 
     def shutdown(self, wait: bool = True) -> None:
-        """Shut down the internal thread pool. Call on session close."""
+        """Shut down the internal thread pool and model router. Call on session close."""
         self._tool_pool.shutdown(wait=wait)
+        router = getattr(self, "router", None)
+        if router is not None:
+            router.close()
 
     def _stream_generate(self, on_delta: Callable[[str], None], **kwargs: Any) -> LLMResponse:
         """Drive generate_stream(), emit per-chunk callbacks, return the LLMResponse.
@@ -1117,7 +1120,12 @@ class ExecutionLoop:
                         span("llm.generate", model=_llm_model),
                         stoppable_by(self._cancel_event, ends_at=self._wall_deadline),
                     ):
-                        response = self._calls.ask(self._stream_generate, _on_delta, **gen_kwargs)
+                        response = _retry_policy.generate_with_overflow_recovery(
+                            lambda kw: self._calls.ask(self._stream_generate, _on_delta, **kw),
+                            memory=self.memory,
+                            gen_kwargs=gen_kwargs,
+                            on_event=self.on_event,
+                        )
                         if response is None:
                             # Defense in depth: a resilient/streaming provider path can
                             # complete with a None value instead of raising when the
