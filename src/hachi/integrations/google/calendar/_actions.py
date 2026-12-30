@@ -100,6 +100,21 @@ def _free_slot_text(
     )
 
 
+def day_bounds(date_iso: str) -> tuple[str, str]:
+    """Return the start of a date and of the next one, in the user's timezone.
+
+    Raises:
+        ValueError: ``date_iso`` is not a YYYY-MM-DD date.
+    """
+    day = datetime.date.fromisoformat(date_iso)
+    # Both ends are local midnights, so a day with a clock change is 23 or 25 hours long.
+    start, end = (
+        datetime.datetime.combine(d, datetime.time.min, tzinfo=resolve_tzinfo())
+        for d in (day, day + datetime.timedelta(days=1))
+    )
+    return start.isoformat(), end.isoformat()
+
+
 def _local_timezone() -> str:
     """Return the user's IANA timezone name (never a bare UTC offset).
 
@@ -495,8 +510,10 @@ class _CalendarActions(GoogleService):
 
         Used by the day-planning tool to fetch what's scheduled on a specific day.
         """
-        time_min = f"{date_iso}T00:00:00Z"
-        time_max = f"{date_iso}T23:59:59Z"
+        try:
+            time_min, time_max = day_bounds(date_iso)
+        except ValueError:
+            return f"❌ Invalid date (expected YYYY-MM-DD): {date_iso}"
 
         response = self.client.get(
             "/calendar/v3/calendars/primary/events",

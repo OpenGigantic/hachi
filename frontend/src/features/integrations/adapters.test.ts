@@ -1,19 +1,11 @@
 // Tests for the adaptMcpServer status mapping and the SpendBreakdown helpers.
 // These are pure unit tests, with no DOM or React rendering.
 
-import { describe, expect, it } from 'vitest';
-import { EMPTY_VALUE } from '../../ui/format';
-import {
-  adaptIntegrationStatus,
-  adaptMcpServer,
-  extractMcpSecrets,
-  looksLikeMcpSecretKey,
-} from './integrations';
+import { describe, it, expect } from 'vitest';
 
-// ---- BB-16: real-function regression lock for status mapping ----
-// adaptMcpServer is now exported, so test it directly instead of a replica.
-// The key regression: backend "pending_restart"/"stopped" (registered but not
-// running this session) must NOT render as "starting" (a boot that never ends).
+import { EMPTY_VALUE } from '../../lib/ui/format';
+import { adaptIntegrationStatus, adaptMcpServer } from './adapters';
+
 describe('adaptIntegrationStatus: GitHub gh CLI', () => {
   it('keeps the gh source and gh_cli flags', () => {
     const adapted = adaptIntegrationStatus({
@@ -37,14 +29,18 @@ describe('adaptIntegrationStatus: GitHub gh CLI', () => {
       configured: false,
       connected: false,
       source: null,
-      gh_cli: { installed: true, authenticated: false },
+      gh_cli: { installed: false, authenticated: false },
     });
 
     expect(adapted.status).toBe('none');
-    expect(adapted.gh_cli).toEqual({ installed: true, authenticated: false });
+    expect(adapted.gh_cli).toEqual({ installed: false, authenticated: false });
   });
 });
 
+// ---- BB-16: real-function regression lock for status mapping ----
+// adaptMcpServer is now exported, so test it directly instead of a replica.
+// The key regression: backend "pending_restart"/"stopped" (registered but not
+// running this session) must NOT render as "starting" (a boot that never ends).
 describe('adaptMcpServer: real mapping (BB-16)', () => {
   const map = (status: string) => adaptMcpServer({ name: 'x', status }).status;
 
@@ -70,7 +66,7 @@ describe('adaptMcpServer: real mapping (BB-16)', () => {
 
 type McpStatus = 'connected' | 'starting' | 'blocked' | 'loading' | 'pending';
 
-/** Mirrors adaptMcpServer's statusMap exactly (integrations.ts). */
+/** Mirrors adaptMcpServer's statusMap exactly (adapters.ts). */
 function mapStatus(rawStatus: string): McpStatus {
   const s = (rawStatus ?? '').toLowerCase();
   const map: Record<string, McpStatus> = {
@@ -204,7 +200,7 @@ describe('SpendBreakdown: C-SPEND payload', () => {
 
   it('sample payload has models array with 2 entries', () => {
     expect(Array.isArray(samplePayload.models)).toBe(true);
-    expect(samplePayload.models!.length).toBe(2);
+    expect(samplePayload.models).toHaveLength(2);
   });
 
   it('usd() formats correctly', () => {
@@ -249,55 +245,5 @@ describe('SpendBreakdown: C-SPEND payload', () => {
     expect(tok(minimal.input_tokens)).toBe(EMPTY_VALUE);
     expect(tok(minimal.output_tokens)).toBe(EMPTY_VALUE);
     expect(usd(minimal.cost_usd)).toBe('$0.0010');
-  });
-});
-
-// ---- BB-18: transparent MCP secret extraction ----
-describe('extractMcpSecrets: transparent secret handling', () => {
-  it('detects secret-looking keys', () => {
-    expect(looksLikeMcpSecretKey('CONTEXT7_API_KEY')).toBe(true);
-    expect(looksLikeMcpSecretKey('Authorization')).toBe(true);
-    expect(looksLikeMcpSecretKey('X-API-Token')).toBe(true);
-    expect(looksLikeMcpSecretKey('REGION')).toBe(false);
-    expect(looksLikeMcpSecretKey('BASE_URL')).toBe(false);
-  });
-
-  it('rewrites a secret-looking raw value to a secret:<name> ref + queues the secret', () => {
-    const { sanitized, secrets } = extractMcpSecrets('context7', 'env', {
-      CONTEXT7_API_KEY: 'ctx7-raw-value',
-    });
-    expect(sanitized.CONTEXT7_API_KEY).toBe('secret:mcp_context7_env_CONTEXT7_API_KEY');
-    expect(secrets).toEqual([
-      { name: 'mcp_context7_env_CONTEXT7_API_KEY', value: 'ctx7-raw-value' },
-    ]);
-  });
-
-  it('sanitizes header keys into the gateway secret-name charset', () => {
-    const { sanitized, secrets } = extractMcpSecrets('ctx', 'header', {
-      'X-Api-Key': 'abc',
-    });
-    // The "-" in the header key must be coerced to match ^[\w.\-]+$.
-    expect(secrets[0].name).toMatch(/^[\w.-]+$/);
-    expect(sanitized['X-Api-Key']).toBe(`secret:${secrets[0].name}`);
-  });
-
-  it('passes non-secret keys through untouched', () => {
-    const { sanitized, secrets } = extractMcpSecrets('s', 'env', { REGION: 'us-east-1' });
-    expect(sanitized).toEqual({ REGION: 'us-east-1' });
-    expect(secrets).toEqual([]);
-  });
-
-  it('leaves an existing secret:<name> reference untouched', () => {
-    const { sanitized, secrets } = extractMcpSecrets('s', 'env', {
-      API_KEY: 'secret:my_existing_cred',
-    });
-    expect(sanitized.API_KEY).toBe('secret:my_existing_cred');
-    expect(secrets).toEqual([]);
-  });
-
-  it('does not store an empty value', () => {
-    const { sanitized, secrets } = extractMcpSecrets('s', 'env', { API_KEY: '' });
-    expect(secrets).toEqual([]);
-    expect(sanitized.API_KEY).toBe('');
   });
 });

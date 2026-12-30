@@ -28,6 +28,10 @@ const SAID = {
 };
 const SOURCES = '/memory/facts/profile%3Apref-1/sources';
 
+// The home route loads as its own chunk; under a full parallel test run that alone
+// can pass Testing Library's default one-second wait.
+const HOME_LOADED = { timeout: 5000 };
+
 let facts: (typeof PUNE & { redacted?: boolean })[];
 let sources: () => Promise<{ items: object[] }>;
 
@@ -97,7 +101,7 @@ describe('where a fact came from', () => {
   it('links to the conversation of the message', async () => {
     fireEvent.click(await openMemory());
     fireEvent.click(await screen.findByRole('link', { name: 'Open the conversation' }));
-    expect(await screen.findByText(/Viewing a past conversation/)).toBeVisible();
+    expect(await screen.findByText(/Viewing a past conversation/, {}, HOME_LOADED)).toBeVisible();
     expect(await screen.findByText(SAID.text)).toBeVisible();
   });
 
