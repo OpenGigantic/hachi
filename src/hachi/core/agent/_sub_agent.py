@@ -40,6 +40,7 @@ from hachi.core.agent._shortened_text import REPORT_ANSWER_CHARS, shorten
 from hachi.core.agent._turn_outcome import INCOMPLETE_RESULT_PREFIX, TurnOutcome
 from hachi.core.config import DEFAULT_MODEL, get_hachi_paths
 from hachi.core.llm import AnthropicClient, BaseLLMClient, Message
+from hachi.core.obs.instrumentation import observed_subagent
 from hachi.og_engine.parser import OGFile, parse_og_file
 
 if TYPE_CHECKING:
@@ -762,13 +763,15 @@ class SubAgentRuntime:
             max_tokens_per_turn=self._max_tokens_per_turn,
             max_wall_seconds=self._timeout_seconds,
         )
+        loop.usage_feature = "subagent"
 
         # Inject the task as the initial user message
         loop.add_user_message(self._task)
 
         # Execute with guards
         try:
-            result = self._run_loop(loop)
+            with observed_subagent(self._role, model=getattr(self._llm_client, "model", "")):
+                result = self._run_loop(loop)
             elapsed = time.monotonic() - start_time
             token_estimate = self._estimate_tokens_from_memory(memory)
 

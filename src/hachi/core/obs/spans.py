@@ -51,6 +51,18 @@ ATTR_HTTP_METHOD: str = "http.method"
 ATTR_HTTP_ROUTE: str = "http.route"
 ATTR_HTTP_STATUS: str = "http.status_code"
 
+# OTel GenAI Semantic Convention attribute keys
+ATTR_GEN_AI_OPERATION_NAME: str = "gen_ai.operation.name"
+ATTR_GEN_AI_SYSTEM: str = "gen_ai.system"
+ATTR_GEN_AI_REQUEST_MODEL: str = "gen_ai.request.model"
+ATTR_GEN_AI_RESPONSE_MODEL: str = "gen_ai.response.model"
+ATTR_GEN_AI_TOOL_NAME: str = "gen_ai.tool.name"
+ATTR_GEN_AI_AGENT_NAME: str = "gen_ai.agent.name"
+ATTR_GEN_AI_USAGE_INPUT_TOKENS: str = "gen_ai.usage.input_tokens"
+ATTR_GEN_AI_USAGE_OUTPUT_TOKENS: str = "gen_ai.usage.output_tokens"
+ATTR_GEN_AI_USAGE_CACHE_READ_TOKENS: str = "gen_ai.usage.cache_read.input_tokens"
+ATTR_GEN_AI_USAGE_CACHE_CREATION_TOKENS: str = "gen_ai.usage.cache_creation.input_tokens"
+
 # ---------------------------------------------------------------------------
 # PII allowlist: only these keys may appear as span / envelope attributes.
 # The sink and from_runtime_event filter all attributes through this set.
@@ -88,6 +100,17 @@ ALLOWED_SPAN_ATTRS: frozenset[str] = frozenset(
         "service.name",
         "code.filepath",
         "code.lineno",
+        # OTel GenAI semconv
+        ATTR_GEN_AI_OPERATION_NAME,
+        ATTR_GEN_AI_SYSTEM,
+        ATTR_GEN_AI_REQUEST_MODEL,
+        ATTR_GEN_AI_RESPONSE_MODEL,
+        ATTR_GEN_AI_TOOL_NAME,
+        ATTR_GEN_AI_AGENT_NAME,
+        ATTR_GEN_AI_USAGE_INPUT_TOKENS,
+        ATTR_GEN_AI_USAGE_OUTPUT_TOKENS,
+        ATTR_GEN_AI_USAGE_CACHE_READ_TOKENS,
+        ATTR_GEN_AI_USAGE_CACHE_CREATION_TOKENS,
         # Numeric token / cost fields (values are numbers, not text)
         "hachi.tokens.input",
         "hachi.tokens.output",

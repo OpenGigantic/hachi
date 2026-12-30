@@ -25,6 +25,7 @@ from hachi.core.agent import (
     take_time,
 )
 from hachi.core.llm import record_late_spend, stop_requested
+from hachi.core.obs.trace import attach_otel_context, copy_otel_context, detach_otel_context
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -97,25 +98,31 @@ class _Assignment:
         self._given_up = threading.Event()
         self._started_at: float | None = None
         self._given_up_after = 0.0
+        self._otel_ctx: object = None
         self.future: Future[str] = Future()
 
     def start(self, pool: ThreadPoolExecutor, delegate: TaskDelegate, limit: float) -> None:
         """Run the task on *pool*, in the context of the turn, so that a Stop reaches it."""
         terms = DelegationTerms(limit + _LAST_CALL_SECONDS, sys.maxsize, self._given_up)
+        self._otel_ctx = copy_otel_context()
         self.future = pool.submit(contextvars.copy_context().run, self._work, delegate, terms)
 
     def _work(self, delegate: TaskDelegate, terms: DelegationTerms) -> str:
         self._started_at = time.monotonic()
-        with delegate_on(terms):
-            if self._write_targets is None and self._model is None:
-                return delegate(self._role, self._task, self._context)
-            return delegate(
-                self._role,
-                self._task,
-                self._context,
-                write_targets=self._write_targets,
-                model=self._model,
-            )
+        otel_token = attach_otel_context(self._otel_ctx)
+        try:
+            with delegate_on(terms):
+                if self._write_targets is None and self._model is None:
+                    return delegate(self._role, self._task, self._context)
+                return delegate(
+                    self._role,
+                    self._task,
+                    self._context,
+                    write_targets=self._write_targets,
+                    model=self._model,
+                )
+        finally:
+            detach_otel_context(otel_token)
 
     def seconds(self) -> float:
         """Return how long the sub-agent has worked."""
