@@ -447,6 +447,7 @@ tests/unit/integrations/test_github_issue_listing.py,Tools & Integrations
 tests/unit/integrations/test_gmail_reply_recipient.py,Tools & Integrations
 tests/unit/integrations/test_google_client.py,Tools & Integrations
 tests/unit/integrations/test_google_drive_upload.py,Files & Workspace
+tests/unit/integrations/google/test_docs_read_tables.py,Tools & Integrations
 tests/unit/integrations/test_meet_monitor.py,Messaging & Channels
 tests/unit/integrations/test_oauth_token_store.py,Security & Trust
 tests/unit/integrations/test_rest_pinning.py,Security & Trust
