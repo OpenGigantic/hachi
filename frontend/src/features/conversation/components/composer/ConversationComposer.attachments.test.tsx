@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useStore.setState({ pendingAttachments: [] });
+  vi.restoreAllMocks();
 });
 
 describe('ConversationComposer: attachments', () => {
@@ -209,5 +210,26 @@ describe('ConversationComposer: attachments', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /remove/i }));
     expect(useStore.getState().pendingAttachments).toEqual([]);
+  });
+
+  it('lets go of the preview of an image once the message is sent (BB-1467)', async () => {
+    const kept = new Set<string>();
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:${kept.size + 1}`;
+      kept.add(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => void kept.delete(url));
+    files.uploadFile.mockResolvedValueOnce('sha-a').mockResolvedValueOnce('sha-b');
+    files.getFileMeta.mockResolvedValue(null);
+    const input = renderComposer();
+    const images = ['a.png', 'b.png'].map((name) => new File(['x'], name, { type: 'image/png' }));
+    await act(async () => choose(input, images));
+    expect(kept.size).toBe(2);
+
+    act(() => useStore.getState().startTask('Look at these'));
+
+    expect(chat.startTaskLive).toHaveBeenCalledOnce();
+    expect(kept.size).toBe(0);
   });
 });

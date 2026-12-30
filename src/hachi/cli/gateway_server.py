@@ -305,8 +305,10 @@ def _start_log_file() -> Path:
     return log_path
 
 
-def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None:
-    """Run typed gateway endpoints for web and TUI consumers."""
+def _run_gateway_http_server(
+    host: str, port: int, attach_runtime: bool, frontend_dist: Path | None
+) -> None:
+    """Run typed gateway endpoints for web and TUI consumers, and the web UI if there is one."""
     _mark_oauth_non_interactive()
 
     _start_log_file()
@@ -321,9 +323,7 @@ def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None
     try:
         with finish_first() as stop:
             server, base_url, runtime = _start_gateway_server(
-                host=host,
-                port=port,
-                attach_runtime=attach_runtime,
+                host, port, attach_runtime, frontend_dist=frontend_dist
             )
     except OSError as exc:
         console.print(f"[bold red]Failed to start gateway server:[/] {exc}")
@@ -331,7 +331,9 @@ def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None
 
     try:
         if not stop.is_requested:
-            _print_gateway_summary(base_url, attach_runtime=attach_runtime)
+            _print_gateway_summary(
+                base_url, attach_runtime=attach_runtime, web_ui=frontend_dist is not None
+            )
             _wait_until_interrupted()
     except KeyboardInterrupt:
         console.print("[dim]Stopping gateway server...[/dim]")
@@ -343,7 +345,7 @@ def _run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None
             server.stop()
 
 
-def _print_gateway_summary(base_url: str, *, attach_runtime: bool) -> None:
+def _print_gateway_summary(base_url: str, *, attach_runtime: bool, web_ui: bool) -> None:
     """Print where the gateway is running, and how to sign in."""
     runtime_lines = ""
     if attach_runtime:
@@ -366,7 +368,7 @@ def _print_gateway_summary(base_url: str, *, attach_runtime: bool) -> None:
     console.print(
         Panel(
             "[bold green]Gateway HTTP server is running.[/bold green]\n\n"
-            f"Base URL: [cyan]{base_url}[/cyan]\n"
+            f"{'Web UI' if web_ui else 'Base URL'}: [cyan]{base_url}[/cyan]\n"
             f"Readiness: [cyan]{base_url}/readiness[/cyan]\n"
             f"Create Session: [cyan]{base_url}/sessions[/cyan]\n"
             f"OpenAPI: [cyan]{base_url}/openapi.json[/cyan]\n"
@@ -385,8 +387,9 @@ def _start_gateway_server(
     port: int = 0,
     attach_runtime: bool = False,
     resume_session_id: str | None = None,
+    frontend_dist: Path | None = None,
 ) -> tuple[GatewayHTTPServer, str, _InProcessGatewayRuntime | None]:
-    """Start local gateway server and return ``(server, base_url, runtime_bridge)``.
+    """Start the API, and the web UI if given, and return ``(server, base_url, runtime_bridge)``.
 
     Startup guards:
     - ``HACHI_GATEWAY_NO_AUTH=1`` is rejected when binding a non-loopback host.
@@ -419,10 +422,7 @@ def _start_gateway_server(
 
     plane = _build_gateway_control_plane(runtime=runtime, support=support)
     server = GatewayHTTPServer(
-        plane,
-        host=host,
-        port=port,
-        auth_token=auth_token,
+        plane, host=host, port=port, auth_token=auth_token, frontend_dist=frontend_dist
     )
 
     try:
@@ -587,6 +587,7 @@ def _build_gateway_control_plane(
 
         cp.saved_sessions = SavedSessions(cp, runtime)
         runtime.open_for_task = cp.saved_sessions.open_for_task
+        runtime.wake_streams = cp.running_turns.note_event
         cp.set_owner_access(
             OwnerAccess(
                 writer=runtime.set_session_owner,

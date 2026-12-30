@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from hachi.core.config import ONLY_THE_USER_INSTALLS, install_command
+from hachi.core.config import ONLY_THE_USER_INSTALLS, how_to_add
 
 logger = logging.getLogger(__name__)
 
@@ -254,9 +254,9 @@ def make_generate_presentation(gate: Any | None = None) -> Any:
         try:
             import pptx  # noqa: F401
         except ImportError:
+            steps = how_to_add("presentations", "It takes `{command}` and a restart of Hachi")
             return (
-                "Presentations need python-pptx, which isn't installed. It takes "
-                f"`{install_command('presentations')}` and a restart of Hachi. "
+                f"Presentations need python-pptx, which isn't installed. {steps}. "
                 f"{ONLY_THE_USER_INSTALLS}"
             )
 

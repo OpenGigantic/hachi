@@ -474,7 +474,7 @@ hachi daemon start
 hachi daemon uninstall
 ```
 
-The daemon binds to `127.0.0.1:8787` by default.
+The daemon binds to `127.0.0.1:8787` by default, and serves the web UI there too.
 Use `--host`/`--port` to change it:
 
 ```bash

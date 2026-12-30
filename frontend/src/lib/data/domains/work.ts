@@ -15,8 +15,11 @@
 // ============================================================
 
 import { apiGet, apiSend, USE_MOCKS } from '../client';
+import { dedupe } from '../dedupe';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
+import { runSchedule } from './scheduleRun';
+import { findRetry } from './workRetry';
 import type { Run, FailedTask, FinishedTask, Routine, RoutineRun } from '../types';
 import { EMPTY_VALUE } from '../../ui/format';
 
@@ -137,7 +140,7 @@ function adaptJob(raw: GatewayJob): Run {
   };
 }
 
-function adaptJobFailure(raw: GatewayJobFailure): FailedTask {
+function adaptJobFailure(raw: GatewayJobFailure, schedules: GatewaySchedule[]): FailedTask {
   const numId = _idCounter(raw.job_id);
   const when = raw.timestamp
     ? new Date(raw.timestamp).toLocaleTimeString('en-GB', {
@@ -154,6 +157,7 @@ function adaptJobFailure(raw: GatewayJobFailure): FailedTask {
     cost: 0,
     error: raw.error ?? 'Unknown error',
     owner: raw.kind ?? undefined,
+    ...findRetry(raw, schedules),
   };
 }
 
@@ -283,6 +287,7 @@ function adaptDurableRun(raw: GatewayRunStateView): Run | null {
     owner: raw.wait_kind ?? 'runtime',
     when,
     problem: raw.detail || undefined,
+    sessionId: raw.session_id,
   };
 }
 
@@ -345,12 +350,43 @@ function adaptDurableFinished(raw: GatewayRunStateView): FinishedTask | null {
 // shown, so on failure we clear the slice instead of leaving them in place.
 let _hasEverSucceeded = false;
 
-export async function loadWork(): Promise<void> {
+// Changes that the lists show before the gateway has answered them.
+let _changesStarted = 0;
+let _changesRunning = 0;
+
+/**
+ * Send a change that the lists already show, and then load them again.
+ *
+ * An answer to a load that overlaps the change can be from before it, so it isn't shown (BB-1484).
+ */
+async function sendShownChange(
+  method: 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<void> {
+  _changesStarted += 1;
+  _changesRunning += 1;
+  try {
+    await apiSend<unknown>(method, path, body);
+  } finally {
+    _changesRunning -= 1;
+    void loadWork();
+  }
+}
+
+/** Load the lists of the Work page. After a change, this waits for a load from before it. */
+export function loadWork(): Promise<void> {
+  return dedupe('work', _loadWorkImpl);
+}
+
+async function _loadWorkImpl(): Promise<void> {
   if (USE_MOCKS) {
     // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
     useStore.getState().setLoaded('work');
     return;
   }
+  const changesBefore = _changesStarted;
+  const isOverlapped = _changesRunning > 0;
   try {
     const [rawJobs, rawFailed, rawSchedules, rawRuns] = await Promise.all([
       apiGet<GatewayJob[]>('/jobs/active'),
@@ -358,9 +394,11 @@ export async function loadWork(): Promise<void> {
       apiGet<GatewaySchedulesResponse>('/schedules'),
       apiGet<GatewayRunsResponse>('/runs', { limit: 100 }),
     ]);
+    if (isOverlapped || changesBefore !== _changesStarted) return;
 
-    const failed: FailedTask[] = (rawFailed ?? []).map(adaptJobFailure);
-    const routines: Routine[] = (rawSchedules?.schedules ?? []).map(adaptSchedule);
+    const schedules = rawSchedules?.schedules ?? [];
+    const failed: FailedTask[] = (rawFailed ?? []).map((job) => adaptJobFailure(job, schedules));
+    const routines: Routine[] = schedules.map(adaptSchedule);
 
     const durableRuns = (rawRuns?.runs ?? [])
       .map(adaptDurableRun)
@@ -424,7 +462,7 @@ export async function pauseRoutineLive(numericId: number): Promise<void> {
   const enabled = routine ? !routine.paused : true;
 
   try {
-    await apiSend<unknown>('PUT', `/schedules/${scheduleId}/enabled`, { enabled });
+    await sendShownChange('PUT', `/schedules/${scheduleId}/enabled`, { enabled });
   } catch {
     // Revert the optimistic update on failure.
     // Network errors surface the reconnecting banner via client.ts callback.
@@ -456,7 +494,7 @@ export async function deleteRoutineLive(numericId: number): Promise<void> {
   if (!scheduleId) return; // fixture: optimistic removal was enough
 
   try {
-    await apiSend<unknown>('DELETE', `/schedules/${scheduleId}`);
+    await sendShownChange('DELETE', `/schedules/${scheduleId}`);
   } catch {
     // Revert on failure.
     // Network errors surface the reconnecting banner via client.ts callback.
@@ -525,34 +563,21 @@ export async function cancelDurableRunLive(numericId: number): Promise<boolean> 
 }
 
 /**
- * Force-trigger a routine (schedule) immediately via
- * POST /schedules/{id}/run-now.
+ * Ask the gateway to run a routine now, and say whether it does.
  *
- * Applies the store's optimistic action (closes the detail panel + toast)
- * first, exactly like pauseRoutineLive/deleteRoutineLive. When the numeric id
- * doesn't map to a real gateway schedule (mock fixture, or live mode before
- * loadWork() ever populated the map), the optimistic action alone is the
- * whole behavior, the same fallback shape as pauseRoutineLive.
- *
- * Returns true when the gateway confirmed dispatch (`{ok: true}`), false
- * otherwise (fixture id, gateway unavailable, or the gateway rejected it,
- * e.g. no active session). Callers use the return value to show a live vs.
- * generic toast.
+ * Returns true when the gateway started it. Otherwise the reason is shown, and the routine's
+ * details stay open.
  */
 export async function runRoutineNowLive(numericId: number): Promise<boolean> {
-  useStore.getState().runRoutineNow(numericId);
-  if (USE_MOCKS) return false;
-
-  const scheduleId = _scheduleIdMap.get(numericId);
-  if (!scheduleId) return false; // fixture or unknown id: optimistic update was enough
-
-  try {
-    const result = await apiSend<{ ok: boolean; schedule_id?: string }>(
-      'POST',
-      `/schedules/${encodeURIComponent(scheduleId)}/run-now`,
-    );
-    return Boolean(result?.ok);
-  } catch {
-    return false;
+  const store = useStore.getState();
+  if (!USE_MOCKS) {
+    const scheduleId = _scheduleIdMap.get(numericId);
+    const problem = scheduleId ? await runSchedule(scheduleId) : 'Hachi has no such routine.';
+    if (problem !== null) {
+      store.showToast(`Could not run it now. ${problem}`, 'blocked');
+      return false;
+    }
   }
+  store.runRoutineNow(numericId);
+  return !USE_MOCKS;
 }

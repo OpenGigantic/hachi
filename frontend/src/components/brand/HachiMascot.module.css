@@ -45,8 +45,13 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* A few breaths after each change of state. One without an end draws every frame. */
   .mascot[data-motion] .sprite {
-    animation: breathe 4s ease-in-out infinite;
+    animation: breathe 4s ease-in-out 4;
+  }
+
+  .mascot[data-paused] .sprite {
+    animation-play-state: paused;
   }
 
   .mascot[data-motion="working"] .sprite {
@@ -61,10 +66,10 @@
     animation-duration: 5.4s;
   }
 
-  .mascot[data-motion="on-watch"] .eyes {
+  .mascot[data-blink] .eyes {
     transform-box: fill-box;
     transform-origin: center bottom;
-    animation: blink 4.6s steps(1) infinite;
+    transform: scaleY(0.33);
   }
 
   .mascot[data-motion="resting"] .sleep {
@@ -75,15 +80,6 @@
 @keyframes breathe {
   50% {
     transform: translateY(calc(var(--space-1) / -4));
-  }
-}
-
-@keyframes blink {
-  94% {
-    transform: scaleY(0.33);
-  }
-  97% {
-    transform: none;
   }
 }
 

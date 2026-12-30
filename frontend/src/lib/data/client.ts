@@ -25,6 +25,8 @@
 // always behave as mock regardless of this flag; see DATA_GAPS below.
 // ============================================================
 
+import { noteChange } from './dedupe';
+
 const env = import.meta.env as Record<string, string | undefined>;
 
 /** Base path/origin for every gateway call. Defaults to the proxied `/api`. */
@@ -260,6 +262,14 @@ interface RequestOptions {
 }
 
 async function request<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
+  try {
+    return await send<T>(method, path, opts);
+  } finally {
+    if (method !== 'GET') noteChange();
+  }
+}
+
+async function send<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
   const headers = authHeaders(
     opts?.body !== undefined ? { 'Content-Type': 'application/json' } : opts?.headers,
   );
@@ -312,6 +322,16 @@ export function apiSend<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   return request<T>(method, path, { body, signal });
+}
+
+/**
+ * Fetch the scripts of this page anew.
+ *
+ * WebKit remembers that a script failed to load, also after a reload, until this is done.
+ */
+export async function refetchScripts(): Promise<void> {
+  const scripts = document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]');
+  await Promise.allSettled(Array.from(scripts, ({ href }) => fetch(href, { cache: 'reload' })));
 }
 
 /** Ask the gateway whether it is there, and return the answer. It also sets the reconnecting flag. */

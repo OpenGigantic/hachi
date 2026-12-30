@@ -104,6 +104,23 @@ def test_real_assets_are_still_served(client) -> None:
     assert "console.log" in resp.text
 
 
+@pytest.mark.parametrize("accept", ["*/*", "text/html,*/*;q=0.8"])
+@pytest.mark.parametrize("name", ["work-0ld.js", "work-0ld.css"])
+def test_a_missing_asset_is_not_the_web_ui(client, name: str, accept: str) -> None:
+    """BB-1482: a page of an older version got index.html as a script."""
+    resp = client.get(f"/assets/{name}", headers={"Accept": accept})
+    assert resp.status_code == 404
+    assert not _is_spa(resp)
+
+
+@pytest.mark.parametrize("page", ["/", "/work", "/no/such/page"])
+def test_a_browser_asks_again_for_the_entry_document(client, page: str) -> None:
+    """BB-1482: a kept index.html names scripts that an update removed."""
+    resp = client.get(page)
+    assert _is_spa(resp)
+    assert resp.headers["cache-control"] == "no-cache"
+
+
 def test_unknown_api_prefix_does_not_get_html(client) -> None:
     """An API path that does not exist stays a 404, not a confusing HTML body."""
     resp = client.get("/api/definitely-not-a-route")

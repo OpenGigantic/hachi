@@ -14,6 +14,7 @@
 import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { invalidate } from '../cache';
+import { dedupe } from '../dedupe';
 import { useStore } from '../../store/store';
 import type { MemGroup, BlockedItem, ProposedChange, RecallHit } from '../types';
 
@@ -104,43 +105,37 @@ function adaptRecallHit(raw: GatewayRecallHit): RecallHit {
 // In live mode: until the first successful fetch, seeded fixtures must NOT be
 // shown, so on failure we clear the slices instead of leaving them in place.
 let _hasEverSucceeded = false;
-// In-flight guard: concurrent calls coalesce into the running promise so
-// bootstrapLiveData + the on-navigate useEffect don't double-fetch on mount.
-// Resets to null on completion so subsequent navigations get a fresh fetch.
-let _inFlight: Promise<void> | null = null;
 
 /** Load memory groups, blocked items, and proposed change from the gateway. */
-export async function loadMemory(): Promise<void> {
+export function loadMemory(): Promise<void> {
+  return dedupe('memory', _loadMemoryImpl);
+}
+
+async function _loadMemoryImpl(): Promise<void> {
   if (USE_MOCKS) {
     // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
     useStore.getState().setLoaded('memory');
     return;
   }
-  if (_inFlight) return _inFlight;
-  _inFlight = (async () => {
-    try {
-      const raw = await apiGet<GatewayMemory>('/memory');
-      useStore.getState().hydrate({
-        memGroups: (raw.groups ?? []).map(adaptMemGroup),
-        blocked: (raw.blocked ?? []).map(adaptBlockedItem),
-        proposed: adaptProposed(raw.proposed),
-      });
-      _hasEverSucceeded = true;
-    } catch {
-      if (!_hasEverSucceeded) {
-        // First-load failure: clear seeded fixtures so we never present
-        // fabricated memory as if it were real gateway data.
-        useStore.getState().hydrate({ memGroups: [], blocked: [], proposed: null });
-      }
-      // Reconnecting flag is now managed centrally by client.ts via the
-      // registered callback, so no per-domain setReconnecting calls needed here.
-    } finally {
-      useStore.getState().setLoaded('memory');
+  try {
+    const raw = await apiGet<GatewayMemory>('/memory');
+    useStore.getState().hydrate({
+      memGroups: (raw.groups ?? []).map(adaptMemGroup),
+      blocked: (raw.blocked ?? []).map(adaptBlockedItem),
+      proposed: adaptProposed(raw.proposed),
+    });
+    _hasEverSucceeded = true;
+  } catch {
+    if (!_hasEverSucceeded) {
+      // First-load failure: clear seeded fixtures so we never present
+      // fabricated memory as if it were real gateway data.
+      useStore.getState().hydrate({ memGroups: [], blocked: [], proposed: null });
     }
-  })().finally(() => {
-    _inFlight = null;
-  });
-  return _inFlight;
+    // Reconnecting flag is now managed centrally by client.ts via the
+    // registered callback, so no per-domain setReconnecting calls needed here.
+  } finally {
+    useStore.getState().setLoaded('memory');
+  }
 }
 
 /**

@@ -34,6 +34,37 @@ describe('Conversation: the activity card lines up with the header', () => {
   });
 });
 
+describe('Toasts: over a chat they stay clear of the message bar', () => {
+  const css = stylesheet('../src/components/overlays/ToastHost.module.css');
+
+  it('moves them to the top while the document has the mark of the chat', () => {
+    expect(ruleBody(css, 'host')).toMatch(/bottom\s*:\s*calc/);
+    const overChat = selectorBody(css, 'html[data-chat] .host');
+    expect(overChat).toMatch(/top\s*:\s*calc/);
+    expect(overChat).toMatch(/bottom\s*:\s*auto/);
+    expect(selectorBody(phoneBlock(css), 'html[data-chat] .host')).toMatch(/top\s*:\s*calc/);
+  });
+
+  it('asks nothing about the inside of the page, which is slow in a long chat', () => {
+    expect(css).not.toContain(':has(');
+  });
+});
+
+describe('Mascot: it rests after a few breaths', () => {
+  // An animation without an end draws each frame, on every page, for as long as Hachi is open.
+  const css = stylesheet('../src/components/brand/HachiMascot.module.css');
+
+  it('breathes a set number of times, and stops while the window is not in use', () => {
+    expect(selectorBody(css, '.mascot[data-motion] .sprite')).toMatch(
+      /animation\s*:\s*breathe \d+s ease-in-out \d+\s*;/,
+    );
+    expect(selectorBody(css, '.mascot[data-paused] .sprite')).toMatch(
+      /animation-play-state\s*:\s*paused/,
+    );
+    expect(css).not.toMatch(/blink[^;]*infinite/);
+  });
+});
+
 describe('Phone: the top bar and the activity sheet line up', () => {
   const bar = selectorBody(phoneBlock(stylesheet('../src/styles/responsive.css')), '.hachi-topbar');
   const button = ruleBody(stylesheet('../src/components/ui/RoundIconButton.module.css'), 'button');
@@ -285,4 +316,12 @@ describe('Authoring: a long code line scrolls instead of being clipped (BB-281)'
     expect(view).toMatch(/overflow\s*:\s*auto\s*;/);
     expect(view).toMatch(/display\s*:\s*grid\s*;/);
   });
+});
+
+it('Jarvis setup: only the step scrolls, so its buttons stay in view (BB-1493)', () => {
+  const css = stylesheet('../src/features/jarvis/components/JarvisSetupLayout.module.css');
+  expect(ruleBody(css, 'layout')).toMatch(
+    /grid-template-rows\s*:\s*auto auto minmax\(0, 1fr\) auto/,
+  );
+  expect(ruleBody(css, 'body')).toMatch(/overflow\s*:\s*hidden auto/);
 });

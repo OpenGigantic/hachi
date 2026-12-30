@@ -31,7 +31,12 @@ def test_gateway_command_starts_and_stops_server(monkeypatch) -> None:
 
     class FakeServer:
         def __init__(
-            self, _control_plane, host: str, port: int, auth_token: str | None = None
+            self,
+            _control_plane,
+            host: str,
+            port: int,
+            auth_token: str | None = None,
+            frontend_dist: Path | None = None,
         ) -> None:
             server_state["host"] = host
             server_state["port"] = port
@@ -122,7 +127,12 @@ def test_gateway_command_keeps_an_oauth_flag_the_user_set(monkeypatch) -> None:
 def test_gateway_command_returns_error_when_server_fails(monkeypatch) -> None:
     class FailingServer:
         def __init__(
-            self, _control_plane, host: str, port: int, auth_token: str | None = None
+            self,
+            _control_plane,
+            host: str,
+            port: int,
+            auth_token: str | None = None,
+            frontend_dist: Path | None = None,
         ) -> None:
             self._host = host
             self._port = port
@@ -164,7 +174,12 @@ def test_gateway_command_reads_auth_token_from_file(monkeypatch, tmp_path: Path)
 
     class FakeServer:
         def __init__(
-            self, _control_plane, host: str, port: int, auth_token: str | None = None
+            self,
+            _control_plane,
+            host: str,
+            port: int,
+            auth_token: str | None = None,
+            frontend_dist: Path | None = None,
         ) -> None:
             server_state["host"] = host
             server_state["port"] = port
@@ -196,7 +211,9 @@ def test_gateway_command_reads_auth_token_from_file(monkeypatch, tmp_path: Path)
 def test_gateway_command_passes_runtime_flag(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def _fake_run_gateway_http_server(host: str, port: int, attach_runtime: bool) -> None:
+    def _fake_run_gateway_http_server(
+        host: str, port: int, attach_runtime: bool, frontend_dist: Path | None
+    ) -> None:
         captured["host"] = host
         captured["port"] = port
         captured["attach_runtime"] = attach_runtime
@@ -211,6 +228,30 @@ def test_gateway_command_passes_runtime_flag(monkeypatch) -> None:
     assert captured["host"] == "127.0.0.1"
     assert captured["port"] == 8999
     assert captured["attach_runtime"] is False
+
+
+def test_gateway_command_says_when_there_is_no_web_ui_to_serve(monkeypatch) -> None:
+    _gateway_fakes(monkeypatch)
+    monkeypatch.setattr("hachi.cli.commands.gateway.find_frontend_dist", lambda: None)
+
+    result = runner.invoke(app, ["gateway", "--web-ui", "--port", "9000"])
+
+    assert result.exit_code == 0
+    assert "no web UI found" in result.stdout
+    assert "Gateway HTTP server is running." in result.stdout
+    assert "Web UI:" not in result.stdout
+
+
+def test_gateway_command_prints_where_the_web_ui_is(monkeypatch) -> None:
+    _gateway_fakes(monkeypatch)
+    monkeypatch.setattr(
+        "hachi.cli.commands.gateway.find_frontend_dist", lambda: Path("/checkout/frontend/dist")
+    )
+
+    result = runner.invoke(app, ["gateway", "--web-ui", "--port", "9000"])
+
+    assert result.exit_code == 0
+    assert "Web UI: http://127.0.0.1:9001" in result.stdout
 
 
 class _ServeFakes:

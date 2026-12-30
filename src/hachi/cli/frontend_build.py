@@ -1,4 +1,4 @@
-"""Finding the built web UI that ``hachi serve`` mounts and the guided setup offers."""
+"""Finding the built web UI that the gateway commands mount and the guided setup offers."""
 
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ def _checkout_root() -> Path:
 def find_frontend_dist() -> Path | None:
     """Return the built web UI this Hachi can serve, or None when it has none.
 
-    ``hachi serve`` and the guided setup both ask this question, so they agree on
-    whether a browser would land on a working page.
+    ``hachi serve``, ``hachi gateway --web-ui``, and the guided setup ask this question,
+    so they agree on whether a browser would land on a working page.
 
     Returns:
         The directory whose ``index.html`` the gateway mounts, or None.
