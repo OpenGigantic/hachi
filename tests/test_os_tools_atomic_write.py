@@ -9,13 +9,21 @@ for a file with several names, written in place and put back on failure.
 from __future__ import annotations
 
 import contextlib
-import resource
 import signal
 import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
+
+from hachi.core.storage._atomic_io import DamagedFileError
 from hachi.tools.os_tools import _make_edit_file, _raw_write_file
+
+if sys.platform == "win32":
+    pytest.skip("RLIMIT_FSIZE is not available on Windows", allow_module_level=True)
+
+import resource
 
 OLD_TEXT = "".join(f"old line {index}\n" for index in range(1000))  # ~12,000 bytes
 MARKER = "old line 999"
@@ -75,6 +83,25 @@ def test_a_hard_linked_file_keeps_both_names_on_a_failed_write(tmp_path: Path) -
     assert answer.startswith("Error writing file:")
     assert target.read_text(encoding="utf-8") == OLD_TEXT
     assert other_name.read_text(encoding="utf-8") == OLD_TEXT
+
+
+def test_edit_file_reports_text_it_could_not_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "notes.txt"
+    target.write_text(OLD_TEXT, encoding="utf-8")
+    edit_file = _make_edit_file(None, None)
+
+    def damaged(path: Path, data: bytes, *, mode: int | None = None) -> None:
+        raise DamagedFileError("disk full, and the old text could not be put back")
+
+    monkeypatch.setattr("hachi.tools.os_tools.atomic_write_document", damaged)
+
+    answer = edit_file(str(target), MARKER, "new line\n")
+
+    assert answer.startswith("Error editing file:")
+    assert "old text could not be put back" in answer
+    assert target.read_text(encoding="utf-8") == OLD_TEXT
 
 
 def test_a_write_that_succeeds_keeps_the_file_mode_and_its_other_name(tmp_path: Path) -> None:
