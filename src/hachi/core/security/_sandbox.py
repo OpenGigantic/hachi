@@ -35,6 +35,16 @@ from pathlib import Path
 from hachi.core.config import read_env
 from hachi.core.security._process_containment import run_contained
 
+_MAX_SANDBOX_OUTPUT_CHARS = 65_536
+
+
+def _cap_output(text: str, limit: int = _MAX_SANDBOX_OUTPUT_CHARS) -> str:
+    """Truncate runaway sandbox output to *limit* characters with a marker."""
+    if len(text) <= limit:
+        return text
+    omitted = len(text) - limit
+    return f"{text[:limit]}\n... [truncated {omitted} chars]"
+
 
 @dataclass
 class SandboxResult:
@@ -442,8 +452,8 @@ class ContainerSandboxExecutor(SandboxBackend):
                 )
                 duration = time.time() - start_time
                 return SandboxResult(
-                    stdout=process.stdout,
-                    stderr=process.stderr,
+                    stdout=_cap_output(process.stdout),
+                    stderr=_cap_output(process.stderr),
                     exit_code=process.returncode,
                     duration_sec=duration,
                     execution_dir=execution_dir_str,

@@ -151,21 +151,25 @@ class _SearchMixin(_EngineBase):
                 result.update(self._token_index[tok])
         return result
 
-    def search(self, query: str) -> list[dict[str, str]]:
+    def search(self, query: str, *, top_k: int | None = None) -> list[dict[str, str]]:
         """Search the skill index by keyword matching against a natural language query.
 
-        Returns a lightweight list of matching node summaries (name + role + keywords)
-        so the agent can decide which skill to load in full.
+        Returns a lightweight list of matching node summaries (name + qualified_id + role
+        + keywords) so the agent can decide which skill to load in full.
 
         Args:
             query: A natural language query or keyword string from the agent.
+            top_k: Optional maximum number of matches to return. ``None`` returns all
+                matches; ``<= 0`` returns an empty list.
 
         Returns:
-            A list of dicts with 'name', 'role', 'keywords', and 'source_file' for each match,
-            ranked by BM25 relevance score descending, then by ``::traverse`` priority,
-            then by qualified id.
+            A list of dicts with ``name``, ``qualified_id``, ``role``, ``keywords``, and
+            ``source_file`` for each match, ranked by BM25 relevance score descending,
+            then by ``::traverse`` priority, then by qualified id.
         """
         self._pass1_count += 1
+        if top_k is not None and top_k <= 0:
+            return []
         query_tokens = _tokenize(query)
         if not query_tokens or not self._doc_len:
             return []
@@ -182,14 +186,19 @@ class _SearchMixin(_EngineBase):
             priority = (self._nodes[qid].traverse or {}).get("priority", "normal")
             return (-scores[qid], _PRIORITY_ORDER.get(priority, 1), qid)
 
+        ranked_qids = sorted(scores, key=_sort_key)
+        if top_k is not None:
+            ranked_qids = ranked_qids[:top_k]
+
         return [
             {
                 "name": qid if len(self._bare_name_index.get(node.name, [])) > 1 else node.name,
+                "qualified_id": qid,
                 "role": node.role,
                 "keywords": ", ".join(node.keywords),
                 "source_file": node.source_file,
             }
-            for qid in sorted(scores, key=_sort_key)
+            for qid in ranked_qids
             if (node := self._nodes.get(qid)) is not None
         ]
 
