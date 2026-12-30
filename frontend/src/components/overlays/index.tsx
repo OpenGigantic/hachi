@@ -9,7 +9,7 @@ import { CommandPalette } from './CommandPalette';
 import { KennelConsent } from './KennelConsent';
 import { SetupWizard } from './SetupWizard';
 import { ToastHost } from './ToastHost';
-import { SummonJarvisModal } from '../../features/jarvis/components/SummonJarvisModal';
+import { JarvisComingSoon } from '../../features/jarvis/components/JarvisComingSoon';
 
 // Re-export individual overlays for consumers who import them directly.
 export { CommandPalette } from './CommandPalette';
@@ -31,7 +31,7 @@ export function GlobalOverlays() {
       <CommandPalette />
       <SetupWizard />
       <KennelConsent />
-      <SummonJarvisModal />
+      <JarvisComingSoon />
       <ToastHost />
     </>
   );

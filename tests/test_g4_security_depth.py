@@ -94,15 +94,11 @@ class TestMemoryRecallRedaction:
 
         assert results[0]["fact"] == safe_text
 
-    def test_no_session_returns_empty_list(self) -> None:
-        """When there is no active agent, recall returns an empty list."""
-        import threading
-
+    def test_no_session_returns_empty_list(self, isolated_hachi_home: Path) -> None:
+        """When there is no active agent and no fact, recall returns an empty list."""
         from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
 
-        runtime = _InProcessGatewayRuntime.__new__(_InProcessGatewayRuntime)
-        runtime._agents_lock = threading.Lock()
-        runtime._agents = {}
+        runtime = _InProcessGatewayRuntime()
 
         results = runtime.get_memory_recall("anything", top_k=5)
         assert results == []

@@ -40,6 +40,8 @@ class TestSseEndpointDiscovery:
         release_stream = threading.Event()
 
         class _FakeStream:
+            status_code = 200
+
             def __enter__(self) -> _FakeStream:
                 return self
 

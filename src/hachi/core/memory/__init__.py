@@ -9,7 +9,6 @@ picks the backend that implements it.
 """
 
 from hachi.core.memory._backends import (
-    SEMANTIC_MEMORY_INSTALL,
     describe_backend,
     effective_backend,
     open_memory,
@@ -95,7 +94,6 @@ __all__ = [
     "PROFILE_CATEGORIES",
     "PROFILE_LIMIT",
     "RECORDS_FILE",
-    "SEMANTIC_MEMORY_INSTALL",
     "ConversationMemory",
     "Delegation",
     "EmbeddingError",

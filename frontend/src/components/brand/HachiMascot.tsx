@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
+import { useWindowInUse } from '../../lib/hooks/useWindowInUse';
 import { LoyalLoop } from '../ui/LoyalLoop';
 import styles from './HachiMascot.module.css';
+import { useBlink } from './useBlink';
 
 export type MascotState = 'on-watch' | 'working' | 'done' | 'blocked' | 'resting';
 
@@ -143,7 +145,11 @@ function Lying() {
   );
 }
 
-/** The surrounding status or welcome text describes the dog. */
+/**
+ * The pixel dog. It breathes a few times when its state changes, and then only blinks.
+ *
+ * The surrounding status or welcome text describes the dog.
+ */
 export function HachiMascot({
   state,
   pose = 'face',
@@ -154,10 +160,15 @@ export function HachiMascot({
 }: HachiMascotProps) {
   const unit = (Math.max(1, Math.min(16, scale)) * 2) / 3;
   const { x, width, height } = FRAMES[pose];
+  const isInUse = useWindowInUse();
+  const hasOpenEyes = state === 'on-watch' || state === 'working';
+  const isBlinking = useBlink(isInUse && hasOpenEyes && !reduceMotion);
   return (
     <span
       className={styles.mascot}
       data-motion={reduceMotion ? undefined : state}
+      data-paused={isInUse ? undefined : true}
+      data-blink={isBlinking || undefined}
       style={style}
       aria-hidden="true"
     >
@@ -170,6 +181,8 @@ export function HachiMascot({
         </span>
       )}
       <svg
+        // A new element, because an animation that has ended starts again only on one.
+        key={state}
         className={styles.sprite}
         viewBox={`${x} 0 ${width} ${height}`}
         width={width * unit}
