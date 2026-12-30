@@ -1,4 +1,4 @@
-"""BB-1463: everything written to Notion arrives, however long it is and wherever it goes."""
+"""BB-1506: everything written to Notion arrives, however long it is and wherever it goes."""
 
 from __future__ import annotations
 
