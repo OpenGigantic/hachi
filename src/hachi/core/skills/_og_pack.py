@@ -15,10 +15,13 @@ import hashlib
 import re
 import shutil
 import tarfile
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any
+
+import tomlkit
 
 from hachi.core.security import safe_extract
 
@@ -301,16 +304,16 @@ def _pack_install_path(skills_dir: Path, pack_id: str) -> Path:
 
 
 def _write_installed_meta(pack_dir: Path, manifest: OgPackManifest, source: str) -> None:
-    """Persist install metadata alongside the pack's .og files."""
-    lines = [
-        f'id = "{manifest.id}"',
-        f'semver = "{manifest.semver}"',
-        f'source = "{source}"',
-        f'description = "{manifest.description}"',
-        f'author = "{manifest.author}"',
-        f"scopes = [{', '.join(repr(s.id) for s in manifest.scopes)}]",
-    ]
-    (pack_dir / _INSTALLED_META_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    """Persist install metadata with tomlkit alongside the pack's .og files (BB-1503)."""
+    doc = tomlkit.document()
+    doc["id"] = manifest.id
+    doc["semver"] = manifest.semver
+    doc["source"] = source
+    doc["description"] = manifest.description
+    doc["author"] = manifest.author
+    doc["scopes"] = [s.id for s in manifest.scopes]
+    doc["fs_paths"] = list(manifest.fs_paths)
+    (pack_dir / _INSTALLED_META_FILE).write_text(tomlkit.dumps(doc), encoding="utf-8")
 
 
 def _read_installed_meta(pack_dir: Path) -> dict[str, str]:
@@ -414,30 +417,39 @@ def install_ogpack_from_dir(
             print(diff)
 
     pack_dir = _pack_install_path(skills_dir, manifest.id)
-    pack_dir.mkdir(parents=True, exist_ok=True)
     source_root = source_dir.resolve()
-    pack_root = pack_dir.resolve()
+    packs_root = pack_dir.parent
 
+    # Stage and verify checksums before committing to pack_dir so failed integrity
+    # checks never leave unverified .og files installed (BB-1503).
     installed: list[str] = []
-    for og_file in source_dir.rglob("*.og"):
-        if og_file.is_symlink() or not og_file.resolve().is_relative_to(source_root):
-            raise ValueError(f"Unsafe .og source outside pack directory: {og_file}")
-        rel = og_file.relative_to(source_dir)
-        dst = pack_dir / rel
-        if not dst.resolve().is_relative_to(pack_root):
-            raise ValueError(f"Unsafe destination outside pack directory: {rel}")
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(og_file, dst)
-        installed.append(str(rel))
+    with tempfile.TemporaryDirectory(dir=packs_root, prefix=".staging-") as staging_tmp:
+        stage_dir = Path(staging_tmp) / manifest.id
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        stage_root = stage_dir.resolve()
 
-    toml_dst = pack_dir / _PACK_META_FILE
-    shutil.copy2(toml_path, toml_dst)
+        for og_file in source_dir.rglob("*.og"):
+            if og_file.is_symlink() or not og_file.resolve().is_relative_to(source_root):
+                raise ValueError(f"Unsafe .og source outside pack directory: {og_file}")
+            rel = og_file.relative_to(source_dir)
+            dst = stage_dir / rel
+            if not dst.resolve().is_relative_to(stage_root):
+                raise ValueError(f"Unsafe destination outside pack directory: {rel}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(og_file, dst)
+            installed.append(str(rel))
 
-    failures = verify_pack_checksums(pack_dir, manifest)
-    if failures:
-        raise ValueError(f"Pack integrity check failed: {failures}")
+        shutil.copy2(toml_path, stage_dir / _PACK_META_FILE)
 
-    _write_installed_meta(pack_dir, manifest, source)
+        failures = verify_pack_checksums(stage_dir, manifest)
+        if failures:
+            raise ValueError(f"Pack integrity check failed: {failures}")
+
+        _write_installed_meta(stage_dir, manifest, source)
+        if pack_dir.exists():
+            shutil.rmtree(pack_dir)
+        shutil.move(str(stage_dir), str(pack_dir))
+
     return manifest, installed
 
 
@@ -453,8 +465,6 @@ def install_ogpack_from_archive(
 
     Extracts to a temp dir, then delegates to :func:`install_ogpack_from_dir`.
     """
-    import tempfile
-
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         with tarfile.open(archive_path, "r:*") as tf:
