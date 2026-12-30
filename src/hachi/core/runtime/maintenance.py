@@ -7,6 +7,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from hachi.core.memory import MemoryGardener
 from hachi.core.runtime.forgetting import Stores, forget_conversations_before, open_stores
 from hachi.core.storage import (
     MaintenancePolicy,
@@ -39,6 +40,18 @@ def prune_old_sessions(stores: Stores, *, older_than_days: int) -> int:
     if older_than_days <= 0:
         return 0
     return forget_conversations_before(stores, _cutoff_iso(older_than_days))
+
+
+def _run_memory_gardener(paths: HachiPaths) -> tuple[int, int]:
+    """Run MemoryGardener when ``memory_dir`` exists and return (auto_applied, pending)."""
+    if not paths.memory_dir.exists():
+        return 0, 0
+    try:
+        result = MemoryGardener(paths.memory_dir).run()
+        return len(result.auto_applied), len(result.pending_review)
+    except (OSError, ValueError) as exc:
+        logger.warning("Storage maintenance skipped memory gardener: %s", exc)
+        return 0, 0
 
 
 def run_storage_maintenance(
@@ -88,6 +101,8 @@ def run_storage_maintenance(
             except sqlite3.Error as exc:
                 logger.warning("Storage maintenance skipped %s: %s", db_path.name, exc)
 
+    gardener_auto, gardener_pending = _run_memory_gardener(paths)
+
     return MaintenanceReport(
         sessions_pruned=sessions_pruned,
         runs_pruned=runs_pruned,
@@ -96,4 +111,6 @@ def run_storage_maintenance(
         orphan_blobs_removed=orphans_removed,
         databases_compacted=tuple(compacted),
         bytes_reclaimed=reclaimed,
+        gardener_auto_applied=gardener_auto,
+        gardener_pending_review=gardener_pending,
     )
