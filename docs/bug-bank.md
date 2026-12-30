@@ -11889,6 +11889,13 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When an API limits the size of a request, send more requests.
   Never cut what the user wrote without saying so.
 - Locked by: `tests/unit/integrations/notion/test_notion_writes.py`.
+### BB-1505: Contact search missed everyone after the first 1,000
+
+- Symptom: `google_search_contact` answered "No contacts found" for people who are in a large address book.
+- Root cause: It read one page and ignored `nextPageToken`.
+- Fix: It reads every page, and says so when a later page fails.
+- Avoid: "Not found" is only true after the last page.
+- Locked by: `tests/unit/integrations/google/test_contacts_pagination.py`.
 ### BB-1504: Text inside a table was missing from a Google document
 
 - Symptom: `google_read_doc` returned a document without its tables, and didn't say so.
