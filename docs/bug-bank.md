@@ -11864,13 +11864,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
 - Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
 
-### BB-1503: Missing gateway API subpaths returned `index.html`, and `loadCached` stamped failed non-throwing loads as fresh
-
-- Symptom: Requests to nonexistent endpoints under gateway namespaces such as `/files/missing/content` or `/runs/missing/events` returned HTTP 200 with `index.html` when `hachi serve` mounted the web UI, and `loadCached` had no way for a non-throwing loader to report a failed load without stamping the entry fresh for 30 seconds.
-- Root cause: `_SPAStaticFiles._NON_SPA_PREFIXES` only listed 7 of the gateway's API namespaces, and `loadCached` unconditionally stamped `loadedAt` whenever `loader()` resolved.
-- Fix: Centralize all gateway API namespaces in `NON_SPA_API_PREFIXES` in `src/hachi/gateway/middleware/api_prefix.py` (enforced against registered `APIRoute` prefixes by a test), and allow `loadCached` loaders to return `false` to skip stamping.
-- Avoid: Keep `_SPAStaticFiles._NON_SPA_PREFIXES` in sync with every multi-segment gateway API namespace, and never stamp a TTL cache fresh when a loader reports a failed or degraded load.
-- Locked by: `tests/test_serve_frontend_routing.py::test_unknown_gateway_api_subpaths_return_404_not_spa`, `tests/test_serve_frontend_routing.py::test_every_gateway_api_prefix_is_excluded_from_spa_fallback`, and `frontend/src/lib/data/cache.test.ts`.
 ### BB-1503: The calendar's day was a day in UTC
 
 - Symptom: `google_get_events_for_date` and `google_plan_my_day` left out events in the first or last hours of the user's day, and listed some of the day before or after.
@@ -11943,6 +11936,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
+
+### BB-1516: Missing gateway API subpaths returned `index.html`
+
+- Symptom: A request to a nonexistent endpoint under a gateway API namespace, such as `/files/missing/content` or `/runs/missing/events`, returned HTTP 200 with `index.html` when `hachi serve` mounted the web UI.
+- Root cause: `_SPAStaticFiles._NON_SPA_PREFIXES` listed only 7 of the gateway's API namespaces, so requests under every other namespace fell through to the SPA fallback.
+- Fix: All gateway API namespaces live in `NON_SPA_API_PREFIXES` in `src/hachi/gateway/middleware/api_prefix.py`, and a test holds that list to the multi-segment prefixes of the registered `APIRoute`s.
+- Avoid: Keep `_SPAStaticFiles._NON_SPA_PREFIXES` equal to the gateway's registered multi-segment API namespaces, so a missing API route stays a 404.
+- Locked by: `tests/test_serve_frontend_routing.py::test_unknown_gateway_api_subpaths_return_404_not_spa` and `tests/test_serve_frontend_routing.py::test_every_gateway_api_prefix_is_excluded_from_spa_fallback`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
