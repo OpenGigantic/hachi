@@ -18,6 +18,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.memory._incremental import (
+    DiskFile,
+    FileStamp,
+    apply_refresh,
+    ensure_mem_files_table,
+    load_stored_stamps,
+    plan_refresh,
+    scan_og_files,
+)
 from hachi.core.memory._validity import has_ended, read_node_edges
 from hachi.core.storage import (
     FTS_TOKENIZER,
@@ -29,7 +38,9 @@ from hachi.core.storage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+    from hachi.og_engine.parser import OGFile
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +168,7 @@ class MemoryIndex:
     def _create_tables(self) -> None:
         with self._conn() as conn:
             conn.executescript(_FTS5_SCHEMA)
+            ensure_mem_files_table(conn)
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(mem_nodes)")}
             for name in {"from_chat", "always"} - columns:
                 conn.execute(f"ALTER TABLE mem_nodes ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
@@ -183,38 +195,44 @@ class MemoryIndex:
             self._files_with_a_warning.add(og_file)
             logger.warning("%s %s", og_file, problem)
 
-    def refresh(self) -> int:
-        """Re-scan the memory dir and rebuild the FTS5 index. Returns node count."""
-        og_files = list(self._memory_dir.rglob("*.og"))
-        if og_files:
-            try:
-                from hachi.og_engine.parser import parse_og_text
-            except ImportError:
-                logger.warning("MemoryIndex: og_engine parser not available; index is empty")
-                return 0
-
-        refreshed_at = datetime.now(UTC).isoformat()
+    def _parse_dirty_files(
+        self,
+        dirty: tuple[DiskFile, ...],
+        parse_og_text: Callable[[str, str], OGFile],
+    ) -> tuple[list[dict[str, str | int]], list[FileStamp], set[str]]:
+        """Parse only the dirty ``.og`` files and return node rows and file stamps."""
         nodes: list[dict[str, str | int]] = []
-        for og_file in og_files:
-            rel = og_file.relative_to(self._memory_dir)
-            file_stem = rel.stem  # e.g. "profile" from "profile.og"
+        stamps: list[FileStamp] = []
+        failed: set[str] = set()
+        for disk in dirty:
+            og_file = disk.path
+            file_stem = og_file.stem
             try:
                 text, problem = _read_text(og_file)
                 parsed = parse_og_text(text, str(og_file))
                 edges = read_node_edges(text)
-                # A node added by hand has no time of its own.
-                edited_at = datetime.fromtimestamp(og_file.stat().st_mtime, UTC).isoformat()
+                edited_at = datetime.fromtimestamp(disk.mtime_ns / 1_000_000_000, UTC).isoformat()
             except Exception as exc:
                 self._report(og_file, f"can't be read, so its facts are missing: {exc}")
+                failed.add(disk.rel_path)
                 continue
             self._report(og_file, problem)
-
+            has_expiry = any(bool(written.get("valid_until")) for written in edges.values())
+            stamps.append(
+                FileStamp(
+                    rel_path=disk.rel_path,
+                    file_key=disk.file_key,
+                    mtime_ns=disk.mtime_ns,
+                    size=disk.size,
+                    has_expiry=has_expiry,
+                )
+            )
             for node in parsed.nodes:
                 written = edges.get(node.name, {})
                 if has_ended(written.get("valid_until", "")):
                     continue  # It stays in the file as history.
                 # The same id on every OS, so it reads as a URL path (BB-144).
-                node_id = f"{rel.with_suffix('').as_posix()}:{node.name}"
+                node_id = f"{disk.file_key}:{node.name}"
                 kw_text = " ".join(node.keywords)
                 nodes.append(
                     {
@@ -230,30 +248,63 @@ class MemoryIndex:
                         "searchable": _pieces(node.name, kw_text, node.dense),
                     }
                 )
+        return nodes, stamps, failed
 
+    def refresh(self, *, force: bool = False) -> int:
+        """Scan the memory dir and update only changed or removed files.
+
+        Args:
+            force: Rebuild the entire index from scratch when ``True``.
+
+        Returns:
+            Total node count in ``mem_nodes``.
+        """
+        disk_files = scan_og_files(self._memory_dir)
         with self._conn() as conn:
-            conn.execute("DELETE FROM mem_fts")
-            conn.execute("DELETE FROM mem_nodes")
-            conn.execute(
-                "INSERT OR REPLACE INTO mem_meta (key, value) VALUES ('refreshed_at', ?)",
-                (refreshed_at,),
+            stored = load_stored_stamps(conn)
+            count_row = conn.execute("SELECT COUNT(*) FROM mem_nodes").fetchone()
+            existing_count = int(count_row[0]) if count_row else 0
+            plan = plan_refresh(
+                disk_files,
+                stored,
+                force=force,
+                existing_node_count=existing_count,
             )
-            if nodes:
-                conn.executemany(
-                    "INSERT OR REPLACE INTO mem_nodes"
-                    " (node_id, file_stem, node_type, name, keywords, dense, updated_at,"
-                    " from_chat, always)"
-                    " VALUES (:node_id, :file_stem, :node_type,"
-                    " :name, :keywords, :dense, :updated_at, :from_chat, :always)",
-                    nodes,
-                )
-                conn.executemany(
-                    "INSERT INTO mem_fts (node_id, pieces) VALUES (:node_id, :searchable)",
-                    nodes,
-                )
+            if not plan.has_changes:
+                return existing_count
 
-        logger.debug("MemoryIndex: indexed %d nodes from %d files", len(nodes), len(og_files))
-        return len(nodes)
+        parsed_nodes: list[dict[str, str | int]] = []
+        updated_stamps: list[FileStamp] = []
+        failed_paths: set[str] = set()
+        if plan.dirty:
+            try:
+                from hachi.og_engine.parser import parse_og_text
+            except ImportError:
+                logger.warning("MemoryIndex: og_engine parser not available; index is empty")
+                return 0
+            parsed_nodes, updated_stamps, failed_paths = self._parse_dirty_files(
+                plan.dirty, parse_og_text
+            )
+
+        refreshed_at = datetime.now(UTC).isoformat()
+        with self._conn() as conn:
+            total = apply_refresh(
+                conn,
+                plan=plan,
+                parsed_nodes=parsed_nodes,
+                updated_stamps=updated_stamps,
+                failed_rel_paths=failed_paths,
+                refreshed_at=refreshed_at,
+            )
+
+        logger.debug(
+            "MemoryIndex: %d total nodes (%d dirty, %d removed, full=%s)",
+            total,
+            len(plan.dirty),
+            len(plan.removed),
+            plan.full_rebuild,
+        )
+        return total
 
     # ------------------------------------------------------------------
     # Search

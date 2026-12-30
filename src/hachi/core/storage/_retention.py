@@ -38,6 +38,8 @@ class MaintenanceReport:
     orphan_blobs_removed: int = 0
     databases_compacted: tuple[str, ...] = ()
     bytes_reclaimed: int = 0
+    gardener_auto_applied: int = 0
+    gardener_pending_review: int = 0
 
 
 def _cutoff_iso(older_than_days: int) -> str:
