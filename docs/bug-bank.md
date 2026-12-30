@@ -11864,13 +11864,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
 - Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
 
-### BB-1503: Failed `.ogpack` checksums left unverified files installed and raw TOML broke escaping
-
-- Symptom: Installing a `.ogpack` whose SHA-256 check failed left its `.og` files inside `skills/packs/<id>/`, and quotes, backslashes, or newlines in pack metadata produced invalid `.installed.toml`.
-- Root cause: `install_ogpack_from_dir` copied `.og` files into the destination directory before calling `verify_pack_checksums`, and `_write_installed_meta` interpolated raw strings instead of serializing with `tomlkit`.
-- Fix: Stage and verify `.ogpack` files in a temporary sibling directory before moving into place, and serialize `.installed.toml` with `tomlkit`.
-- Avoid: Always verify integrity in a staging directory before committing files into a live skill directory, and serialize TOML with `tomlkit` instead of f-strings.
-- Locked by: `tests/test_pack_governance_and_config_validation.py`.
 ### BB-1503: The calendar's day was a day in UTC
 
 - Symptom: `google_get_events_for_date` and `google_plan_my_day` left out events in the first or last hours of the user's day, and listed some of the day before or after.
@@ -11943,6 +11936,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
+
+### BB-1515: Failed `.ogpack` checksums left unverified files installed, and raw TOML broke escaping
+
+- Symptom: Installing a `.ogpack` whose SHA-256 check failed left its `.og` files inside `skills/packs/<id>/`.
+  Quotes, backslashes, or newlines in pack metadata also produced invalid `.installed.toml`.
+- Root cause: `install_ogpack_from_dir` copied `.og` files into the destination directory before calling `verify_pack_checksums`, and `_write_installed_meta` interpolated raw strings instead of serializing with `tomlkit`.
+- Fix: Stage and verify `.ogpack` files in a temporary sibling directory before moving them into place, and serialize `.installed.toml` with `tomlkit`.
+- Avoid: Verify integrity in a staging directory before you commit files into a live skill directory, and serialize TOML with `tomlkit` instead of f-strings.
+- Locked by: `tests/test_ogpack_install_hardening.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

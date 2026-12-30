@@ -304,7 +304,7 @@ def _pack_install_path(skills_dir: Path, pack_id: str) -> Path:
 
 
 def _write_installed_meta(pack_dir: Path, manifest: OgPackManifest, source: str) -> None:
-    """Persist install metadata with tomlkit alongside the pack's .og files (BB-1503)."""
+    """Persist install metadata with tomlkit alongside the pack's .og files (BB-1515)."""
     doc = tomlkit.document()
     doc["id"] = manifest.id
     doc["semver"] = manifest.semver
@@ -421,7 +421,7 @@ def install_ogpack_from_dir(
     packs_root = pack_dir.parent
 
     # Stage and verify checksums before committing to pack_dir so failed integrity
-    # checks never leave unverified .og files installed (BB-1503).
+    # checks never leave unverified .og files installed (BB-1515).
     installed: list[str] = []
     with tempfile.TemporaryDirectory(dir=packs_root, prefix=".staging-") as staging_tmp:
         stage_dir = Path(staging_tmp) / manifest.id
