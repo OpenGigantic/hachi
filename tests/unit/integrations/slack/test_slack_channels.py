@@ -1,4 +1,4 @@
-"""BB-1464: the Slack channel list follows Slack's pages instead of stopping at the first one."""
+"""BB-1507: the Slack channel list follows Slack's pages instead of stopping at the first one."""
 
 from __future__ import annotations
 
