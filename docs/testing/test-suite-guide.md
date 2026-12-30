@@ -126,6 +126,12 @@ On pull requests, CI runs the full Python suite, the tests that need an optional
 The macOS workflow runs the SQLite backend tests on macOS, and shows the warning "Not tested on macOS" when GitHub had no machine for them.
 The pull request workflow separately checks the title, description, issue link, and commit messages.
 
+A pull request that changes the web UI also gets pictures of every page before and after the change, in dark, in light, and at phone size.
+The summary of the "Web UI pictures" run names the pages that differ, and its artifacts hold the pictures for 14 days.
+A difference passes, so look at the pictures.
+The run fails when a page has a script error, is wider than the screen, or calls another server.
+To compare two builds on your computer, see the top of `scripts/compare_screens.py`.
+
 Open the failed job in the pull request's Checks tab.
 Read the first failing command and its test output before changing code.
 Rerun the focused test after a fix, then run the full local gate.
