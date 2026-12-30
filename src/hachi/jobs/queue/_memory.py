@@ -37,34 +37,40 @@ class InMemoryJobQueue(JobQueue):
     def get_pending(self, limit: int = 10) -> list[Job]:
         """Fetch pending jobs."""
         with self._lock:
-            result = []
-            seen = set()
-            now = datetime.now(UTC)
-            for job_id in self._pending_queue:
-                if job_id in seen or job_id not in self._jobs:
-                    continue
-                job = self._jobs[job_id]
-                if job.status != JobStatus.PENDING:
-                    continue
+            return self._due_pending(datetime.now(UTC))[:limit]
 
-                if job.scheduled_for:
-                    # An unreadable or timezone-naive time doesn't hold the job back.
-                    try:
-                        scheduled_dt = datetime.fromisoformat(job.scheduled_for)
-                        if scheduled_dt > now:
-                            continue
-                    except (ValueError, TypeError):
-                        logger.debug(
-                            "Job %s has an unusable scheduled_for %r; treating it as due",
-                            job_id,
-                            job.scheduled_for,
-                        )
+    def pending_count(self) -> int:
+        """Return how many jobs are pending and due now."""
+        with self._lock:
+            return len(self._due_pending(datetime.now(UTC)))
 
-                result.append(job)
-                seen.add(job_id)
-                if len(result) >= limit:
-                    break
-            return result
+    def _due_pending(self, now: datetime) -> list[Job]:
+        """Return pending jobs due at *now*, in queue order, without duplicates (lock held)."""
+        due: list[Job] = []
+        seen: set[str] = set()
+        for job_id in self._pending_queue:
+            if job_id in seen or job_id not in self._jobs:
+                continue
+            job = self._jobs[job_id]
+            if job.status != JobStatus.PENDING:
+                continue
+
+            if job.scheduled_for:
+                # An unreadable or timezone-naive time doesn't hold the job back.
+                try:
+                    scheduled_dt = datetime.fromisoformat(job.scheduled_for)
+                    if scheduled_dt > now:
+                        continue
+                except (ValueError, TypeError):
+                    logger.debug(
+                        "Job %s has an unusable scheduled_for %r; treating it as due",
+                        job_id,
+                        job.scheduled_for,
+                    )
+
+            due.append(job)
+            seen.add(job_id)
+        return due
 
     def get_job(self, job_id: str) -> Job | None:
         """Fetch a job by ID."""

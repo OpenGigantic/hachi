@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -130,6 +131,114 @@ def _dedup_graph_pack(graph_pack: str, existing_block: str) -> str:
 # ---------------------------------------------------------------------------
 
 _GRAPH_TOKEN_BUDGET = 400  # ≈1600 chars injected per turn
+_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "about",
+        "all",
+        "also",
+        "and",
+        "any",
+        "are",
+        "been",
+        "being",
+        "but",
+        "can",
+        "could",
+        "did",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "hello",
+        "her",
+        "hey",
+        "him",
+        "his",
+        "how",
+        "into",
+        "its",
+        "just",
+        "not",
+        "our",
+        "out",
+        "please",
+        "she",
+        "should",
+        "some",
+        "than",
+        "thank",
+        "thanks",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "they",
+        "this",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "would",
+        "yes",
+        "you",
+        "your",
+    }
+)
+
+
+def _tokens(text: str) -> list[str]:
+    """Return casefolded word tokens from *text*, keeping combining marks in their word."""
+    normalized = unicodedata.normalize("NFC", text).casefold()
+    tokens: list[str] = []
+    current: list[str] = []
+    for char in normalized:
+        category = unicodedata.category(char)
+        if category[0] in {"L", "M", "N"} or char == "_":
+            current.append(char)
+        elif current:
+            tokens.append("".join(current))
+            current = []
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
+def _meaningful_tokens(text: str) -> set[str]:
+    """Return word tokens of 3 or more characters, with English stopwords removed."""
+    return {tok for tok in _tokens(text) if len(tok) >= 3 and tok not in _STOPWORDS}
+
+
+def _node_tokens(name: str, node: GraphNode) -> set[str]:
+    """Extract searchable tokens from a GraphNode's name, dense text, and keywords."""
+    parts = [name, node.dense, *node.keywords]
+    tokens: set[str] = set()
+    for part in parts:
+        tokens.update(_tokens(part))
+    return tokens
+
+
+def _select_seeds(user_input: str, node_index: dict[str, GraphNode]) -> list[str]:
+    """Rank graph nodes by stopword-filtered whole-token overlap and return up to 5 seeds."""
+    q_tokens = _meaningful_tokens(user_input)
+    if not q_tokens:
+        return []
+    scored = [
+        (score, name)
+        for name, node in node_index.items()
+        if (score := len(q_tokens & _node_tokens(name, node))) > 0
+    ]
+    scored.sort(key=lambda x: -x[0])
+    return [name for _, name in scored[:5]]
 
 
 def build_graph_recall_section(
@@ -179,36 +288,11 @@ def build_graph_recall_section(
         for name, node in get_node_index(memory_dir).items()
         if Path(node.source_file).name != own_digest
     }
-    if not node_index:
-        return ""
-
-    # Seed selection: token-overlap (same algorithm as retrieve_and_compose)
-    q_tokens = set(user_input.lower().split())
-    scored: list[tuple[int, str]] = []
-    for name, node in node_index.items():
-        score = sum(
-            1
-            for tok in q_tokens
-            if tok in name.lower()
-            or tok in node.dense.lower()
-            or any(tok in kw.lower() for kw in node.keywords)
-        )
-        if score > 0:
-            scored.append((score, name))
-    scored.sort(key=lambda x: -x[0])
-    seeds = [name for _, name in scored[:5]]
-
+    seeds = _select_seeds(user_input, node_index) if node_index else []
     if not seeds:
-        seeds = list(node_index.keys())[-5:]
+        return ""
 
     expanded = expand_graph(seeds, node_index)
     raw_pack = compose_resume_pack(expanded, query=user_input, max_tokens=_GRAPH_TOKEN_BUDGET)
-
-    if not raw_pack:
-        return ""
-
-    deduplicated = _dedup_graph_pack(raw_pack, existing_recall)
-    if not deduplicated:
-        return ""
-
-    return _GRAPH_SECTION_HEADER + deduplicated
+    deduplicated = _dedup_graph_pack(raw_pack, existing_recall) if raw_pack else ""
+    return f"{_GRAPH_SECTION_HEADER}{deduplicated}" if deduplicated else ""

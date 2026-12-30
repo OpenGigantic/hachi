@@ -225,6 +225,9 @@ class ModelRouter:
 
         resolved = self._resolve(capability, constraints)
         self._sticky[sticky_key] = resolved
+        from hachi.core.obs.metrics import record_route_selection
+
+        record_route_selection(capability.value, resolved.descriptor.id)
         return resolved
 
     def default_client(self) -> BaseLLMClient:

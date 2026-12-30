@@ -28,7 +28,9 @@ import logging
 from typing import Any
 
 from hachi.core.events import RuntimeEvent
+from hachi.core.obs.envelope import TelemetryEnvelope, from_runtime_event
 from hachi.core.obs.spans import ALLOWED_SPAN_ATTRS
+from hachi.core.obs.trace import current as current_trace_context
 
 logger = logging.getLogger(__name__)
 
@@ -98,35 +100,37 @@ class ObservabilitySink:
     def _handle_safe(self, event: RuntimeEvent) -> None:
         from hachi.core.obs import tracing
 
-        if not tracing.is_active():
-            return
-
-        if event.name not in _SPAN_EVENTS:
+        if not tracing.is_active() or event.name not in _SPAN_EVENTS:
             return
 
         span_event_name = _SPAN_EVENT_NAMES.get(event.name, event.name)
-        attrs: dict[str, Any] = {}
+        envelope = from_runtime_event(event, ctx=current_trace_context())
+        attrs = _envelope_span_attrs(event.payload, envelope)
 
-        # Carry correlation ids from the event payload (stamped upstream).
-        for key in ("trace_id", "session_id", "turn_id"):
-            val = event.payload.get(key)
-            if isinstance(val, str):
-                attrs[f"hachi.{key}"] = val
-
-        # Carry well-known payload fields as span attributes (allowlist).
-        for key in ("role", "model", "status", "duration", "iterations"):
-            val = event.payload.get(key)
-            if isinstance(val, str | bool | int | float):
-                attr_key = f"hachi.{key}" if f"hachi.{key}" in ALLOWED_SPAN_ATTRS else key
-                attrs[attr_key] = val
-
-        tool_name = event.payload.get("name")
-        if isinstance(tool_name, str):
-            attrs["tool_name"] = tool_name
-
-        # Stamp attributes onto the currently active span.
         if attrs:
             tracing.add_span_attributes(**attrs)
-
-        # Add a span-event so the event name is visible in trace UIs.
         tracing.add_span_event(span_event_name, **attrs)
+
+
+def _envelope_span_attrs(payload: dict[str, Any], envelope: TelemetryEnvelope) -> dict[str, Any]:
+    """Extract allowlisted span attributes from a scrubbed TelemetryEnvelope."""
+    attrs: dict[str, Any] = {
+        attr_key: value
+        for attr_key, value in (
+            ("hachi.turn_id", envelope.turn_id),
+            ("hachi.session_id", envelope.session_id),
+            ("hachi.surface", envelope.surface),
+            ("model", envelope.model),
+            ("tool_name", envelope.tool),
+        )
+        if value is not None
+    }
+    if isinstance(payload.get("trace_id"), str):
+        attrs["hachi.trace_id"] = payload["trace_id"]
+    metadata = envelope.metadata or {}
+    for key in ("role", "status", "duration", "iterations"):
+        val = metadata.get(key)
+        if isinstance(val, str | bool | int | float):
+            attr_key = f"hachi.{key}" if f"hachi.{key}" in ALLOWED_SPAN_ATTRS else key
+            attrs[attr_key] = val
+    return attrs
