@@ -36,6 +36,7 @@ from hachi.gateway._provider_probe_guard import (
     PinnedGetConfig,
     ProbeTarget,
     find_saved_provider,
+    normalized_probe_base_url,
     pinned_get_capped,
     resolve_saved_key_for_probe,
     saved_provider_if_base_url_matches,
@@ -389,7 +390,7 @@ def test_connection(name: str) -> dict[str, Any]:
 
     try:
         if kind == "ollama":
-            url = (base_url.rstrip("/") or "http://localhost:11434") + "/api/tags"
+            url = normalized_probe_base_url(kind, base_url, _preset_base) + "/api/tags"
             validation = validate_gateway_outbound_url(url, allow_loopback=True)
             if not validation.ok:
                 return {
@@ -487,10 +488,7 @@ def probe_provider(spec: dict[str, Any]) -> dict[str, Any]:
     try:
         refuse_old_address(find_saved_provider(load_effective_config(), name), kind, base_url)
         if kind == "ollama":
-            root = base_url.rstrip("/") or "http://localhost:11434"
-            if root.endswith("/v1"):
-                root = root[:-3].rstrip("/")
-            url = root + "/api/tags"
+            url = normalized_probe_base_url(kind, base_url, _preset_base) + "/api/tags"
             validation = validate_gateway_outbound_url(url, allow_loopback=True)
             if not validation.ok:
                 return {

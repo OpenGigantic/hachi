@@ -5,6 +5,7 @@ import { GovernanceBar } from '../components/shell/GovernanceBar';
 import { Sidebar } from '../components/shell/Sidebar';
 import { SkipLink } from '../components/shell/SkipLink';
 import { TopBarSlotProvider } from '../components/shell/TopBarSlotProvider';
+import { useSetupWithoutKey } from '../features/first-run/useSetupWithoutKey';
 import { SignInGate } from '../features/sign-in/SignInGate';
 import { bootstrapLiveData } from '../lib/data/bootstrap';
 import { isAuthRequired, subscribeAuthRequired } from '../lib/data/client';
@@ -59,6 +60,7 @@ function RootLayout() {
     if (dataMode === 'live' && !authRequired) void bootstrapLiveData();
   }, [dataMode, authRequired]);
   useGatewayHeartbeat(dataMode === 'live', loadAgain);
+  useSetupWithoutKey(dataMode === 'live' && !authRequired);
 
   if (authRequired) return <GatewayAuthGate />;
 

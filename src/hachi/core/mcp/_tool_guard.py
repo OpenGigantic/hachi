@@ -7,7 +7,7 @@ import logging
 import re
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from hachi.core.security import guard_untrusted
 
@@ -158,6 +158,10 @@ class SseLineParser:
             self._expect_endpoint = False
             if data_str.startswith(("http://", "https://", "/")):
                 resolved = urljoin(f"{base_url.rstrip('/')}/", data_str)
+                # Requests carry the headers for this server, so they go to no other one.
+                if urlsplit(resolved)[:2] != urlsplit(base_url)[:2]:
+                    logger.warning("[mcp/sse] ignored an endpoint on another server")
+                    return None, None
                 self._endpoint_seen = True
                 return resolved, None
             return None, None

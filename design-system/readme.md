@@ -145,6 +145,8 @@ text or large fills.
   **Never recolour the dog per screen.**
 - **The pixel dog is the mascot inside the web app.** The sidebar shows the pixel-art dog
   (`HachiMascot`), whose pose follows what Hachi is doing: on watch, working, blocked, done, or resting.
+  It breathes a few times when its state changes, then rests and only blinks now and then. It keeps
+  still while the window is not in use.
   The geometric mark is for the logo, the app icon, and marketing.
 - **The ∞/8 (`hachi-loop.svg`)** is the secondary motif — loading, "always on", connective moments.
 - **No emoji as icons. No unicode-glyph icons** except the functional `▸` in the terminal prompt and

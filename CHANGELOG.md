@@ -6,8 +6,40 @@ Until 1.0, a minor version can include breaking changes.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-30
+
+### Added
+
+- A desktop app for macOS, Windows, and Linux shows the web UI in a window of its own, and starts, watches, and stops Hachi for you.
+  It carries its own Python, so nothing else has to be installed.
+  The files are on the release page, and `docs/guides/desktop-app.md` says how to install them and what the app can't do yet.
+  They aren't signed, so Windows and macOS warn you before the first start.
+- `hachi serve --no-require-key` starts without a provider key, and the web UI opens its setup to ask for one.
+- `hachi gateway --web-ui` serves the web UI too, as `hachi serve` does.
+  Without the option, `hachi gateway` serves only the API, as before.
+- The background service serves the web UI at `http://127.0.0.1:8787`, and the desktop app can use it.
+  Run `hachi daemon install` once more to update a service that you installed before.
+
+### Changed
+
+- The button **Summon Jarvis** shows a preview, because Jarvis is coming soon.
+- The library no longer offers to remove a skill, because the skill came back after a reload.
+
 ### Fixed
 
+- `hachi daemon install` over an installed service restarts it on Linux and Windows too, so a new address or port applies at once.
+  Before, the old gateway ran on until the next login.
+- The memory page shows your facts, and takes new ones, before the first conversation after a start.
+- A page that you open while Hachi starts again loads by itself once Hachi is back, instead of showing an error for good.
+- For a routine, **Run now** says whether it really runs, and why if it doesn't.
+- For a failed routine, **Retry** runs it again, and **Watch live** shows the task that you chose.
+- The last step of setup puts its routine in your message box, ready to send.
+  Before, the switch did nothing.
+- MCP servers over `sse` connect.
+- Long answers and long conversations take less work to draw, and the mascot rests when nothing happens.
+- The gateway no longer holds on to more memory with each turn for its secure connections.
+- The web chat shows an answer as the model writes it.
+  Before, the text of a slow model came in lumps, about one a second.
 - Chats, `hachi run` processes, and sub-agents that work at the same time share one daily cap: each call counts for all of them as soon as it ends.
   A call counts on the UTC day on which it ends, no longer on the day its turn ends.
 - A price that you gave a model also counts for titles, facts, and summaries, so a cost cap stops them too.

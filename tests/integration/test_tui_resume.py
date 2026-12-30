@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Iterator
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import Static
+from textual.worker import WorkerCancelled
 
 from hachi.core.sessions import SessionStore
 from hachi.tui.cockpit.app import CockpitApp
@@ -45,7 +46,14 @@ def _shown(chat: ChatView) -> list[tuple[str, str]]:
 async def _say(pilot: Pilot[None], text: str) -> None:
     pilot.app.screen.query_one(Composer).value = text
     await pilot.press("enter")
-    await pilot.app.workers.wait_for_complete()
+    while True:
+        try:
+            await pilot.app.workers.wait_for_complete()
+        except WorkerCancelled:
+            # A chat that goes on in a new conversation replaces the stream of the old one.
+            await pilot.pause()
+        else:
+            return
 
 
 def _latest() -> str:

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from dataclasses import asdict
+from functools import partial
 from itertools import chain
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -15,6 +16,7 @@ from hachi.cli.gateway_runtime._conversation import catch_up, session_state_of, 
 from hachi.cli.gateway_runtime._deleted_session import forget_late_writes, forget_session
 from hachi.cli.gateway_runtime._ownership import SavedChats
 from hachi.cli.gateway_runtime._reload import reload_agents
+from hachi.cli.gateway_runtime._resting_memory import RestingMemory
 from hachi.cli.gateway_runtime._start import start_agent
 from hachi.cli.gateway_runtime._turn_gate import TurnGate
 from hachi.core.config import get_hachi_paths
@@ -110,6 +112,8 @@ class _RuntimeBase:
         # Opens the chat of a task that waited. The control plane sets it, so that the chat
         # counts as open (BB-708).
         self.open_for_task: Callable[[str], AbstractContextManager[str]] | None = None
+        # Wakes the streams of a session that has recorded an event. The control plane sets it.
+        self.wake_streams: Callable[[str], None] | None = None
         # Set by _start_gateway_server so the first session boot resumes it.
         self._pending_resume_session_id: str | None = None
         # Authoring state: pending patches and revert snapshots, per instance.
@@ -127,6 +131,7 @@ class _RuntimeBase:
         )
         self.gate = TurnGate()
         self._saved_chats = SavedChats(lambda: get_hachi_paths().sessions_db)
+        self._resting_memory = RestingMemory()
 
     def _replace_agent(
         self,
@@ -192,10 +197,11 @@ class _RuntimeBase:
     ) -> AgentSession:
         """Boot a fresh agent, optionally replaying *resume_session_id* history."""
         agent = boot_agent(
-            on_event=self._on_event,
+            on_event=partial(self._note_event, session_id),
             resume_session_id=resume_session_id,
             session_id=session_id,
         )
+        self._resting_memory.close()
         # Expose the resident worker to the module-level readiness probe so it
         # can check worker liveness without coupling probe ↔ runtime instance.
         global _GATEWAY_RESIDENT_WORKER  # noqa: PLW0603
@@ -203,6 +209,13 @@ class _RuntimeBase:
         if worker is not None:
             _GATEWAY_RESIDENT_WORKER = worker
         return agent
+
+    def _note_event(self, session_id: str, name: str, payload: dict[str, Any]) -> None:
+        """Tell the session's streams about an event, which is in its log by now."""
+        if self.wake_streams is not None:
+            self.wake_streams(session_id)
+        if self._on_event is not None:
+            self._on_event(name, payload)
 
     def _get_agent(self, session_id: str) -> AgentSession:
         with self._agents_lock:

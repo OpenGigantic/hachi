@@ -19,3 +19,6 @@ hachi  text eol=lf
 *.ps1  text eol=crlf
 *.bat  text eol=crlf
 *.cmd  text eol=crlf
+
+# rustfmt writes LF, so check the desktop app out with LF on every platform.
+desktop/**/*.rs text eol=lf

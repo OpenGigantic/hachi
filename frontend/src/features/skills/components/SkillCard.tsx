@@ -9,6 +9,8 @@ import styles from './SkillCard.module.css';
 // ---- local hover-state helpers (not in store) ----------------
 export function SkillCard({ sk, operator }: { sk: Skill; operator: boolean }) {
   const removeSkill = useStore((s) => s.removeSkill);
+  // The gateway can't remove a skill, so only the demo offers it (BB-1501).
+  const canRemove = useStore((s) => s.dataMode !== 'live');
   const [confirmRemove, setConfirmRemove] = useState(false);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -59,7 +61,8 @@ export function SkillCard({ sk, operator }: { sk: Skill; operator: boolean }) {
         <span>
           used {sk.uses} · {sk.lastUsed}
         </span>
-        {sk.stale && (
+        {sk.stale && !canRemove && <span>not used in 90 days</span>}
+        {sk.stale && canRemove && (
           <button
             type="button"
             className={['hachi-underline-on-hover', styles.removeButton].filter(Boolean).join(' ')}

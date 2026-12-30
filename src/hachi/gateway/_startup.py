@@ -42,6 +42,14 @@ DEFAULT_THREAD_LIMITER = 64
 #: Upper bound on AnyIO worker thread tokens to prevent OS thread exhaustion.
 MAX_THREAD_LIMITER = 1024
 
+#: How long a connection stays open after its last answer, in seconds.
+#:
+#: The browser has to be the one that closes it: WebKit loses a write that it sends at the
+#: moment when the gateway closes the connection (BB-1478). WebKit closes an idle one after 30
+#: seconds, and Chromium within 300. Until then, one costs about 12 KiB and an open file. A stop
+#: doesn't wait for them, because uvicorn then closes the idle ones at once.
+_KEEP_ALIVE_SECONDS = 600
+
 
 def resolve_thread_limiter() -> int:
     """Return a safe, bounded AnyIO thread-limiter token count for gateway startup.
@@ -180,6 +188,7 @@ class GatewayStartup:
             port=self._port,
             log_level="warning",
             lifespan="on",
+            timeout_keep_alive=_KEEP_ALIVE_SECONDS,
         )
         server = StartupReportingServer(config, self)
         self._server = server

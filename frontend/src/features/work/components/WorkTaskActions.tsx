@@ -6,6 +6,8 @@ interface WorkTaskActionsProps {
   kind: 'task' | 'routine' | 'finished' | 'failed';
   meta?: string;
   isDurableRun: boolean;
+  /** Why a failed task can't be tried again, if it can't. */
+  noRetry?: string;
   onRetry: (id: number) => void;
   onWakeRun: (id: number) => void;
   onCancelRun: (id: number) => void;
@@ -17,6 +19,7 @@ export function WorkTaskActions({
   kind,
   meta,
   isDurableRun,
+  noRetry,
   onRetry,
   onWakeRun,
   onCancelRun,
@@ -30,6 +33,7 @@ export function WorkTaskActions({
         </p>
       );
     }
+    if (noRetry) return <p className={styles.terminalNote}>{noRetry}</p>;
     return (
       <button
         type="button"

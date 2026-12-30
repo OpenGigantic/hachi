@@ -1,6 +1,7 @@
 import { createRouter, RouterProvider } from '@tanstack/react-router';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { PageError } from './components/shell/PageError';
 import { watchTokenFromUrlHash } from './lib/data/client';
 // Import the generated route tree
 import { routeTree } from './routeTree.gen';
@@ -13,7 +14,7 @@ import './styles/index.css';
 watchTokenFromUrlHash();
 
 // Create a new router instance
-const router = createRouter({ routeTree });
+const router = createRouter({ routeTree, defaultErrorComponent: PageError });
 
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {

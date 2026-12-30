@@ -369,3 +369,14 @@ describe('Home', () => {
     expect(screen.queryByRole('option', { name: 'Go to Conversation' })).toBeNull();
   });
 });
+
+it('marks the document while the chat is on the page, for styles outside the chat', async () => {
+  visit('/');
+  await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED);
+  expect(document.documentElement).toHaveAttribute('data-chat');
+
+  fireEvent.click(screen.getByRole('button', { name: /Today's budget/ }));
+  await screen.findByRole('tab', { name: 'Spend', selected: true });
+
+  expect(document.documentElement).not.toHaveAttribute('data-chat');
+});

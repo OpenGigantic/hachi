@@ -16,6 +16,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol
 
+from hachi.core.config import how_to_add
 from hachi.core.llm import Capability
 from hachi.core.providers.search import ExtractResult, SearchResult
 from hachi.core.resilience import HealthRecorder, ProviderHealth, RetryPolicy, resilient_call
@@ -108,9 +109,9 @@ class WebRouterSearchProvider:
 
         webrouter_mod = _try_import_webrouter()
         if webrouter_mod is None:
+            steps = how_to_add("webrouter", "Run `{command}` and restart Hachi")
             raise RuntimeError(
-                "Search is not available: install 'hachi-og[webrouter]' "
-                "to enable keyless WebRouter search."
+                f"Search is not available: 'hachi-og[webrouter]' isn't installed. {steps}."
             )
 
         try:

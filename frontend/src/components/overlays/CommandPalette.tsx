@@ -167,7 +167,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
   }));
 
   const actionsAll: PaletteItemData[] = [
-    { label: 'Start a new task', icon: 'plus', shortcut: 'N', go: () => go('/') },
+    { label: 'Start a new task', icon: 'plus', shortcut: null, go: () => go('/') },
     {
       label: 'Watch a live run',
       icon: 'eye',

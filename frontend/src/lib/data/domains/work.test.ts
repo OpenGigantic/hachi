@@ -1,6 +1,5 @@
 // Regression tests for BB-36: the Work screen's "Run now" action on a routine
-// must call the gateway (POST /schedules/{id}/run-now) as well as
-// optimistically clearing the panel.
+// must call the gateway (POST /schedules/{id}/run-now), and say what it answered.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -37,7 +36,7 @@ const SCHEDULE_A = {
 beforeEach(() => {
   apiGetMock.mockReset();
   apiSendMock.mockReset();
-  useStore.getState().hydrate({ routines: [], selectedWork: null });
+  useStore.getState().hydrate({ routines: [], selectedWork: null, toasts: [] });
 });
 
 afterEach(() => {
@@ -83,22 +82,26 @@ describe('runRoutineNowLive: POST /schedules/{id}/run-now (BB-36)', () => {
     expect(apiSendMock).toHaveBeenCalledWith('POST', '/schedules/sched-aaa/run-now', undefined);
   });
 
-  it('applies the optimistic store update (closes panel) regardless of gateway result', async () => {
+  it.each([
+    ['refuses', () => Promise.resolve({ ok: false, detail: 'It is running already.' })],
+    ['is away', () => Promise.reject(new Error('gateway down'))],
+  ])('keeps the panel open and says why when the gateway %s (BB-1499)', async (_case, answer) => {
     apiGetMock.mockImplementation((path: string) => {
       if (path === '/schedules') return Promise.resolve({ schedules: [SCHEDULE_A] });
       return Promise.resolve(path === '/runs' ? { runs: [] } : []);
     });
     await loadWork();
     const routine = useStore.getState().routines.find((r) => r.title === 'daily-summary')!;
-
     useStore.getState().hydrate({ selectedWork: { id: routine.id } as never });
-    apiSendMock.mockRejectedValueOnce(new Error('gateway down'));
+    apiSendMock.mockImplementationOnce(answer);
 
     const dispatched = await runRoutineNowLive(routine.id);
 
     expect(dispatched).toBe(false);
-    // Optimistic action (store.runRoutineNow) always clears selectedWork.
-    expect(useStore.getState().selectedWork).toBeNull();
+    expect(useStore.getState().selectedWork).toEqual({ id: routine.id });
+    const messages = useStore.getState().toasts.map((toast) => toast.message);
+    expect(messages.at(-1)).toContain('Could not run it now.');
+    expect(messages).not.toContain('Running now. Hachi is working');
   });
 
   it('returns false and skips the network call for an id with no known schedule mapping (fixture)', async () => {

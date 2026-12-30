@@ -84,7 +84,25 @@ Build the frontend when your change affects the build or when you run full prefl
 npm run --prefix frontend build
 ```
 
-## 6. Run the local gate
+## 6. Compare the web UI in two browser engines
+
+`tests/e2e/web_ui` runs the built web UI on a real gateway with a fake model, in WebKit and in Chromium.
+WebKit is the engine that the desktop app has on macOS.
+The tests need the `browser` extra and both engines, and skip without them:
+
+```bash
+npm run --prefix frontend build
+uv run --extra dev --extra browser playwright install webkit chromium
+uv run --extra dev --extra browser pytest -q tests/e2e/web_ui
+```
+
+No window opens.
+CI doesn't run them yet.
+
+The desktop app has its own tests, which `cargo test` in `desktop` runs.
+[Its README](../../desktop/README.md) also says how to run the ones that open windows.
+
+## 7. Run the local gate
 
 Run the full preflight before you report a change as complete:
 
@@ -102,7 +120,7 @@ uv run python scripts/preflight.py --quick
 Quick mode skips the full Python test suite and frontend build.
 It does not replace the full gate before merge.
 
-## 7. Read the CI results
+## 8. Read the CI results
 
 On pull requests, CI runs the full Python suite, the tests that need an optional extra, SQLite backend tests on Ubuntu and Windows, clean-home first-run checks on Ubuntu, macOS, and Windows, lint and architecture checks, security checks, skill lint, evaluation cases, and frontend contract checks.
 The macOS workflow runs the SQLite backend tests on macOS, and shows the warning "Not tested on macOS" when GitHub had no machine for them.
@@ -112,7 +130,7 @@ Open the failed job in the pull request's Checks tab.
 Read the first failing command and its test output before changing code.
 Rerun the focused test after a fix, then run the full local gate.
 
-## 8. Report the run
+## 9. Report the run
 
 In the pull request description, list the commands you ran and their real results.
 Include pass, fail, and skip counts for pytest and the coverage percentage when you ran coverage.

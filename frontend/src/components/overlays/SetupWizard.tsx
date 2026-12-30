@@ -5,6 +5,7 @@
 // ============================================================
 
 import React, { CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import { draftFirstRoutine } from '../../features/first-run/draftFirstRoutine';
 import { useStore } from '../../lib/store/store';
 import { HachiMark } from '../brand/HachiMark';
 import { Icon } from '../icons/Icon';
@@ -22,19 +23,21 @@ import { SAFETY_LEVELS } from '../../lib/ui/safetyLevels';
 
 /**
  * Start the OAuth flow for an integration.
- * Delegates to startIntegrationOAuth from domains/integrations when available
+ * Delegates to startIntegrationOAuth from features/integrations when available
  * (another agent is adding that function). Falls back gracefully if not yet shipped.
  */
 async function startIntegrationOAuth(id: string): Promise<void> {
   try {
     // Dynamic import so this compiles even before the other agent adds the export.
-    const mod = (await import('../../lib/data/domains/integrations')) as Record<string, unknown>;
+    const mod = (await import('../../features/integrations/data')) as Record<string, unknown>;
     const fn = mod['startIntegrationOAuth'];
     if (typeof fn === 'function') {
       await (fn as (id: string) => Promise<void>)(id);
     } else {
       // Function not yet implemented, so open the integrations tab as a fallback.
-      throw new Error(`startIntegrationOAuth not yet exported from integrations.ts (id=${id})`);
+      throw new Error(
+        `startIntegrationOAuth not yet exported from features/integrations (id=${id})`,
+      );
     }
   } catch (err: unknown) {
     throw err;
@@ -154,7 +157,8 @@ export function SetupWizard() {
 
   // The final step saves the answers, and closes the wizard only when that worked.
   const handleNext = async () => {
-    if (!isEditProvider && step >= 4) {
+    const isLast = !isEditProvider && step >= 4;
+    if (isLast) {
       setIsSaving(true);
       const isSaved = await applySetup({
         key: setup.key,
@@ -167,6 +171,7 @@ export function SetupWizard() {
       if (!isSaved) return;
     }
     setupNext();
+    if (isLast && setup.routine) draftFirstRoutine();
   };
 
   const handleSkip = () => {
@@ -870,7 +875,7 @@ function Step4({ routine, onToggle }: { routine: boolean; onToggle: () => void }
       <Switch
         checked={routine}
         onChange={onToggle}
-        label="Set up this routine and keep it on watch"
+        label="Put this routine in my message box, ready to send"
       />
     </div>
   );

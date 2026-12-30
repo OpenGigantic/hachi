@@ -142,32 +142,28 @@ def probe_connector_credentials(connector_id: str) -> dict[str, Any]:
         return {"ok": False, "message": f"Test failed: {type(exc).__name__}"}
 
 
-def _resolve_secret(*names: str) -> str | None:
-    # Vault first, then environment (canonical + UPPER). Never logged.
-    try:
-        from hachi.core.security import CredentialVault
+def _resolve_secret(connector_id: str, field: str) -> str | None:
+    """Return a credential field from the vault or else the environment, and never log it.
 
-        _v = CredentialVault()
-        for n in names:
-            val = _v.get_token(n)
-            if val:
-                return str(val)
-    except Exception:
-        pass
-    for n in names:
-        val = read_env(n) or read_env(n.upper())
-        if val:
-            return val
-    return None
+    The web UI and the CLI save it under two names (BB-14, BB-1479).
+    """
+    from hachi.core.security import CredentialVault
+
+    for name in (f"apikey.{connector_id}.{field}", field):
+        try:
+            value = CredentialVault().get_token(name)
+        except ValueError:  # Nothing is stored under this name.
+            continue
+        except Exception:  # noqa: BLE001 - an unreadable vault reads as absent
+            _log.debug("Could not read a credential of %s", connector_id, exc_info=True)
+            break
+        if value:
+            return str(value)
+    return read_env(field) or read_env(field.upper()) or None
 
 
 def _probe_tavily() -> dict[str, Any]:
-    # BB-14: the credential dialog stores under the namespaced key
-    # "apikey.tavily.tavily_api_key"; check it first, then the bare
-    # name and env. (Reading only "tavily_api_key" made Test
-    # Connection always report "No Tavily API key stored" even
-    # right after the key was saved.)
-    key = _resolve_secret("apikey.tavily.tavily_api_key", "tavily_api_key")
+    key = _resolve_secret("tavily", "tavily_api_key")
     if not key:
         return {"ok": False, "message": "No Tavily API key stored."}
     import httpx
@@ -191,7 +187,7 @@ def _probe_tavily() -> dict[str, Any]:
 
 
 def _probe_telegram() -> dict[str, Any]:
-    token = _resolve_secret("telegram_bot_token")
+    token = _resolve_secret("telegram", "telegram_bot_token")
     if not token:
         return {"ok": False, "message": "No Telegram bot token stored."}
     import httpx

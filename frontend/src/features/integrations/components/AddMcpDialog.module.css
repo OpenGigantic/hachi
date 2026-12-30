@@ -1,0 +1,32 @@
+.transports {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.transport {
+  flex: 1;
+  height: 34px;
+  border-radius: var(--space-2);
+  border: var(--border);
+  background: var(--hachi-canvas);
+  color: var(--hachi-muted);
+  font: var(--weight-regular) 13px var(--font-mono);
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.transport[aria-pressed="true"] {
+  border: 1.5px solid var(--hachi-trust);
+  background: var(--hachi-trust-tint);
+  color: var(--hachi-trust);
+  font-weight: 600;
+}
+
+.transport:disabled {
+  cursor: not-allowed;
+}
+
+.select {
+  appearance: auto;
+  cursor: pointer;
+}

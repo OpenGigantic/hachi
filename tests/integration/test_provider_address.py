@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime
 from hachi.cli.main import app
 from hachi.core.config import load_effective_config
+from hachi.gateway import provider_admin
 from hachi.gateway.orchestrator import AgentSession
 from hachi.gateway.provider_admin import add_or_update_provider, list_providers
 from tests.integration.gateway_restarts import Gateway, run_gateway
@@ -181,3 +182,14 @@ def test_headers_that_are_no_mapping_are_refused(chosen: ModelServer, route: str
 
     assert answer.status_code == 400, answer.text
     assert load_effective_config().provider.headers == OWN
+
+
+@pytest.mark.parametrize("ending", ["", "/", "/v1", "/v1/"])
+def test_the_connection_test_knows_each_address_of_ollama(chosen: ModelServer, ending: str) -> None:
+    """BB-1487: with /v1, chats and the test before saving worked, and the one after it failed."""
+    chosen.pages = {"/api/tags": {"models": [{"name": "llama3.1:8b"}]}}
+    spec = {"kind": "ollama", "base_url": f"{chosen.url}{ending}"}
+    add_or_update_provider("home", spec)
+
+    assert provider_admin.probe_provider(spec)["ok"]
+    assert provider_admin.test_connection("home") == {"ok": True, "detail": "HTTP 200"}
