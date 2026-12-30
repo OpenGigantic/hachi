@@ -106,7 +106,7 @@ def test_no_chunk_follows_right_after_another() -> None:
 
 
 def test_a_comment_follows_the_last_events_of_a_turn_that_goes_quiet() -> None:
-    """BB-1513: WebKit on Linux can hold back the last chunk until another one arrives."""
+    """BB-1518: WebKit on Linux can hold back the last chunk until another one arrives."""
     plane = _Plane([[_event(1)], [_event(2)], [], [], [], GatewayProtocolError("closed")])
 
     with plane.running_turns.answer({"sess-1"}, None):

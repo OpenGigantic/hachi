@@ -11946,7 +11946,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Set the background of every button class at rest, even when hover changes only the color.
 - Locked by: `frontend/tests/interactive-css.test.ts`.
 
-### BB-1513: On Linux, an approval request didn't appear in the web chat
+### BB-1518: On Linux, an approval request didn't appear in the web chat
 
 - Symptom: In WebKit on Linux, the chat showed that Hachi was working, but not the request that it waited for.
 - Root cause: That engine can hold back the last chunk of a `fetch` until another one arrives, even when the chunks come 33 ms apart, which was the fix of BB-1480.
@@ -11954,6 +11954,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: When a turn goes quiet after a batch of events, one keepalive comment follows.
 - Avoid: Don't let an event be the last thing on a quiet stream.
 - Locked by: `test_a_comment_follows_the_last_events_of_a_turn_that_goes_quiet` in `tests/unit/gateway/test_session_stream.py`, and `tests/e2e/web_ui/test_approvals.py` in WebKit on Linux.
+
+### BB-1519: Voice input blamed the microphone when the browser couldn't record
+
+- Symptom: In a browser without `MediaRecorder`, such as WebKit on Linux, Dictate and Push to talk showed "Microphone access denied", and Continuous voice threw and showed no message.
+- Root cause: `recordAndTranscribe` in `frontend/src/lib/voice/speech.ts` and `ContinuousVoice` called `new MediaRecorder` after asking for the microphone, so a missing recorder looked like a denied permission.
+- Fix: `canRecordSound` checks for `MediaRecorder` first.
+  `useComposerVoice` and `ContinuousVoice` say "This browser can't record sound" before asking for the microphone, and `recordAndTranscribe` throws a `NotSupportedError` without calling `getUserMedia`.
+- Avoid: Check that the browser can record before you ask for the microphone, and don't report a missing API as a denied permission.
+- Locked by: `ContinuousVoice.lifecycle.test.tsx`, `ConversationComposer.voice.test.tsx`, and `tests/e2e/web_ui/test_voice.py::test_a_browser_that_cannot_record_says_so_before_asking`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

@@ -103,7 +103,7 @@ async def session_event_stream(
     bell wakes it when an event is recorded, and then it pauses for a moment after each look
     at the log, so that quick text arrives in batches. Each batch is one chunk. When a turn
     goes quiet after a batch, one comment follows, because WebKit on Linux can hold back the
-    last chunk until another one arrives, and an approval request is often the last (BB-1513).
+    last chunk until another one arrives, and an approval request is often the last (BB-1518).
 
     With a *view*, each poll finds the session anew, because a client opens the stream of a
     saved conversation before the message that resumes it, under another id.
