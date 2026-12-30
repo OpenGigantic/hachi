@@ -11760,16 +11760,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: keep dead-letter job pruning separate from `cleanup_completed()`, keep `hachi.core.storage` free of imports from `hachi.core.runtime` so `og_engine` stays pure, never prune active `running` or `waiting` runs unless their expired session is forgotten through `forget_conversations_before`, never sweep orphan blobs when `files.db` cannot be read, always honor an orphan age grace so in-progress uploads are not deleted, honor zero retention days by disabling file and orphan sweeps, validate blob paths stay inside `blobs_dir` before unlinking, and run `PRAGMA wal_checkpoint(TRUNCATE)` after retention sweeps so WAL files stay bounded.
 - Locked by: `tests/test_sqlite_retention_and_vacuum.py` and `tests/unit/jobs/test_retention_sweep_steps.py`.
 
-### BB-1466: A failed write left the document truncated
-
-- Symptom: when `write_file` or `edit_file` could not finish, for example because the disk was full or `RLIMIT_FSIZE` was reached, the file held the first part of the new text and the old text was gone.
-  The tool said only "Error writing file", without saying the file was damaged or that `rollback_changes` could bring the old text back.
-- Root cause: both tools opened the target file and wrote into it, so the old text was destroyed before the new text was complete.
-- Fix: both tools write through `atomic_write_document`, which puts the bytes in a sibling temp file and replaces the file once they are whole, carrying over its permission bits.
-  A file with several names is written in place, since a rename would break the link, and its old bytes are put back if the write fails.
-  When that also fails the error says the file may be damaged and names `rollback_changes`.
-- Avoid: Never write into a document the user may already have; write beside it and swap, and keep the mode of the file being replaced.
-- Locked by: `tests/test_os_tools_atomic_write.py`.
 ### BB-1496: The guard for the main branch also locked branches with a similar name
 
 - Symptom: Claude Code could not send `main-desktop` to GitHub, although only `main` and `master` are locked.
@@ -11881,6 +11871,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_document_text` also reads tables and the table of contents, in reading order.
 - Avoid: When you read a format with several kinds of element, handle each kind or say what was left out.
 - Locked by: `tests/unit/integrations/google/test_docs_read_tables.py`.
+
+### BB-1510: A failed write left the document truncated
+
+- Symptom: when `write_file` or `edit_file` could not finish, for example because the disk was full or `RLIMIT_FSIZE` was reached, the file held the first part of the new text and the old text was gone.
+  The tool said only "Error writing file", without saying the file was damaged or that `rollback_changes` could bring the old text back.
+- Root cause: both tools opened the target file and wrote into it, so the old text was destroyed before the new text was complete.
+- Fix: both tools write through `atomic_write_document`, which puts the bytes in a sibling temp file and replaces the file once they are whole, carrying over its permission bits.
+  A file with several names is written in place, since a rename would break the link, and its old bytes are put back if the write fails.
+  When that also fails the error says the file may be damaged and names `rollback_changes`.
+- Avoid: Never write into a document the user may already have; write beside it and swap, and keep the mode of the file being replaced.
+- Locked by: `tests/test_os_tools_atomic_write.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
