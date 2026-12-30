@@ -4605,17 +4605,6 @@ for (const logo of logos) {
 - Avoid: Return qualified IDs for ambiguous names and suggest only visible skills.
 - Locked by: `tests/unit/og_engine/test_engine_passes.py::test_duplicate_skill_names_round_trip`.
 
-### BB-1455: A failed write left the document truncated
-
-- Symptom: when `write_file` or `edit_file` could not finish, for example because the disk was full or `RLIMIT_FSIZE` was reached, the file held the first part of the new text and the old text was gone.
-  The tool said only "Error writing file", without saying the file was damaged or that `rollback_changes` could bring the old text back.
-- Root cause: both tools opened the target file and wrote into it, so the old text was destroyed before the new text was complete.
-- Fix: both tools write through `atomic_write_document`, which puts the bytes in a sibling temp file and replaces the file once they are whole, carrying over its permission bits.
-  A file with several names is written in place, since a rename would break the link, and its old bytes are put back if the write fails.
-  When that also fails the error says the file may be damaged and names `rollback_changes`.
-- Avoid: Never write into a document the user may already have; write beside it and swap, and keep the mode of the file being replaced.
-- Locked by: `tests/test_os_tools_atomic_write.py`.
-
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
@@ -11544,6 +11533,17 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: added `MaintenancePolicy` (with `orphan_blob_grace_seconds`), `MaintenanceReport`, `prune_terminal_runs`, `prune_dead_letter_jobs`, `prune_files_and_orphan_blobs` (skipping sweeps when `files.db` is missing or unreadable, honoring the orphan age grace, and skipping both sweeps when retention days is zero), and `checkpoint_and_compact_sqlite` in `src/hachi/core/storage/_retention.py` (exported through `src/hachi/core/storage/__init__.py`); added `prune_old_sessions` (delegating to `forget_conversations_before`) and `run_storage_maintenance` in `src/hachi/core/runtime/maintenance.py` so `hachi.core.storage` stays independent of `hachi.core.runtime`; added the `hachi maintain` CLI command (including `--dead-letter-days`) in `src/hachi/cli/commands/maintenance.py` (registered in `src/hachi/cli/main.py`); and added best-effort `PRAGMA wal_checkpoint(TRUNCATE)` after periodic retention sweeps in `src/hachi/jobs/queue/_worker.py`.
 - Avoid: keep dead-letter job pruning separate from `cleanup_completed()`, keep `hachi.core.storage` free of imports from `hachi.core.runtime` so `og_engine` stays pure, never prune active `running` or `waiting` runs unless their expired session is forgotten through `forget_conversations_before`, never sweep orphan blobs when `files.db` cannot be read, always honor an orphan age grace so in-progress uploads are not deleted, honor zero retention days by disabling file and orphan sweeps, validate blob paths stay inside `blobs_dir` before unlinking, and run `PRAGMA wal_checkpoint(TRUNCATE)` after retention sweeps so WAL files stay bounded.
 - Locked by: `tests/test_sqlite_retention_and_vacuum.py` and `tests/unit/jobs/test_retention_sweep_steps.py`.
+
+### BB-1466: A failed write left the document truncated
+
+- Symptom: when `write_file` or `edit_file` could not finish, for example because the disk was full or `RLIMIT_FSIZE` was reached, the file held the first part of the new text and the old text was gone.
+  The tool said only "Error writing file", without saying the file was damaged or that `rollback_changes` could bring the old text back.
+- Root cause: both tools opened the target file and wrote into it, so the old text was destroyed before the new text was complete.
+- Fix: both tools write through `atomic_write_document`, which puts the bytes in a sibling temp file and replaces the file once they are whole, carrying over its permission bits.
+  A file with several names is written in place, since a rename would break the link, and its old bytes are put back if the write fails.
+  When that also fails the error says the file may be damaged and names `rollback_changes`.
+- Avoid: Never write into a document the user may already have; write beside it and swap, and keep the mode of the file being replaced.
+- Locked by: `tests/test_os_tools_atomic_write.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
