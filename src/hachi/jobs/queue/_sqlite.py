@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from hachi.core.storage import file_lock
-from hachi.jobs.queue._job import Job, JobQueue, JobResult, JobStatus
+from hachi.jobs.queue._job import Job, JobQueue, JobResult, JobStatus, count_pending_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -373,6 +373,13 @@ class SQLiteJobQueue(JobQueue):
                     (now_str, self._instance_id, limit),
                 ).fetchall()
         return [self._row_to_job(r) for r in rows]
+
+    def pending_count(self) -> int:
+        """Return how many jobs are pending and due now for this queue instance."""
+        if self._closed:
+            return 0
+        with self._conn() as conn:
+            return count_pending_jobs(conn, self._instance_id)
 
     def get_job(self, job_id: str) -> Job | None:
         with self._conn() as conn:

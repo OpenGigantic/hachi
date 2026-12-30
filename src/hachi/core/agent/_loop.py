@@ -376,7 +376,9 @@ class ToolRegistry:
         func = self._tools[tool_call.name]
         schema = next((item for item in self._schemas if item["name"] == tool_call.name), {})
         arguments = without_nulls(tool_call.input, schema)
-        if (refusal := self.access.refusal(tool_call.name, func, arguments)) is not None:
+        with observed_permission_check(tool_call.name):
+            refusal = self.access.refusal(tool_call.name, func, arguments)
+        if refusal is not None:
             return refusal
         arguments = prepare_arguments(func, arguments, schema)
         return func(**arguments)  # The loop handles a suspension, and tells the model of an error.
@@ -452,7 +454,9 @@ class ExecutionLoop:
         self.on_event = on_event or (lambda *a, **kw: None)
         self.skill_engine = skill_engine
         self.cost_tracker = cost_tracker
-        self._calls = ChatCalls(lambda: self.cost_tracker, self._refuse_next_call)
+        self._calls = ChatCalls(
+            lambda: self.cost_tracker, self._refuse_next_call, lambda: self.usage_feature
+        )
         # Optional ModelRouter. When None, the loop uses llm_client directly (back-compat).
         self.router = router
         # Optional hot-reload store; None disables snapshot polling.
@@ -538,8 +542,7 @@ class ExecutionLoop:
         try:
             with _bind_trace(_trace_ctx) if _trace_ctx is not None else contextlib.nullcontext():
                 try:
-                    with observed_permission_check(tool_call.name):
-                        denied = self._ask_before_guard.check_tool(tool_call)
+                    denied = self._ask_before_guard.check_tool(tool_call)
                     if denied is not None:
                         return (denied, True, None)
                     with observed_tool_call(tool_call.name):
@@ -754,7 +757,9 @@ class ExecutionLoop:
         if not is_cut:
             return
         text = "".join(arrived)
-        _spend_guard.record_cut_call(self.cost_tracker, self._turn_client, sent, text)
+        _spend_guard.record_cut_call(
+            self.cost_tracker, self._turn_client, sent, text, feature=self.usage_feature
+        )
         raise (_StreamCancelled(text) if is_stopped else _StreamTimedOut(text)) from cause
 
     def _time_is_up(self) -> bool:

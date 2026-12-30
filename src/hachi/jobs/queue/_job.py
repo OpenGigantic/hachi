@@ -1,5 +1,6 @@
 """The job model and the interface every job queue backend implements."""
 
+import sqlite3
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -111,6 +112,23 @@ class Job:
             "turn_id": self.turn_id,
             "job_type": self.job_type,
         }
+
+
+def count_pending_jobs(conn: sqlite3.Connection, instance_id: str) -> int:
+    """Return how many jobs are pending and due now for the queue *instance_id*.
+
+    Args:
+        conn: Open connection to the jobs database.
+        instance_id: The queue instance that owns func jobs.
+    """
+    now = datetime.now(UTC).isoformat()
+    row = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE status = 'pending' "
+        "AND (scheduled_for IS NULL OR scheduled_for <= ?) "
+        "AND (owner_id = '' OR owner_id = ?)",
+        (now, instance_id),
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
 
 
 class JobQueue(ABC):

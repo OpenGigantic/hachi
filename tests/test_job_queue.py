@@ -42,6 +42,26 @@ def test_job_queue_defers_future_jobs() -> None:
     assert pending[0].name == "delayed"
 
 
+def test_pending_count_counts_only_due_jobs(tmp_path: Path) -> None:
+    """pending_count counts pending jobs that are due now, on both backends."""
+    memory = InMemoryJobQueue()
+    sqlite = SQLiteJobQueue(tmp_path / "jobs.db")
+    try:
+        for queue in (memory, sqlite):
+            queue.enqueue(Job(job_id="", name="due", func=lambda: "ok"))
+            queue.enqueue(
+                Job(
+                    job_id="",
+                    name="later",
+                    func=lambda: "ok",
+                    scheduled_for=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                )
+            )
+            assert queue.pending_count() == 1
+    finally:
+        sqlite.shutdown()
+
+
 def test_job_worker_retries_then_completes() -> None:
     queue = InMemoryJobQueue()
     read_models = RuntimeReadModelStore()

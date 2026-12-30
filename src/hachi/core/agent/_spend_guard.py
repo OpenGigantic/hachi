@@ -244,7 +244,12 @@ def estimate_input_tokens(
 
 
 def record_cut_call(
-    tracker: CostTracker | None, client: BaseLLMClient, request: Mapping[str, Any], arrived: str
+    tracker: CostTracker | None,
+    client: BaseLLMClient,
+    request: Mapping[str, Any],
+    arrived: str,
+    *,
+    feature: str = "chat",
 ) -> None:
     """Count a call that a Stop or the time limit ended, for a client that logs no requests.
 
@@ -255,11 +260,12 @@ def record_cut_call(
         client: The client that made the call.
         request: The keyword arguments for *client*, or nothing if it wasn't called yet.
         arrived: The text that had arrived.
+        feature: The usage feature label for the call.
     """
     if tracker is None or not request or has_logged_requests():
         return
     model = getattr(client, "model", "unknown")
-    tracker.record(model, estimate_usage(request, arrived), feature="chat")
+    tracker.record(model, estimate_usage(request, arrived), feature=feature)
 
 
 def estimate_usage(request: Mapping[str, Any], written: str) -> TokenUsage:

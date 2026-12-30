@@ -86,6 +86,9 @@ def classify_provider_error(exc: BaseException) -> str:
 def observed_llm_call(model: str, *, provider: str = "") -> Iterator[None]:
     """Open an ``llm.generate`` span with GenAI SemConv attributes and record latency/errors.
 
+    The span covers one outer generation call. Latency includes any retries and
+    waits inside that call, and an error is counted only when the call ends in one.
+
     Args:
         model: Requested model identifier.
         provider: Optional provider name (for example ``"anthropic"`` or ``"google"``).
@@ -231,7 +234,7 @@ def observed_tool_call(tool_name: str) -> Iterator[None]:
 
 @contextlib.contextmanager
 def observed_permission_check(tool_name: str) -> Iterator[None]:
-    """Open a ``permission.check`` span around a tool policy or ask-before check.
+    """Open a ``permission.check`` span around the tool access refusal check.
 
     Args:
         tool_name: Name of the tool being checked.
@@ -292,7 +295,7 @@ def register_queue_depth_gauge(job_queue: object, *, enabled: bool = True) -> No
     repeatedly for the same queue instance; duplicate registrations are skipped.
 
     Args:
-        job_queue: Live job queue implementing ``depth()`` or ``get_pending()``.
+        job_queue: Live job queue implementing ``pending_count()`` or ``get_pending()``.
         enabled: Skip registration when ``False`` (for example metrics disabled).
     """
     if not enabled or job_queue is None:
@@ -302,9 +305,9 @@ def register_queue_depth_gauge(job_queue: object, *, enabled: bool = True) -> No
         return
 
     def _read_depth() -> int:
-        depth_fn = getattr(job_queue, "depth", None)
-        if callable(depth_fn):
-            return int(depth_fn())
+        count_fn = getattr(job_queue, "pending_count", None)
+        if callable(count_fn):
+            return int(count_fn())
         get_pending = getattr(job_queue, "get_pending", None)
         if callable(get_pending):
             return len(get_pending(limit=_QUEUE_DEPTH_LIMIT))

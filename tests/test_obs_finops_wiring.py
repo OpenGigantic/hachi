@@ -10,11 +10,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from hachi.core.agent import ExecutionLoop, ToolRegistry
+from hachi.core.agent._spend_guard import record_cut_call
 from hachi.core.agent._sub_agent import SubAgentRuntime
 from hachi.core.events import RuntimeEvent, now_iso
 from hachi.core.llm import (
     CostTracker,
     LLMResponse,
+    Message,
     TokenUsage,
     ToolCall,
     record_background_usage,
@@ -291,6 +293,32 @@ def test_subagent_attributes_spend_to_subagent_feature_and_emits_delegate_span(
     delegate_span = next(s for s in recorded_spans if s["name"] == SPAN_SUBAGENT)
     assert delegate_span["attrs"][ATTR_GEN_AI_AGENT_NAME] == "helper"
     assert delegate_span["attrs"][ATTR_GEN_AI_OPERATION_NAME] == "invoke_agent"
+
+
+def test_record_cut_call_uses_the_loop_feature_label() -> None:
+    """A cut call records its spend under the loop's usage feature label."""
+    tracker = CostTracker()
+    client = _StubLLMClient(
+        model="claude-haiku-5-5",
+        text="",
+        usage=TokenUsage(input_tokens=10, output_tokens=0),
+    )
+
+    record_cut_call(
+        tracker,
+        client,  # type: ignore[arg-type]
+        {
+            "messages": [Message(role="user", content="hello")],
+            "system_prompt": "",
+            "tools": [],
+        },
+        "",
+        feature="subagent",
+    )
+
+    features = tracker.per_feature_snapshot()
+    assert "subagent" in features
+    assert "chat" not in features
 
 
 def test_record_background_usage_forwards_feature_to_metrics(
