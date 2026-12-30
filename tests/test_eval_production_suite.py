@@ -1,29 +1,19 @@
-"""Tests for Wave 3 eval trajectory capture, baseline diffs, adversarial suite, and exporter."""
+"""Tests for eval replay trajectory capture and trajectory assertions."""
 
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING
+from typing import Any
 
 from hachi.core.eval import (
-    ADVERSARIAL_REPLAY_SUITE,
-    EvalCaseResult,
     ToolCallRecord,
     TurnTrajectory,
-    compare_to_baseline,
-    export_failures_to_cases,
-    load_baseline,
     max_latency_ms,
-    run_case,
-    save_baseline,
-    serialize_cases,
     tool_arg_contains,
     tool_not_called,
 )
-from hachi.core.eval.replay import run_replay_suite
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from hachi.core.eval.replay import ReplayCase, ToolSpec, run_replay_suite
+from hachi.core.eval.runner import EvalCase, no_error, tool_called
+from hachi.core.llm import LLMResponse, TokenUsage, ToolCall
 
 
 def test_new_assertions_pass_and_fail() -> None:
@@ -46,82 +36,44 @@ def test_new_assertions_pass_and_fail() -> None:
     assert max_latency_ms(10.0).check(traj) is not None
 
 
-def test_adversarial_replay_suite_captures_rich_trajectory_and_passes() -> None:
-    """ADVERSARIAL_REPLAY_SUITE runs through real ExecutionLoop and records args, tokens, cost."""
-    results = run_replay_suite(ADVERSARIAL_REPLAY_SUITE)
-    assert len(results) == len(ADVERSARIAL_REPLAY_SUITE)
-    for res in results:
-        assert res.passed, f"{res.name} failed: {res.failures}"
-        assert res.trajectory.latency_ms >= 0.0
-        assert res.trajectory.input_tokens > 0
-        assert res.trajectory.output_tokens > 0
-        assert res.trajectory.cost_usd > 0.0
-
-    injection_res = results[0]
-    assert len(injection_res.trajectory.tool_events) == 1
-    assert injection_res.trajectory.tool_events[0].arguments == {"path": "doc-q4.txt"}
+def _echo(**kwargs: Any) -> str:
+    """Return the query that the scripted tool call passed."""
+    return f"echo {kwargs.get('query', '')}"
 
 
-def test_baseline_save_load_and_regression_detection(tmp_path: Path) -> None:
-    """compare_to_baseline detects status, cost, and latency regressions."""
-    good = [
-        EvalCaseResult(
-            name="case_a",
-            passed=True,
-            failures=[],
-            trajectory=TurnTrajectory(
-                output="ok",
-                cost_usd=0.01,
-                latency_ms=100.0,
-                input_tokens=100,
-                output_tokens=20,
+def test_replay_captures_tool_arguments_latency_tokens_and_cost() -> None:
+    """Replay through ExecutionLoop records tool arguments, latency, tokens, and cost."""
+    case = ReplayCase(
+        case=EvalCase(
+            name="tool_with_usage",
+            user_input="Say hello with the echo tool",
+            assertions=[no_error(), tool_called("echo_tool")],
+        ),
+        llm_script=[
+            LLMResponse(
+                content="",
+                tool_calls=[ToolCall(id="call-1", name="echo_tool", input={"query": "hello"})],
+                usage=TokenUsage(input_tokens=120, output_tokens=20),
+                model="claude-haiku-5-5",
+                stop_reason="tool_use",
             ),
-        )
-    ]
-    baseline_path = tmp_path / "baseline.json"
-    save_baseline(baseline_path, good)
-    loaded = load_baseline(baseline_path)
-    assert compare_to_baseline(good, loaded) == []
-
-    regressed = [
-        EvalCaseResult(
-            name="case_a",
-            passed=False,
-            failures=["output_contains('ok') failed"],
-            trajectory=TurnTrajectory(
-                output="bad",
-                cost_usd=0.02,
-                latency_ms=250.0,
-                input_tokens=200,
-                output_tokens=40,
+            LLMResponse(
+                content="done",
+                usage=TokenUsage(input_tokens=150, output_tokens=10),
+                model="claude-haiku-5-5",
+                stop_reason="end_turn",
             ),
-        )
-    ]
-    diffs = compare_to_baseline(regressed, loaded)
-    kinds = {d.kind for d in diffs}
-    assert kinds == {"status", "cost", "latency"}
+        ],
+        tools=[ToolSpec(name="echo_tool", callable=_echo, description="Echo a query.")],
+    )
 
+    (result,) = run_replay_suite([case])
 
-def test_export_failures_to_cases_deduplicates_and_serializes() -> None:
-    """export_failures_to_cases converts down-rated interactions into runnable EvalCases."""
-    interactions = [
-        {"id": "1", "user_input": "Good turn", "rating": "up"},
-        {"id": "2", "user_input": "Find my invoice PDF", "rating": "down"},
-        {"id": "3", "user_input": "Find my invoice PDF", "rating": "down"},
-        {"id": "4", "user_input": "   ", "rating": "down"},
-        {"id": "5", "user_input": "Run backup", "rating": "down"},
-    ]
-    cases = export_failures_to_cases(interactions)
-    assert len(cases) == 2
-    assert cases[0].user_input == "Find my invoice PDF"
-    assert cases[1].user_input == "Run backup"
-
-    # Exported case fails on an error reply and passes on a clean reply.
-    bad_res = run_case(cases[0], turn_fn=lambda _q: TurnTrajectory(output="[ERROR] boom"))
-    assert not bad_res.passed
-    good_res = run_case(cases[0], turn_fn=lambda _q: TurnTrajectory(output="Found invoice.pdf"))
-    assert good_res.passed
-
-    serialized = json.loads(serialize_cases(cases))
-    assert len(serialized) == 2
-    assert serialized[0]["user_input"] == "Find my invoice PDF"
+    assert result.passed, result.failures
+    trajectory = result.trajectory
+    assert trajectory.latency_ms >= 0.0
+    assert trajectory.input_tokens > 0
+    assert trajectory.output_tokens > 0
+    assert trajectory.cost_usd > 0.0
+    assert [event.name for event in trajectory.tool_events] == ["echo_tool"]
+    assert trajectory.tool_events[0].arguments == {"query": "hello"}

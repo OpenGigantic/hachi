@@ -26,14 +26,13 @@ Anti-fake contract
    checks ``result.passed`` and calls ``raise typer.Exit(code=1)`` when any case
    fails.
 
-Cost limitation
----------------
-``ScriptedLLMClient`` has no real cost meter; it is entirely offline.
-``TurnTrajectory.cost_usd`` is therefore always ``0.0`` for replay-based runs.
-Do NOT include ``max_cost_usd`` assertions in ``DEFAULT_REPLAY_SUITE``; checking
-a real threshold against a synthetic 0.0 cost would be meaningless.  If you
-want to exercise the cost-assertion code path, do it in a unit test with an
-explicit synthetic ``TurnTrajectory``.
+Cost capture
+------------
+``ScriptedLLMClient`` is entirely offline, but ``make_replay_turn_fn`` reads
+accumulated spend from the loop's ``CostTracker``.  ``TurnTrajectory.cost_usd``
+therefore reflects the usage that the scripted responses report instead of a
+hard-coded ``0.0``.  The cases in ``corpus.py`` script responses without token
+usage, so their cost stays ``0.0``.
 """
 
 from __future__ import annotations
