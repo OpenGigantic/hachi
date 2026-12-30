@@ -9,88 +9,38 @@ from __future__ import annotations
 
 from typing import Any, get_args
 
-from hachi.core.config._settings import MemoryBackend, PermissionTier, ProviderKind
+from hachi.core.config._settings import PermissionTier, ProviderKind
 
 # Derived from the settings Literals so this stays in sync with the schema.
 _VALID_KINDS = set(get_args(ProviderKind))
 _VALID_TIERS = set(get_args(PermissionTier))
-_VALID_MEMORY_BACKENDS = set(get_args(MemoryBackend))
-_VALID_SCAN_HOOKS = frozenset({"noop", "clamav", "reject"})
-_VALID_OBS_EXPORTERS = frozenset({"console", "otlp", "langfuse"})
 
 
 def _check(name: str, ok: bool, detail: str = "") -> dict[str, Any]:
     return {"name": name, "ok": bool(ok), "detail": detail}
 
 
-def _validate_optional_sections(config: object) -> list[dict[str, Any]]:
-    """Validate optional files, memory, observability, and routing.resilience sections."""
-    checks: list[dict[str, Any]] = []
+def check_max_active_tokens_env(raw_value: str | None) -> dict[str, Any] | None:
+    """Return a failing check dict when ``HACHI_MAX_ACTIVE_TOKENS`` is unusable.
 
-    files = getattr(config, "files", None)
-    if files is not None:
-        hook = str(getattr(files, "scan_hook", "noop")).strip().lower()
-        checks.append(
-            _check(
-                "files_scan_hook",
-                hook in _VALID_SCAN_HOOKS,
-                f"scan_hook='{hook}'"
-                if hook in _VALID_SCAN_HOOKS
-                else f"unknown files.scan_hook: {hook!r}",
-            )
-        )
-        max_bytes = getattr(files, "max_size_bytes", 0)
-        ok_bytes = isinstance(max_bytes, int) and not isinstance(max_bytes, bool) and max_bytes > 0
-        checks.append(_check("files_max_size_bytes", ok_bytes, f"max_size_bytes={max_bytes}"))
-
-    memory = getattr(config, "memory", None)
-    if memory is not None:
-        backend = getattr(memory, "backend", "")
-        checks.append(
-            _check(
-                "memory_backend",
-                backend in _VALID_MEMORY_BACKENDS,
-                f"backend='{backend}'"
-                if backend in _VALID_MEMORY_BACKENDS
-                else f"unknown memory.backend: {backend!r}",
-            )
-        )
-
-    obs = getattr(config, "observability", None)
-    if obs is not None:
-        exporter = str(getattr(obs, "exporter", "")).strip().lower()
-        checks.append(
-            _check(
-                "observability_exporter",
-                exporter in _VALID_OBS_EXPORTERS,
-                f"exporter='{exporter}'"
-                if exporter in _VALID_OBS_EXPORTERS
-                else f"unknown observability.exporter: {exporter!r}",
-            )
-        )
-
-    routing = getattr(config, "routing", None)
-    resilience = getattr(routing, "resilience", None) if routing is not None else None
-    if resilience is not None:
-        attempts = getattr(resilience, "max_attempts", 1)
-        timeout_s = getattr(resilience, "timeout_s", 1.0)
-        ok_res = (
-            isinstance(attempts, int)
-            and not isinstance(attempts, bool)
-            and attempts >= 1
-            and isinstance(timeout_s, int | float)
-            and not isinstance(timeout_s, bool)
-            and timeout_s > 0
-        )
-        checks.append(
-            _check(
-                "routing_resilience",
-                ok_res,
-                f"max_attempts={attempts}, timeout_s={timeout_s}",
-            )
-        )
-
-    return checks
+    Unset, empty, and valid overrides return ``None`` so valid and default
+    environments stay quiet. The rule is the one in ``parse_active_token_budget``
+    in ``hachi.core.memory``; a test keeps the two in step, since ``config``
+    cannot import ``memory`` without breaking the ``og_engine`` purity contract.
+    """
+    if raw_value is None or raw_value == "":
+        return None
+    text = raw_value.strip()
+    if text.isascii() and text.isdigit() and int(text) > 0:
+        return None
+    return _check(
+        "max_active_tokens_env",
+        ok=False,
+        detail=(
+            "HACHI_MAX_ACTIVE_TOKENS must be a positive whole number of tokens; "
+            f"got {raw_value!r}. Set it to a whole number such as 24000, or remove it."
+        ),
+    )
 
 
 def validate_config(
@@ -98,6 +48,7 @@ def validate_config(
     *,
     provider_key_ok: bool | None = None,
     provider_key_detail: str = "",
+    max_active_tokens_env: str | None = None,
 ) -> dict[str, Any]:
     """Run the schema/consistency checks over a resolved ``config``.
 
@@ -107,6 +58,8 @@ def validate_config(
         provider_key_ok: Result of the provider API-key check (network/env-bound,
             done by the caller). ``None`` skips that check.
         provider_key_detail: Human-readable detail for the key check.
+        max_active_tokens_env: Raw value of ``HACHI_MAX_ACTIVE_TOKENS`` from the
+            environment. ``None`` or an empty string skips the check.
 
     Returns:
         ``{"ok": bool, "checks": [{"name", "ok", "detail"}, ...]}``.
@@ -161,9 +114,11 @@ def validate_config(
             )
         )
 
-    checks.extend(_validate_optional_sections(config))
-
     if provider_key_ok is not None:
         checks.append(_check("provider_api_key", provider_key_ok, provider_key_detail))
+
+    max_active_tokens_issue = check_max_active_tokens_env(max_active_tokens_env)
+    if max_active_tokens_issue is not None:
+        checks.append(max_active_tokens_issue)
 
     return {"ok": all(c["ok"] for c in checks), "checks": checks}

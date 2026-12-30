@@ -1,5 +1,7 @@
 """Google Docs service plugin."""
 
+from typing import Any
+
 from hachi.core.agent import ToolRegistry
 from hachi.core.security import guard_untrusted
 from hachi.integrations.google.service import GoogleService
@@ -8,6 +10,29 @@ from hachi.integrations.google.service import GoogleService
 # The Docs API can return very large documents; we cap at 50 000 chars
 # to avoid context-window exhaustion.
 _READ_DOC_CHAR_LIMIT = 50_000
+
+
+def _document_text(content: list[dict[str, Any]]) -> list[str]:
+    """Return the text runs of structural elements in reading order, tables included."""
+    chunks: list[str] = []
+    for element in content:
+        if "paragraph" in element:
+            chunks.extend(
+                item["textRun"]["content"]
+                for item in element["paragraph"].get("elements", [])
+                if "textRun" in item
+            )
+        elif "table" in element:
+            for row in element["table"].get("tableRows", []):
+                # A cell can hold several paragraphs, and a row is one line.
+                cells = (
+                    " ".join("".join(_document_text(cell.get("content", []))).split())
+                    for cell in row.get("tableCells", [])
+                )
+                chunks.append(" | ".join(cells) + "\n")
+        elif "tableOfContents" in element:
+            chunks.extend(_document_text(element["tableOfContents"].get("content", [])))
+    return chunks
 
 
 class DocsService(GoogleService):
@@ -46,17 +71,7 @@ class DocsService(GoogleService):
         try:
             doc = self.client.get(f"https://docs.googleapis.com/v1/documents/{doc_id}")
             content = doc.get("body", {}).get("content", [])
-            text_chunks: list[str] = []
-
-            for element in content:
-                if "paragraph" in element:
-                    text_chunks.extend(
-                        element_item["textRun"]["content"]
-                        for element_item in element["paragraph"].get("elements", [])
-                        if "textRun" in element_item
-                    )
-
-            raw_text = "".join(text_chunks)
+            raw_text = "".join(_document_text(content))
 
             # UC-DOCS-002: cap very large documents
             truncated = False

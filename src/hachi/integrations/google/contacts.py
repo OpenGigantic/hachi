@@ -9,6 +9,8 @@ from hachi.integrations.google.service import GoogleService
 from hachi.integrations.validators import validate_email, validate_phone
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from hachi.core.agent import ToolRegistry
 
 
@@ -33,35 +35,40 @@ class ContactsService(GoogleService):
     def required_scopes(self) -> list[str]:
         return ["https://www.googleapis.com/auth/contacts"]
 
-    def search_contact(self, name: str) -> str:
-        """Search contacts by display name substring.
-
-        Note: matching is substring-based (case-insensitive) against the full
-        contact list; for large address books consider the People API
-        ``searchContacts`` endpoint instead.
-        """
-        try:
+    def _connections(self) -> Iterator[dict[str, Any]]:
+        """Yield every contact, one page of at most 1,000 at a time."""
+        params: dict[str, Any] = {
+            "personFields": "names,emailAddresses,phoneNumbers",
+            "pageSize": 1000,
+        }
+        while True:
             response = self.client.get(
-                "https://people.googleapis.com/v1/people/me/connections"
-                "?personFields=names,emailAddresses,phoneNumbers&pageSize=1000"
+                "https://people.googleapis.com/v1/people/me/connections", params=dict(params)
             )
+            yield from response.get("connections", [])
+            token = response.get("nextPageToken")
+            if not token:
+                return
+            params["pageToken"] = token
 
-            search_lower = name.lower()
-            matches = [
-                _contact_summary(person)
-                for person in response.get("connections", [])
-                if any(
-                    search_lower in n.get("displayName", "").lower()
-                    for n in person.get("names", [])
-                )
-            ]
-
-            if not matches:
-                return f"No contacts found matching '{name}'."
-
-            return f"Found {len(matches)} match(es) for '{name}':\n{json.dumps(matches, indent=2)}"
+    def search_contact(self, name: str) -> str:
+        """Search all contacts by display name substring, ignoring case."""
+        search_lower = name.lower()
+        matches: list[dict[str, Any]] = []
+        note = ""
+        try:
+            for person in self._connections():
+                names = [n.get("displayName", "").lower() for n in person.get("names", [])]
+                if any(search_lower in shown for shown in names):
+                    matches.append(_contact_summary(person))
         except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
-            return f"Failed to search Google Contacts: {e!s}"
+            if not matches:
+                return f"Failed to search Google Contacts: {e!s}"
+            note = f"\n[The search stopped early, so there may be more: {e!s}]"
+        if not matches:
+            return f"No contacts found matching '{name}'."
+        found = json.dumps(matches, indent=2)
+        return f"Found {len(matches)} match(es) for '{name}':\n{found}{note}"
 
     def create_contact(self, name: str, email: str) -> str:
         """Create a new Google Contact after validating the email address."""

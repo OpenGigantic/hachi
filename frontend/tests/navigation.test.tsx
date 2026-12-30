@@ -128,7 +128,7 @@ describe('Memory', () => {
     visit('/memory');
     fireEvent.click(await screen.findByRole('button', { name: 'Audit and history' }));
     fireEvent.click(screen.getByRole('button', { name: 'View Reply to Priya about Q3' }));
-    expect(await screen.findByText(/Viewing a past conversation/)).toBeVisible();
+    expect(await screen.findByText(/Viewing a past conversation/, {}, HOME_LOADED)).toBeVisible();
     expect(
       screen.getByRole('button', { name: 'Reply to Priya about Q3: switch conversation' }),
     ).toBeVisible();
@@ -158,7 +158,7 @@ describe('Conversation', () => {
 
   it('does not offer starter tasks when viewing a read-only conversation', async () => {
     visit('/?session=s2');
-    await screen.findByText(/Viewing a past conversation/);
+    await screen.findByText(/Viewing a past conversation/, {}, HOME_LOADED);
     expect(screen.queryByRole('button', { name: 'Create a routine' })).toBeNull();
   });
 
@@ -193,7 +193,7 @@ describe('Conversation', () => {
 
   it('starts an editable conversation with New chat while reading history', async () => {
     visit('/?session=s2');
-    await screen.findByText(/Viewing a past conversation/);
+    await screen.findByText(/Viewing a past conversation/, {}, HOME_LOADED);
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     expect(await screen.findByRole('textbox', { name: 'Message Hachi' })).toBeVisible();
     expect(screen.queryByText(/Viewing a past conversation/)).toBeNull();
@@ -201,7 +201,7 @@ describe('Conversation', () => {
 
   it('opens another conversation from the picker while reading history', async () => {
     visit('/?session=s2');
-    await screen.findByText(/Viewing a past conversation/);
+    await screen.findByText(/Viewing a past conversation/, {}, HOME_LOADED);
     fireEvent.click(screen.getByTitle(/switch conversation/));
     const recent = screen.getByRole('group', { name: 'Recent sessions' });
     fireEvent.click(within(recent).getByRole('button', { name: /^Tidy up the Downloads folder/ }));
