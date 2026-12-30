@@ -1,0 +1,80 @@
+name: Web UI pictures
+
+# Pictures of every page of the web UI before and after a pull request, for the reviewer.
+# The summary of the run names the pages that differ, and its artifacts hold the pictures.
+# A difference passes. A script error, a page wider than the screen, or a call to another
+# server fails (scripts/compare_screens.py).
+on:
+  pull_request:
+    paths:
+      - "frontend/**"
+      - "scripts/compare_screens.py"
+      - ".github/workflows/web-ui-pictures.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-ui-pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: "1"
+
+jobs:
+  compare:
+    name: Pages in ${{ matrix.engine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # WebKit draws the desktop app on macOS and Linux, and Chromium's engine on Windows.
+        engine: [chromium, webkit]
+    # Playwright 1.60, the version in uv.lock, has no browsers for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The second commit is the base branch, because the first one is the merge of both.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build the web UI before and after
+        env:
+          VITE_HACHI_USE_MOCKS: "true"
+        run: |
+          git worktree add "$RUNNER_TEMP/base" HEAD^1
+          for side in "old $RUNNER_TEMP/base" "new $GITHUB_WORKSPACE"; do
+            read -r name folder <<< "$side"
+            npm ci --prefix "$folder/frontend"
+            npm run --prefix "$folder/frontend" build -- --outDir "$RUNNER_TEMP/$name" --emptyOutDir
+          done
+
+      - name: Install the browser
+        run: uv run --extra browser playwright install --with-deps ${{ matrix.engine }}
+
+      - name: Compare the pages
+        id: compare
+        run: >
+          uv run --extra browser python scripts/compare_screens.py
+          "$RUNNER_TEMP/old" "$RUNNER_TEMP/new" pictures --engine ${{ matrix.engine }}
+
+      - name: Show the result
+        if: always() && steps.compare.outcome != 'skipped'
+        run: cat pictures/*.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the pictures
+        if: always() && steps.compare.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.engine }}
+          path: pictures
+          retention-days: 14
