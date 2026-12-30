@@ -11937,6 +11937,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 
+### BB-1516: Missing gateway API subpaths returned `index.html`
+
+- Symptom: A request to a nonexistent endpoint under a gateway API namespace, such as `/files/missing/content` or `/runs/missing/events`, returned HTTP 200 with `index.html` when `hachi serve` mounted the web UI.
+- Root cause: `_SPAStaticFiles._NON_SPA_PREFIXES` listed only 7 of the gateway's API namespaces, so requests under every other namespace fell through to the SPA fallback.
+- Fix: All gateway API namespaces live in `NON_SPA_API_PREFIXES` in `src/hachi/gateway/middleware/api_prefix.py`, and a test holds that list to the multi-segment prefixes of the registered `APIRoute`s.
+- Avoid: Keep `_SPAStaticFiles._NON_SPA_PREFIXES` equal to the gateway's registered multi-segment API namespaces, so a missing API route stays a 404.
+- Locked by: `tests/test_serve_frontend_routing.py::test_unknown_gateway_api_subpaths_return_404_not_spa` and `tests/test_serve_frontend_routing.py::test_every_gateway_api_prefix_is_excluded_from_spa_fallback`.
+
 ### BB-1515: Failed `.ogpack` checksums left unverified files installed, and raw TOML broke escaping
 
 - Symptom: Installing a `.ogpack` whose SHA-256 check failed left its `.og` files inside `skills/packs/<id>/`.

@@ -128,6 +128,61 @@ def test_unknown_api_prefix_does_not_get_html(client) -> None:
     assert not _is_spa(resp)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/approvals/nonexistent/action",
+        "/authoring/nonexistent",
+        "/channels/nonexistent",
+        "/files/nonexistent/content",
+        "/integrations/nonexistent/status",
+        "/interactions/nonexistent",
+        "/jarvis/nonexistent",
+        "/og/nonexistent",
+        "/permissions/nonexistent",
+        "/runs/nonexistent/events",
+        "/runtime/nonexistent",
+        "/schedules/nonexistent",
+        "/skills/nonexistent",
+        "/spend/nonexistent",
+        "/subagents/nonexistent",
+        "/voice/nonexistent",
+    ],
+)
+def test_unknown_gateway_api_subpaths_return_404_not_spa(client, path: str) -> None:
+    """Missing endpoints under any gateway API prefix return 404 rather than index.html."""
+    resp = client.get(path)
+    assert resp.status_code == 404, f"{path} returned {resp.status_code}"
+    assert not _is_spa(resp), f"{path} fell back to index.html"
+
+
+def test_every_gateway_api_prefix_is_excluded_from_spa_fallback(client) -> None:
+    """The SPA fallback lists exactly the gateway's multi-segment API namespaces.
+
+    The namespaces come from the routes the gateway registers, so a namespace without an
+    entry fails, and an entry with no multi-segment route fails too. ``/api/`` is the
+    UI-facing prefix the middleware strips, so it has no route of its own.
+    """
+    from fastapi.routing import APIRoute
+
+    from hachi.gateway.fastapi_app import _SPAStaticFiles
+    from hachi.gateway.middleware.api_prefix import API_PREFIX
+
+    api_prefixes = {
+        f"{parts[0]}/"
+        for route in client.app.routes
+        if isinstance(route, APIRoute)
+        for parts in [route.path.strip("/").split("/")]
+        if len(parts) > 1 and parts[0]
+    }
+    expected = api_prefixes | {f"{API_PREFIX.strip('/')}/"}
+    listed = set(_SPAStaticFiles._NON_SPA_PREFIXES)
+    missing = expected - listed
+    extra = listed - expected
+    assert not missing, f"API prefixes missing from _NON_SPA_PREFIXES: {sorted(missing)}"
+    assert not extra, f"Entries in _NON_SPA_PREFIXES with no API route: {sorted(extra)}"
+
+
 def test_service_descriptor_remains_reachable_at_status(client) -> None:
     """The descriptor moved off "/" but must stay reachable."""
     resp = client.get("/status")

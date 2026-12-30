@@ -32,6 +32,35 @@ API_PREFIX = "/api"
 #: ASGI scope key set on every request that arrived through :data:`API_PREFIX`.
 API_PREFIXED_SCOPE_KEY = "hachi.api_prefixed"
 
+#: API path prefixes that must return 404 rather than falling back to ``index.html``
+#: when the gateway serves the bundled web UI (BB-1516).
+NON_SPA_API_PREFIXES: tuple[str, ...] = (
+    "api/",
+    "v1/",
+    "approvals/",
+    "authoring/",
+    "capabilities/",
+    "channels/",
+    "config/",
+    "files/",
+    "integrations/",
+    "interactions/",
+    "jarvis/",
+    "jobs/",
+    "memory/",
+    "og/",
+    "permissions/",
+    "runs/",
+    "runtime/",
+    "schedules/",
+    "sessions/",
+    "setup/",
+    "skills/",
+    "spend/",
+    "subagents/",
+    "voice/",
+)
+
 
 class ApiPrefixMiddleware:
     """Strip the ``/api`` prefix that the bundled web UI calls the gateway through.

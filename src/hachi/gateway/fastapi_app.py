@@ -46,7 +46,7 @@ from hachi.gateway.errors import (
     register_local_error_handlers,
     register_provider_error_handlers,
 )
-from hachi.gateway.middleware.api_prefix import API_PREFIXED_SCOPE_KEY, ApiPrefixMiddleware
+from hachi.gateway.middleware import api_prefix
 from hachi.gateway.middleware.json_text import JsonTextMiddleware
 from hachi.gateway.middleware.page_navigation import PageNavigationMiddleware
 from hachi.gateway.routes.approvals import build_approvals_router
@@ -188,7 +188,7 @@ class _SPAStaticFiles(StaticFiles):
     rather than a confusing HTML body (BB-1482).
     """
 
-    _NON_SPA_PREFIXES = ("api/", "v1/", "sessions/", "config/", "setup/", "memory/", "jobs/")
+    _NON_SPA_PREFIXES = api_prefix.NON_SPA_API_PREFIXES
 
     async def get_response(self, path: str, scope: Any) -> Response:
         try:
@@ -198,7 +198,7 @@ class _SPAStaticFiles(StaticFiles):
             # path arrives as "api\..." and must be normalized before the check (BB-125).
             posix_path = path.replace("\\", "/")
             is_api = posix_path.startswith(self._NON_SPA_PREFIXES) or bool(
-                scope.get(API_PREFIXED_SCOPE_KEY)
+                scope.get(api_prefix.API_PREFIXED_SCOPE_KEY)
             )
             if exc.status_code != 404 or is_api or posix_path.startswith("assets/"):
                 raise
@@ -590,7 +590,7 @@ def create_gateway_app(
             app.add_middleware(PageNavigationMiddleware)
             # The UI always calls "/api", so the gateway strips it when it serves the UI.
             # Added last, so it runs first and page loads can be told from "/api" calls.
-            app.add_middleware(ApiPrefixMiddleware)
+            app.add_middleware(api_prefix.ApiPrefixMiddleware)
             _log.info("Frontend mounted from %s", _dist)
         else:
             _log.warning("frontend_dist '%s' is not a directory; skipping static mount", _dist)
