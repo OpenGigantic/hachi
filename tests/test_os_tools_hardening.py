@@ -11,6 +11,7 @@ Covers:
 from __future__ import annotations
 
 import subprocess
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -398,26 +399,30 @@ def test_run_shell_script_denied_at_guided_tier(tmp_path: Path) -> None:
 
 
 def test_notifier_windows_dispatch_is_non_blocking() -> None:
-    """Windows toast must return quickly (daemon thread), not block ~8s."""
-    calls: list[float] = []
+    """BB-1150: the Windows toast must return before the PowerShell call ends (daemon thread)."""
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
 
     def _slow_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:  # type: ignore[override]
-        # Simulate the ~4.5s PowerShell balloon wait.
-        start = time.monotonic()
-        time.sleep(0.1)  # Use a shorter sleep to keep tests fast.
-        calls.append(time.monotonic() - start)
+        # Hold the call like the ~4.5s PowerShell balloon wait, until the test releases it.
+        started.set()
+        release.wait(timeout=5)
+        finished.set()
         return subprocess.CompletedProcess(cmd, 0)
 
     notifier = DesktopNotifier(runner=_slow_runner)
 
-    with mock.patch("hachi.core.devices._notifier._platform", return_value="windows"):
-        t0 = time.monotonic()
-        result = notifier.send("Test", "Body")
-        elapsed = time.monotonic() - t0
+    try:
+        with mock.patch("hachi.core.devices._notifier._platform", return_value="windows"):
+            result = notifier.send("Test", "Body")
 
-    # The call must return well before the simulated subprocess finishes.
-    assert elapsed < 0.05, f"send() blocked for {elapsed:.3f}s; expected near-zero (non-blocking)"
-    assert "queued" in result.lower()
+        # The call must return while the simulated subprocess is still running.
+        assert not finished.is_set(), "send() waited for the PowerShell call to end"
+        assert "queued" in result.lower()
+        assert started.wait(timeout=5), "the PowerShell call never ran"
+    finally:
+        release.set()
 
 
 def test_notifier_windows_user_content_via_env_vars_not_interpolated() -> None:
@@ -459,18 +464,29 @@ def test_notifier_windows_user_content_via_env_vars_not_interpolated() -> None:
 
 
 def test_notifier_prewarm_does_not_block(tmp_path: Path) -> None:
-    """DesktopNotifier constructor must return immediately even on Windows (prewarm is async)."""
-    runner = _RecordingRunner()
+    """BB-1150: on Windows, the DesktopNotifier constructor must not wait for the prewarm call."""
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
 
-    with mock.patch("sys.platform", "win32"):
-        t0 = time.monotonic()
-        # prewarm=True is the default; patch platform so the branch is taken.
-        notifier = DesktopNotifier(runner=runner, prewarm=True)
-        elapsed = time.monotonic() - t0
+    def _slow_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:  # type: ignore[override]
+        started.set()
+        release.wait(timeout=5)
+        finished.set()
+        return subprocess.CompletedProcess(cmd, 0)
 
-    assert elapsed < 0.1, f"Constructor blocked {elapsed:.3f}s; prewarm must be async"
-    # Runner may or may not have fired yet (it's in a daemon thread); that's fine.
-    _ = notifier  # silence unused warning
+    # Prewarm only runs with the default runner, so replace the subprocess call under it.
+    try:
+        with (
+            mock.patch("sys.platform", "win32"),
+            mock.patch("subprocess.run", _slow_runner),
+        ):
+            DesktopNotifier(prewarm=True)
+
+            assert not finished.is_set(), "the constructor waited for the prewarm call to end"
+            assert started.wait(timeout=5), "the prewarm call never ran"
+    finally:
+        release.set()
 
 
 def test_notifier_prewarm_skipped_when_runner_injected() -> None:
@@ -489,3 +505,67 @@ def test_notifier_prewarm_skipped_when_runner_injected() -> None:
         "Prewarm runner was called despite a custom runner being injected; "
         "prewarm should be disabled in test mode (runner is not None)."
     )
+
+
+def test_plain_move_allowed_in_guided_tier_without_allow_delete(tmp_path: Path) -> None:
+    """Plain non-overwriting move within allowed writable folders needs no delete permission."""
+    gate, allowed_dir, _blocked_dir = _make_gate(tmp_path)
+
+    src = allowed_dir / "source.txt"
+    src.write_text("payload", encoding="utf-8")
+    dst = allowed_dir / "renamed.txt"
+
+    registry = ToolRegistry()
+    register_os_tools(registry, gate=gate)
+
+    result = registry._tools["run_terminal_command"](
+        command=f"move {src} {dst}",
+        cwd=str(allowed_dir),
+    )
+
+    assert "Permission Denied" not in result, f"Unexpected denial: {result!r}"
+    assert dst.exists()
+    assert not src.exists()
+
+
+def test_move_overwrite_still_denied_without_allow_delete(tmp_path: Path) -> None:
+    """Overwriting an existing destination still requires delete permission."""
+    gate, allowed_dir, _blocked_dir = _make_gate(tmp_path)
+
+    src = allowed_dir / "source.txt"
+    src.write_text("new", encoding="utf-8")
+    dst = allowed_dir / "existing.txt"
+    dst.write_text("old", encoding="utf-8")
+
+    registry = ToolRegistry()
+    register_os_tools(registry, gate=gate)
+
+    result = registry._tools["run_terminal_command"](
+        command=f"move {src} {dst}",
+        cwd=str(allowed_dir),
+    )
+
+    assert "Permission Denied" in result, f"Expected denial, got: {result!r}"
+    assert src.exists()
+    assert dst.read_text(encoding="utf-8") == "old"
+
+
+def test_move_force_still_denied_without_allow_delete(tmp_path: Path) -> None:
+    """Force moves (-f) still require delete permission."""
+    gate, allowed_dir, _blocked_dir = _make_gate(tmp_path)
+
+    src = allowed_dir / "source.txt"
+    src.write_text("payload", encoding="utf-8")
+    dst = allowed_dir / "forced.txt"
+
+    registry = ToolRegistry()
+    register_os_tools(registry, gate=gate)
+
+    result = registry._tools["run_terminal_command"](
+        command=f"mv -f {src} {dst}",
+        cwd=str(allowed_dir),
+    )
+
+    assert "Permission Denied" in result, f"Expected denial, got: {result!r}"
+    assert src.exists()
+    assert not dst.exists()

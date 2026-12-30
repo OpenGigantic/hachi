@@ -18,6 +18,7 @@ Supported integration types:
 
 import logging
 import smtplib
+from collections.abc import Mapping
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import TYPE_CHECKING, Any
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from hachi.core.agent import ToolRegistry
+from hachi.core.security import guard_untrusted
 from hachi.og_engine.parser import OGNode
 
 if TYPE_CHECKING:
@@ -33,6 +35,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ALLOWED_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
+
+
+def _request_sends(tool_input: Mapping[str, object]) -> bool:
+    """Return whether a call sends an email, or an HTTP request that does more than read."""
+    reads = str(tool_input.get("method", "")).upper() in {"GET", "HEAD"}
+    return not reads or bool(tool_input.get("body"))
 
 
 class IntegrationRuntime:
@@ -123,6 +131,9 @@ class IntegrationRuntime:
             # Build the tool schema from the node's ::tool block
             schema = self._build_tool_schema(node)
             if schema:
+                registry.access.declare(
+                    self._handlers[name], reads_only=False, sends=_request_sends
+                )
                 registry.register(schema, self._handlers[name])
 
     def shutdown(self) -> None:
@@ -267,9 +278,11 @@ class IntegrationRuntime:
                     resp = client.request(method, url, content=content, headers=headers)
                     resp.raise_for_status()
                     response_body = resp.text
-                    return f"Status: {resp.status_code}\n{response_body[:2000]}"
+                    body_text, _ = guard_untrusted(response_body[:2000], source=node.name)
+                    return f"Status: {resp.status_code}\n{body_text}"
             except httpx.HTTPStatusError as e:
-                return f"HTTP Error {e.response.status_code}: {e.response.text[:500]}"
+                error_text, _ = guard_untrusted(e.response.text[:500], source=node.name)
+                return f"HTTP Error {e.response.status_code}: {error_text}"
             except Exception as e:  # noqa: BLE001 - the tool reports the failure to the model
                 return f"Request failed: {e!s}"
 

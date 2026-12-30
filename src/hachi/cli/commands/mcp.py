@@ -6,8 +6,15 @@ import json
 
 import typer
 from rich.console import Console
+from rich.markup import escape
+
+from hachi.cli.first_run import _load_usable_settings
+from hachi.core.config import SettingsFileError, get_hachi_paths, remove_mcp_server_setting
+from hachi.core.mcp import configured_servers
+from hachi.core.storage import deleting
 
 console = Console()
+errors = Console(stderr=True)
 
 mcp_app = typer.Typer(help="Manage Model Context Protocol (MCP) server connections.")
 
@@ -38,47 +45,52 @@ args: -y {package}
 def mcp_list(
     as_json: bool = typer.Option(False, "--json", help="Emit the server list as JSON."),
 ) -> None:
-    """List all configured MCP servers and the tools each one exposes.
+    """List all configured MCP servers.
 
-    MCP servers are declared as .og nodes with role=mcp. Each entry shows the
-    server name, npx command, and how many tools it advertises. This command
-    reads the static declarations only; a server reports an accurate tool count
-    only while it runs (during an active agent session)."""
+    Shows the servers from .og nodes with role=mcp, which `hachi mcp add` writes, and those
+    from settings.toml, where the web UI saves them. Values of environment variables and
+    headers are not shown. This command reads the configuration only; a server's tools are
+    known only while it runs (during an active agent session).
+    """
     from hachi.gateway.workspace import get_skills_dir
     from hachi.og_engine.engine import SkillEngine
 
     engine = SkillEngine()
     engine.load_directory(get_skills_dir())
-    nodes = engine.get_nodes_by_role("mcp")
+    settings = _load_usable_settings(errors)
+    configured = configured_servers(engine.get_nodes_by_role("mcp"), settings.mcp_servers)
 
     if as_json:
         servers = [
             {
-                "name": n.name,
-                "command": n.config.get("command", ""),
-                "args": n.config.get("args", ""),
-                "env_vars": [k for k in n.config if k.startswith("env_")],
+                "name": server.name,
+                "command": server.command,
+                "args": server.args,
+                "url": server.url,
+                "env_vars": [f"env_{name}" for name in server.env_names],
+                "enabled": server.enabled,
             }
-            for n in nodes
+            for server in configured
         ]
         print(json.dumps({"servers": servers, "count": len(servers)}, indent=2))
         return
 
-    if not nodes:
+    if not configured:
         console.print(
             "[dim]No MCP servers configured.[/dim]\n"
             "Add one with: [cyan]hachi mcp add <name> <npm-package>[/cyan]"
         )
         return
 
-    console.print(f"[bold]MCP Servers[/bold]  ({len(nodes)} configured)\n")
-    for node in nodes:
-        command = node.config.get("command", "")
-        args = node.config.get("args", "")
-        env_keys = [k for k in node.config if k.startswith("env_")]
-        env_note = f"  [dim]env: {', '.join(k[4:] for k in env_keys)}[/dim]" if env_keys else ""
+    console.print(f"[bold]MCP Servers[/bold]  ({len(configured)} configured)\n")
+    for server in configured:
+        started_with = server.url or f"{server.command} {server.args}"
+        env_note = f"  [dim]env: {', '.join(server.env_names)}[/dim]" if server.env_names else ""
+        off_note = "" if server.enabled else "  [yellow](disabled)[/yellow]"
         console.print(
-            f"  [bold cyan]{node.name}[/bold cyan]  [dim]{command} {args}[/dim]{env_note}"
+            f"  [bold cyan]{server.name}[/bold cyan]  [dim]{escape(started_with)}[/dim]"
+            f"{env_note}{off_note}",
+            soft_wrap=True,
         )
 
 
@@ -91,13 +103,13 @@ def mcp_add(
     env: list[str] | None = _MCP_ENV_OPTION,
     as_json: bool = typer.Option(False, "--json", help="Emit the created file path as JSON."),
 ) -> None:
-    """Add a new MCP server by generating an .og node in your skills directory.
+    r"""Add a new MCP server by generating an .og node in your skills directory.
 
     Creates <skills-dir>/mcp-<name>.og with the command, package, and any env
     vars you supply. The server is activated the next time you start the agent.
 
     Example:
-        hachi mcp add github @modelcontextprotocol/server-github \\
+        hachi mcp add github @modelcontextprotocol/server-github \
             --env GITHUB_TOKEN=ghp_...
     """
     from hachi.gateway.workspace import get_skills_dir
@@ -119,6 +131,7 @@ def mcp_add(
         )
         raise typer.Exit(1)
 
+    is_off = _load_usable_settings(errors).mcp_servers.get(name, {}).get("enabled") is False
     og_text = _MCP_OG_TEMPLATE.format(name=name, package=package)
 
     env_lines: list[str] = []
@@ -137,10 +150,17 @@ def mcp_add(
         print(json.dumps({"name": name, "file": str(dest), "package": package}, indent=2))
         return
 
+    next_step = (
+        '[yellow]It is turned off in your settings.[/yellow] Remove "enabled = false" from '
+        f"{escape(f'[mcp_servers.{name}]')} in {get_hachi_paths().global_config_toml}, or turn "
+        "it on in the web UI."
+        if is_off
+        else "Restart the agent to activate this MCP server."
+    )
     console.print(
         f"[green]Created[/green] [cyan]{dest.name}[/cyan]\n"
         f"Package: {package}\n"
-        f"Restart the agent to activate this MCP server.\n"
+        f"{next_step}\n"
         f"[dim]Edit {dest} to add env vars or change the command.[/dim]"
     )
 
@@ -150,27 +170,39 @@ def mcp_remove(
     name: str = typer.Argument(..., help="Server name as used in `hachi mcp list`."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt."),
 ) -> None:
-    """Remove a user-added MCP server by deleting its .og node file.
+    """Remove an MCP server that you added with `hachi mcp add` or in the web UI.
 
-    Only removes files created by `hachi mcp add` (named mcp-<name>.og in
-    the user skills directory). System-managed or bundled MCP nodes are not touched.
+    Deletes the server's file (mcp-<name>.og in the user skills directory) and its entry in
+    settings.toml. System-managed or bundled MCP nodes are not touched.
     """
     from hachi.gateway.workspace import get_skills_dir
 
     skills_dir = get_skills_dir()
     target = skills_dir / f"mcp-{name}.og"
-    if not target.exists():
+    entry = _load_usable_settings(errors).mcp_servers.get(name, {})
+    in_settings = bool(entry.get("command") or entry.get("url"))
+    if not (target.exists() or in_settings):
         console.print(
-            f"[red]Not found:[/red] mcp-{name}.og in {skills_dir}\n"
+            f"[red]Not found:[/red] mcp-{name}.og in {skills_dir}, or {name} in settings.toml\n"
             f"Run [cyan]hachi mcp list[/cyan] to see configured servers."
         )
         raise typer.Exit(1)
 
+    places = ([target.name] if target.exists() else []) + ["settings.toml"] * in_settings
     if not yes:
-        confirm = typer.confirm(f"Remove MCP server '{name}' ({target.name})?")
+        confirm = typer.confirm(f"Remove MCP server '{name}' ({' and '.join(places)})?")
         if not confirm:
             console.print("[dim]Aborted.[/dim]")
             raise typer.Exit(0)
 
-    target.unlink()
-    console.print(f"[green]Removed[/green] {target.name}")
+    try:
+        with deleting(target) as had_file:
+            # The switch of a server with a file of its own has no use without the file.
+            remove_mcp_server_setting(name, get_hachi_paths(), with_switch=had_file)
+    except (OSError, SettingsFileError) as exc:
+        console.print(f"[red]Nothing was removed:[/red] {escape(str(exc))}", soft_wrap=True)
+        raise typer.Exit(1) from exc
+    console.print(
+        f"[green]Removed[/green] {name} from {' and '.join(places)}\n"
+        "[dim]Chats that are open keep it until you restart Hachi.[/dim]"
+    )

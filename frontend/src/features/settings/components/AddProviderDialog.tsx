@@ -6,6 +6,8 @@
 // key AND fetch the real model list, so the default-model field becomes a picker
 // instead of a guess that 404s. Allowed-models and custom headers live under
 // "Advanced". Edit mode: name is locked, kind can be switched; Test reuses the stored key.
+// The address, key, headers, and models belong to one service, so another one starts
+// without them, and the saved ones come back with the saved service.
 //
 // Submit delegates to the parent via onSave(name, spec), the same contract the
 // previous inline form used.
@@ -38,7 +40,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: false,
-    modelPlaceholder: 'claude-haiku-4-5',
+    modelPlaceholder: 'claude-haiku-5-5',
     defaultBaseUrl: '',
   },
   {
@@ -47,7 +49,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: true,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'gpt-4o-mini',
+    modelPlaceholder: 'gpt-6-luna',
     defaultBaseUrl: 'https://api.openai.com/v1',
   },
   {
@@ -56,7 +58,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'anthropic/claude-3.5-sonnet',
+    modelPlaceholder: 'openai/gpt-6-luna',
     defaultBaseUrl: '',
   },
   {
@@ -65,7 +67,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'llama-3.1-70b-versatile',
+    modelPlaceholder: 'openai/gpt-oss-120b',
     defaultBaseUrl: '',
   },
   {
@@ -74,7 +76,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'meta-llama/Llama-3-70b',
+    modelPlaceholder: 'meta-models/Muse-Glimmer-30B',
     defaultBaseUrl: '',
   },
   {
@@ -83,7 +85,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: true,
-    modelPlaceholder: 'deepseek-chat',
+    modelPlaceholder: 'deepseek-flash',
     defaultBaseUrl: '',
   },
   {
@@ -92,7 +94,7 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     needsBase: false,
     needsKey: true,
     headers: false,
-    modelPlaceholder: 'gemini-2.0-flash',
+    modelPlaceholder: 'gemini-3.5-flash-lite',
     defaultBaseUrl: '',
   },
   {
@@ -108,6 +110,13 @@ export const PROVIDER_KINDS: ProviderKind[] = [
 
 function kindOf(value: string): ProviderKind {
   return PROVIDER_KINDS.find((k) => k.value === value) ?? PROVIDER_KINDS[0];
+}
+
+/** The service's name, with a number when a provider has it already. */
+function suggestName(kind: string, takenNames: string[]): string {
+  let name = kind;
+  for (let n = 2; takenNames.includes(name); n += 1) name = `${kind}-${n}`;
+  return name;
 }
 
 interface HeaderRow {
@@ -128,17 +137,19 @@ export interface ProviderFormInitial {
 export function AddProviderDialog({
   isEditing,
   initial,
+  takenNames = [],
   onSave,
   onClose,
 }: {
   isEditing: boolean;
   initial?: ProviderFormInitial;
+  takenNames?: string[];
   onSave: (name: string, spec: ProviderSpec) => Promise<void>;
   onClose: () => void;
 }) {
   const headerIdRef = useRef(0);
 
-  const [name, setName] = useState(initial?.name ?? 'anthropic');
+  const [name, setName] = useState(initial?.name ?? suggestName('anthropic', takenNames));
   const [kind, setKind] = useState(initial?.kind ?? 'anthropic');
   const [model, setModel] = useState(initial?.model ?? '');
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? '');
@@ -147,7 +158,6 @@ export function AddProviderDialog({
   const [allowedRaw, setAllowedRaw] = useState(initial?.allowed_models_raw ?? '');
   const [headers, setHeaders] = useState<HeaderRow[]>(initial?.headers ?? []);
   const [nameAuto, setNameAuto] = useState(!isEditing); // name tracks kind until edited
-  const [baseAuto, setBaseAuto] = useState(!isEditing); // base url tracks kind until edited
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -159,17 +169,21 @@ export function AddProviderDialog({
   const [manualModel, setManualModel] = useState(false);
 
   const meta = kindOf(kind);
+  const isSavedKind = isEditing && kind === initial?.kind;
+  // A saved address counts for chats even when the service usually has its own.
+  const showsBase = meta.needsBase || (isSavedKind && !!initial?.base_url);
 
   function selectKind(value: string) {
-    const next = kindOf(value);
-    const switchingKind = value !== kind;
-    setKind(value);
-    if (nameAuto) setName(value);
-    if (baseAuto) setBaseUrl(next.defaultBaseUrl);
-    else if (switchingKind && (!baseUrl.trim() || baseUrl.trim() === meta.defaultBaseUrl)) {
-      setBaseUrl(next.defaultBaseUrl);
+    if (value !== kind) {
+      const saved = value === initial?.kind ? initial : undefined;
+      setKind(value);
+      setBaseUrl(saved?.base_url ?? kindOf(value).defaultBaseUrl);
+      setModel(saved?.model ?? '');
+      setAllowedRaw(saved?.allowed_models_raw ?? '');
+      setHeaders(saved?.headers ?? []);
+      setApiKey('');
     }
-    if (switchingKind) setModel('');
+    if (nameAuto) setName(suggestName(value, takenNames));
     // Target changed, so any earlier probe result no longer applies.
     setModels([]);
     setProbeResult(null);
@@ -309,7 +323,7 @@ export function AddProviderDialog({
           </div>
 
           {/* Base URL */}
-          {meta.needsBase && (
+          {showsBase && (
             <div>
               <label className={panelStyles.label} htmlFor="provider-base-url">
                 Base URL
@@ -318,10 +332,7 @@ export function AddProviderDialog({
                 id="provider-base-url"
                 className={panelStyles.input}
                 value={baseUrl}
-                onChange={(e) => {
-                  setBaseUrl(e.target.value);
-                  setBaseAuto(false);
-                }}
+                onChange={(e) => setBaseUrl(e.target.value)}
                 placeholder={meta.defaultBaseUrl}
               />
             </div>
@@ -331,7 +342,7 @@ export function AddProviderDialog({
           {meta.needsKey && (
             <div>
               <label className={panelStyles.label} htmlFor="provider-api-key">
-                API key{isEditing ? ' (leave blank to keep it, unless the address changes)' : ''}
+                API key{isSavedKind ? ' (leave blank to keep it, unless the address changes)' : ''}
               </label>
               <div className={styles.keyField}>
                 <input
@@ -340,7 +351,7 @@ export function AddProviderDialog({
                   className={styles.keyInput}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={isEditing ? '••••••••' : 'sk-…'}
+                  placeholder={isSavedKind ? '••••••••' : 'sk-…'}
                   autoComplete="new-password"
                 />
                 <button
@@ -464,7 +475,7 @@ export function AddProviderDialog({
                   className={panelStyles.input}
                   value={allowedRaw}
                   onChange={(e) => setAllowedRaw(e.target.value)}
-                  placeholder="e.g. claude-haiku-4-5, claude-sonnet-4-6"
+                  placeholder="e.g. claude-haiku-5-5, claude-sonnet-5-6"
                 />
               </div>
 

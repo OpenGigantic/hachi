@@ -54,8 +54,11 @@ def _is_stale(iso_date: str | None) -> bool:
         return True
 
 
-def _humanize_cron(cron: str) -> str:
-    """Return a label such as `weekdays at 09:00` for a cron expression, or the expression."""
+def _humanize_cron(cron: str, timezone: str | None) -> str:
+    """Return a label such as `weekdays at 09:00` for a cron expression, or the expression.
+
+    A time that isn't on the user's clock is marked, as in `weekdays at 09:00 UTC`.
+    """
     parts = cron.split()
     if len(parts) < 5:
         return cron
@@ -68,7 +71,8 @@ def _humanize_cron(cron: str) -> str:
         day_str = "weekdays"
     else:
         day_str = f"day {dow}"
-    time_str = f" at {hr.zfill(2)}:{mn.zfill(2)}" if hr != "*" and mn != "*" else ""
+    zone = " UTC" if timezone == "utc" else ""
+    time_str = f" at {hr.zfill(2)}:{mn.zfill(2)}{zone}" if hr != "*" and mn != "*" else ""
     return f"{day_str}{time_str}"
 
 
@@ -83,9 +87,11 @@ def _humanize_interval(interval_seconds: float) -> str:
     return f"every {round(secs / 86400)}d"
 
 
-def _humanize_schedule(kind: str, cron: str | None, interval_seconds: float | None) -> str:
+def _humanize_schedule(
+    kind: str, cron: str | None, interval_seconds: float | None, timezone: str | None
+) -> str:
     if kind == "cron" and cron:
-        return _humanize_cron(cron)
+        return _humanize_cron(cron, timezone)
     if kind == "interval" and interval_seconds is not None:
         return _humanize_interval(interval_seconds)
     return "scheduled"

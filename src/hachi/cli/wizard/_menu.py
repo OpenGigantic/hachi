@@ -110,14 +110,14 @@ def _read_escape_tail(fd: int, timeout: float = 0.05) -> str:
     two bytes is also wrong for longer sequences (``ESC [ 1 ; 5 A`` for
     Ctrl+arrow): the leftovers would be decoded as ordinary keypresses. So consume
     a whole CSI (``ESC [`` … final) or SS3 (``ESC O`` final) sequence, bounded by
-    a short deadline so a lone Escape returns promptly.
+    a short deadline so a lone Escape returns promptly. Bytes that are already
+    there are read after the deadline, too: a busy computer can let the program
+    wait for longer than that (BB-982).
     """
     buf = b""
     deadline = time.monotonic() + timeout
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
+        remaining = max(0.0, deadline - time.monotonic())
         try:
             ready, _, _ = select.select([fd], [], [], remaining)
         except (OSError, ValueError):

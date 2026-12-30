@@ -7,6 +7,7 @@ Start with the [README](../README.md) for what Hachi is and how to install it.
 
 - [Configuration](guides/configuration.md): every `settings.toml` key and environment variable, setting secrets on Windows, and the background daemon.
 - [Cookbook](guides/cookbook.md): recipes for common tasks.
+- [Desktop app](guides/desktop-app.md): use Hachi in its own window, and what to do when it can't start.
 - [Memory](guides/memory.md): how Hachi remembers across turns and sessions.
 - [Git sync](guides/git-sync.md): keep the memory graph in sync across devices.
 - [Releasing](guides/releasing.md): cut and publish a release.
@@ -17,6 +18,8 @@ Start with the [README](../README.md) for what Hachi is and how to install it.
 - [ObjectGraph format](reference/objectgraph-spec.md): the `.og` format, the reasoning behind it, and how the reader and transpiler work.
 - [Benchmark](reference/benchmark.md): how the `.og` token-savings number is measured.
 - [Memory recall benchmark](reference/memory-benchmark.md): how well each memory backend finds what Hachi stored, with the current results.
+- [Long-term memory benchmark](reference/long-term-memory-benchmark.md): whether Hachi remembers what people said in earlier sessions, compared with simpler memories.
+- [Desktop benchmark](reference/desktop-benchmark.md): what the desktop app costs in memory and processor time, and how that is measured.
 - [Product baseline](reference/product-baseline.md): measured 0.4.0 setup, eval, skill, memory, gate, and test baselines.
 - [`.og` security](reference/og-security.md): the trust tiers for skill files.
 - [Normative spec](../spec/og-spec-v1.0.md) and its [conformance fixtures](../spec/conformance/README.md): the machine-checked definition of the format.
@@ -24,10 +27,11 @@ Start with the [README](../README.md) for what Hachi is and how to install it.
 ## How the project works
 
 - [Architecture](architecture/README.md): the components, how a request flows through them, and the module layers.
+- [Desktop app architecture](architecture/desktop-app.md): how the window, the gateway, and macOS work together, and what a page may do.
 - [Decisions](DECISIONS.md): the running log of settled decisions, newest at the bottom.
 - [ADRs](architecture/adr/README.md): numbered records for major architectural choices.
 - [Bug bank](bug-bank.md): past bugs and the rule each one left behind, worth reading before you debug.
-- [Code standard](engineering/README.md): how code is organized and written, in Python and TypeScript, with the gateway API and test rules.
+- [Code standard](engineering/README.md): how code is organized and written, in Python, TypeScript, and Rust, with the gateway API and test rules.
 - [Test suite guide](testing/test-suite-guide.md): run focused tests, the full suite, frontend checks, preflight, and CI step by step.
 - [Writing style guide](style-guide.md): how to write docs, comments, commit messages, and UI text.
 

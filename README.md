@@ -52,6 +52,18 @@ irm https://raw.githubusercontent.com/OpenGigantic/hachi/main/install.ps1 | iex
 
 You can also install with `uv tool install hachi-og` or `pipx install hachi-og`.
 
+### Read PDFs and other documents
+
+Hachi reads text files and looks at pictures without anything else.
+For PDF, Word, and Excel files, add the `files` extra (about 25 MB), then restart Hachi:
+
+```bash
+uv tool install 'hachi-og[files]'
+```
+
+If you installed with `pipx`, run `pipx install --force 'hachi-og[files]'` instead.
+`hachi doctor` shows which files Hachi can read, and the command for your installation.
+
 ### From source
 
 You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
@@ -85,6 +97,8 @@ uv run hachi serve --open   # the same server, then the UI in your browser
 ```
 
 `hachi serve --open` opens the browser only after the gateway answers readiness, so the page is never a dead tab.
+
+The [desktop app](docs/guides/desktop-app.md) for macOS, Windows, and Linux shows the same web UI in a window of its own and starts Hachi for you.
 Set `HACHI_NO_BROWSER=1` to print the URL instead, for a machine with no display.
 `hachi quickstart` offers the same hand-off first on its last screen when it finds a build.
 
@@ -183,10 +197,10 @@ The [architecture overview](docs/architecture/README.md) covers the rest.
 
 ### Safety
 
-- Permission tiers: `sandbox`, `guided`, and `unrestricted`.
+- Permission tiers: `sandbox` (read-only), `guided` (asks before risky actions), and `unrestricted` (asks only before sending data out and deleting files, and you can turn both off).
 - Path and shell checks at call time, and a guard against server-side request forgery.
 - Cost caps per session and per turn, a daily spend ledger, and rate limits per sender.
-- Third-party content that looks like a prompt injection is wrapped and labeled as data before the model reads it.
+- Content from files, commands, the web, email and other integrations, MCP servers, and channels is labeled as data before the model reads it, with a stronger warning when it looks like a prompt injection.
 
 ### Skills
 

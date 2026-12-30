@@ -50,6 +50,19 @@ def test_allowlist_blocks_unknown_senders() -> None:
     assert "not authorized" in blocked.text
 
 
+def test_a_notice_is_answered_without_a_turn_and_only_to_an_allowed_sender() -> None:
+    asked: list[str] = []
+    router = ChannelRouter(lambda _s, text: asked.append(text) or "turn", allowlist=["1"])
+    photo = {"channel": "telegram", "text": "", "notice": "Hachi reads only text here."}
+
+    allowed = router.dispatch(InboundMessage(sender_id="1", **photo))
+    stranger = router.dispatch(InboundMessage(sender_id="2", **photo))
+
+    assert allowed.text == "Hachi reads only text here."
+    assert "not authorized" in stranger.text
+    assert asked == []
+
+
 def test_runner_error_becomes_friendly_reply() -> None:
     def boom(_session: str, _text: str) -> str:
         raise RuntimeError("model exploded")

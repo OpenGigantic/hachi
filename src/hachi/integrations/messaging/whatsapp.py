@@ -23,12 +23,14 @@ from typing import Any
 
 from hachi.core.config import read_env
 from hachi.core.security import validate_outbound_url
+from hachi.integrations.messaging.chat_text import split_plain
 
 # (url, json_payload, headers) -> (status_code, response_text)
 Poster = Callable[[str, dict[str, Any], dict[str, str]], tuple[int, str]]
 
-# WhatsApp rejects messages longer than this; truncate so a long reply still posts.
+# WhatsApp rejects a longer message, and Twilio takes less in its ``Body`` parameter.
 MAX_TEXT = 4096
+MAX_TWILIO_TEXT = 1600
 
 _META_API = "https://graph.facebook.com/v18.0/{phone_number_id}/messages"
 _TWILIO_API = "https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
@@ -130,8 +132,8 @@ def build_twilio_request(
 class WhatsAppSender:
     """Send WhatsApp messages via the Meta Cloud API or the Twilio API.
 
-    Mirrors the :class:`~hachi.channels.slack.SlackSender` and
-    :class:`~hachi.channels.discord.DiscordSender` design:
+    Mirrors the :class:`~hachi.integrations.messaging.slack.SlackSender` and
+    :class:`~hachi.integrations.messaging.discord.DiscordSender` design:
 
     - Credentials are resolved at call time, never at import/boot.
     - An injectable ``poster`` makes offline tests trivial.
@@ -180,17 +182,33 @@ class WhatsAppSender:
         twilio_ok = bool(self._twilio_sid and self._twilio_token and self._twilio_from)
         return meta_ok or twilio_ok
 
+    def max_text(self) -> int:
+        """Return how long one message may be with the provider that sends it."""
+        return MAX_TEXT if self._meta_token and self._meta_phone_id else MAX_TWILIO_TEXT
+
     def send(self, *, to: str, text: str) -> dict[str, Any]:
-        """Send a WhatsApp message.  Raises :class:`WhatsAppError` on failure.
+        """Send a text, as several messages when it is too long for one.
 
         Args:
             to: Recipient phone number (E.164 for Meta; ``whatsapp:+NNN`` or
                 bare number for Twilio; the prefix is added automatically).
-            text: Message body (truncated to :data:`MAX_TEXT` characters).
+            text: Message body.
 
         Returns:
             A dict with ``provider`` and ``to``.
+
+        Raises:
+            WhatsAppError: No provider is configured, the text is empty, or the provider
+                rejected a message. The messages before that one were sent.
         """
+        parts = split_plain(text, self.max_text())
+        if not parts:
+            raise WhatsAppError("message text is empty")
+        for part in parts:
+            result = self._send_message(to=to, text=part)
+        return result
+
+    def _send_message(self, *, to: str, text: str) -> dict[str, Any]:
         # Meta first, Twilio as the fallback.
         if self._meta_token and self._meta_phone_id:
             provider = "meta"

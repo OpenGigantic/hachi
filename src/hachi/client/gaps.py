@@ -1,9 +1,8 @@
 """Hachi Cockpit placeholder / gap data.
 
-Provides representative placeholder values for every model type so the cockpit
-is always demonstrable even when the gateway is unreachable or an endpoint
-errors.  Values mirror the mock data baked into the Hachi Cockpit design HTML
-(the ``state`` / ``tableData`` / ``inspectorData`` objects).
+Provides representative placeholder values for every model type, for the cockpit's
+demo, which runs without a gateway.  Values mirror the mock data baked into the Hachi
+Cockpit design HTML (the ``state`` / ``tableData`` / ``inspectorData`` objects).
 
 Expose ``DATA_GAPS``, a frozenset naming any domain still considered preview
 (currently empty, all endpoints are wired).
@@ -45,6 +44,8 @@ from hachi.core.display import EMPTY_VALUE
 
 # Domains still considered preview (none at this time; all endpoints are wired).
 DATA_GAPS: frozenset[str] = frozenset()
+
+TIER_NOT_LOADED = "The gateway can't be reached, so the tier in force is unknown."
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +188,7 @@ def placeholder_spend() -> SpendSnapshot:
         ),
         tidies=(SpendTidy(ts="2026-06-18T10:00:00Z", before=8200, after=1200),),
         models=(SpendModel(name="claude-haiku-4-5", tokens=5120, cost=0.0049, color="#C2703D"),),
+        today_usd=0.0049,
     )
 
 
@@ -249,7 +251,6 @@ def placeholder_active_jobs() -> list[TaskRow]:
             status="working",
             progress=0.5,
             spent=0.0,
-            budget=1.0,
             meta="memory_write",
             when="running",
             error="",
@@ -266,7 +267,6 @@ def placeholder_failed_jobs() -> list[TaskRow]:
             status="blocked",
             progress=0.0,
             spent=0.0,
-            budget=1.0,
             meta="memory_write",
             when="09:42:10",
             error="Embedding model unavailable",
@@ -437,6 +437,8 @@ def placeholder_config() -> ConfigSnapshot:
         safety="standard",
         enable_session_history=True,
         enable_semantic_memory=True,
+        limits=None,
+        tier_notice=TIER_NOT_LOADED,
     )
 
 
@@ -503,6 +505,8 @@ def placeholder_trust_bar() -> TrustBarSnapshot:
         approval_count=1,
         active_job_count=1,
         total_cost_usd=0.0049,
+        today_usd=None,
+        limits=None,
         reconnecting=False,
     )
 

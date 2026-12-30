@@ -28,6 +28,9 @@ from hachi.tools.voice_tools import (
     register_voice_tools,
 )
 
+# Speech follows the saved settings, which other tests can leave in the shared home.
+pytestmark = pytest.mark.usefixtures("isolated_hachi_home")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

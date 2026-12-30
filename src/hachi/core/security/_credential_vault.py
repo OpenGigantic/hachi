@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import time
 
+from hachi.core.security._key_deletion import delete_each
 from hachi.core.security._secret_store import SecretStore, create_default_secret_store
 
 # Default TTL for in-memory credential cache (seconds).
@@ -89,9 +90,14 @@ class CredentialVault:
         self._cache_ts[token_key] = time.monotonic()
 
     def delete_token(self, token_key: str) -> None:
-        self._store.delete(token_key)
+        """Delete a token from every store, and forget it here even if a store refuses.
+
+        Raises:
+            KeyStoreError: The token wasn't deleted, or a copy of it is left.
+        """
         self._cache.pop(token_key, None)
         self._cache_ts.pop(token_key, None)
+        self._store.delete(token_key)
 
     def list_token_metadata(self) -> list[dict[str, str]]:
         rows = []
@@ -105,13 +111,11 @@ class CredentialVault:
         return rows
 
     def clear_all(self) -> int:
-        count = 0
-        for entry in self._store.list_metadata():
-            name = entry.get("name")
-            if not name:
-                continue
-            self._store.delete(name)
-            self._cache.pop(str(name), None)
-            self._cache_ts.pop(str(name), None)
-            count += 1
-        return count
+        """Delete every recorded token, and return how many there were.
+
+        Raises:
+            KeyStoreError: A token wasn't deleted, or a copy of one is left. The others are gone.
+        """
+        names = [name for entry in self._store.list_metadata() if (name := entry.get("name"))]
+        delete_each(names, self.delete_token)
+        return len(names)

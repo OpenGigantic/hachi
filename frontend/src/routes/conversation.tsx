@@ -1,20 +1,12 @@
-// Conversation: /conversation. The page lives in features/conversation.
-// The optional `?session=<id>` search param shows a past session's transcript.
+// /conversation: the conversation now lives on Home, so this sends old links and
+// bookmarks there, keeping a past session's `?session=<id>`.
 
-import { createFileRoute } from '@tanstack/react-router';
-import { Conversation } from '../features/conversation/Conversation';
-
-interface ConversationSearch {
-  session?: string;
-}
-
-function validateConversationSearch(search: Record<string, unknown>): ConversationSearch {
-  return {
-    session: typeof search.session === 'string' ? search.session : undefined,
-  };
-}
+import { createFileRoute, redirect } from '@tanstack/react-router';
+import { validateConversationSearch } from '../features/conversation/search';
 
 export const Route = createFileRoute('/conversation')({
   validateSearch: validateConversationSearch,
-  component: Conversation,
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: '/', search, replace: true });
+  },
 });

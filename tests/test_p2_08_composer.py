@@ -164,6 +164,18 @@ def test_apply_dry_run_annotates_send_tools():
     assert "dry-run" in dry.steps[0].send_stub
 
 
+def test_apply_dry_run_annotates_a_question_that_saves_a_file():
+    from hachi.core.agent._workflow_composer import WorkflowSpec, WorkflowStep, apply_dry_run
+
+    args = {"path": "a.csv", "sql": "SELECT * FROM data"}
+    steps = [
+        WorkflowStep(description="Ask", tool="query_file", args=args),
+        WorkflowStep(description="Sort", tool="query_file", args={**args, "save_as": "b.csv"}),
+    ]
+    dry = apply_dry_run(WorkflowSpec(name="x", steps=steps))
+    assert [bool(step.send_stub) for step in dry.steps] == [False, True]
+
+
 def test_apply_dry_run_does_not_annotate_read_tools():
     from hachi.core.agent._workflow_composer import WorkflowSpec, WorkflowStep, apply_dry_run
 

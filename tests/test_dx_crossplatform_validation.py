@@ -123,7 +123,7 @@ class TestKeylessCustomEndpointOnboarding:
 
         with (
             patch("hachi.cli.gateway_server.get_hachi_paths", return_value=fake_paths),
-            patch("hachi.cli.gateway_server.load_effective_config", return_value=fake_cfg),
+            patch("hachi.cli.gateway_server.load_usable_config", return_value=fake_cfg),
         ):
             _ready, blockers, checks = _gateway_readiness_probe()
 
@@ -176,8 +176,8 @@ class TestCrossPlatformDaemonGeneration:
         captured: dict[str, bytes] = {}
 
         def fake_runner(cmd: list[str], **_kwargs: Any) -> Any:
-            xml_idx = cmd.index("/xml") + 1
-            captured["raw"] = Path(cmd[xml_idx]).read_bytes()
+            if "/xml" in cmd:
+                captured["raw"] = Path(cmd[cmd.index("/xml") + 1]).read_bytes()
             return MagicMock(returncode=0)
 
         cfg = DaemonConfig(log_path=tmp_path / "gw.log")

@@ -3,6 +3,9 @@
 // Source: logic class state (Hachi Web App.dc.html lines 1476–1722)
 // ============================================================
 
+import type { components } from './schema';
+import type { SpendCap } from './spendCap';
+
 export type SafetyLevel = 'guarded' | 'standard' | 'open';
 export type ScreenKey =
   | 'home'
@@ -71,17 +74,22 @@ export interface Run {
   status: 'working' | 'on-watch' | 'done' | 'blocked';
   progress: number;
   spent: number;
-  budget: number;
+  /** The cap on this run's spend. Left out when the gateway reports none for it. */
+  budget?: SpendCap;
   meta?: string;
   owner?: string;
   when?: string;
   steps?: RunStep[];
+  problem?: string; // why the last attempt didn't finish it
+  /** The conversation that a durable run goes on in, by its gateway id or its saved id. */
+  sessionId?: string;
 }
 
 export interface RoutineRun {
   when: string;
-  cost: number;
+  cost: number | null; // null when the gateway doesn't know it
   ok: boolean;
+  problem?: string; // why the run didn't complete
 }
 
 export interface Routine {
@@ -116,6 +124,10 @@ export interface FailedTask {
   error?: string;
   waitingOn?: string;
   steps?: RunStep[];
+  /** The gateway's id of the routine that failed, which can run again. */
+  scheduleId?: string;
+  /** Why the gateway can't run it again, and what to do instead. */
+  noRetry?: string;
 }
 
 // ----- memory -----
@@ -211,6 +223,13 @@ export interface AuthTarget {
 }
 
 export type DiffLine = ['' | 'add' | 'del', string];
+
+// ----- permissions -----
+/** The folders and commands that Hachi may use without asking. */
+export type GrantedAccess = components['schemas']['GrantedAccessResponse'];
+
+/** How a turn ended. */
+export type TurnOutcome = components['schemas']['TurnOutcome'];
 
 // ----- spend -----
 export interface SpendTurn {
@@ -312,7 +331,7 @@ export interface ActionCard {
   key: string;
   icon: string;
   title: string;
-  status: 'done' | 'working' | 'pending' | 'blocked';
+  status: 'done' | 'working' | 'pending' | 'blocked' | 'notice' | 'stopped';
   cost: number;
   tool?: string;
   detail?: string;
@@ -335,9 +354,7 @@ export interface ChatMessage {
   text: string;
   cards: ActionCard[];
   routine?: RoutineProposal | null;
-  attachments?: (Pick<PendingAttachment, 'name' | 'mediaType' | 'size'> & {
-    fileId?: string;
-  })[];
+  attachments?: Pick<PendingAttachment, 'name' | 'mediaType' | 'size'>[];
   /** Unix-ms when the message was created; absent for historical messages with no server timestamp. */
   ts?: number;
   /** Structural error flag: true when the hachi bubble represents a failed turn. */
@@ -346,6 +363,37 @@ export interface ChatMessage {
   turn?: { sessionId: string; turnId: string };
   /** The turn an edit replaces, kept until the edit has its own turn so Retry rewinds too. */
   rewindTo?: string;
+  /** The turn that fills this reply. Mock data and past transcripts have none. */
+  replyTurn?: ReplyTurn;
+}
+
+/** Which turn of the gateway a reply belongs to, and how far it is. */
+export interface ReplyTurn {
+  /** The gateway's id, or null before the turn starts and in history that names no turns. */
+  id: string | null;
+  /** The `Idempotency-Key` that the message was sent with, or null if this tab doesn't know it. */
+  requestId: string | null;
+  /**
+   * - `waiting`: sent, and the gateway hasn't started on it.
+   * - `running`: Hachi works on it.
+   * - `stopping`: the person stopped it, and its last events are still to come.
+   * - `saved`: read from the history, up to its question.
+   * - `lost`: the connection broke. The turn may still run.
+   * - `ended`: answered or failed.
+   */
+  state: 'waiting' | 'running' | 'stopping' | 'saved' | 'lost' | 'ended';
+  /** What Hachi wrote before its last tool call. */
+  earlierText: string;
+  /** What Hachi wrote since then. */
+  text: string;
+  /** The same as `text` in full, once the answer to the request has brought it. */
+  finalText: string | null;
+  /** Why the turn failed or stopped early, or an empty string. */
+  notice: string;
+  /** True once the reply's place among the turns is known. Turns from elsewhere go before it. */
+  isPlaced: boolean;
+  /** The files sent with the message, so that a retry sends them again. */
+  attachmentIds: string[];
 }
 
 // ----- run pack (live run) -----
@@ -361,6 +409,8 @@ export interface RunPackMember {
 // ----- in-context leash -----
 export interface InContextLeash {
   msgId: number;
+  /** The approval to answer. Absent in mock mode. */
+  approvalId?: number;
   request: string;
   action: string;
   why: string;
@@ -407,4 +457,6 @@ export interface PendingAttachment {
   uploading?: boolean;
   /** Set when upload failed; chip shows an error state. */
   error?: string;
+  /** Why Hachi can't read the uploaded file. The message can still be sent. */
+  problem?: string;
 }

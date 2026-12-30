@@ -1,0 +1,29 @@
+.note {
+  color: var(--hachi-muted);
+}
+
+.error {
+  color: var(--hachi-danger-fg);
+}
+
+.message {
+  max-height: calc(3 * var(--space-8));
+  margin: var(--space-1) 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--space-5);
+  color: var(--text-link);
+  font-weight: var(--weight-medium);
+}
+
+@media (width < 48rem), (pointer: coarse) {
+  .link {
+    min-height: calc(var(--space-7) - var(--space-1));
+  }
+}

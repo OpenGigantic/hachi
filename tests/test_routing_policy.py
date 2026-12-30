@@ -60,6 +60,11 @@ class TestBackCompatSynthesis:
         assert policy.candidates(Capability.VISION) == ["claude-opus-4-8"]
         assert policy.candidates(Capability.TITLE_GENERATION) == ["claude-haiku-4-5"]
 
+    def test_a_list_names_each_model_once(self) -> None:
+        """BB-558: a second mention took the place of another model to fall back on."""
+        policy = RoutingPolicy(capabilities={Capability.REASONING: ["b", "", "a", "b", " "]})
+        assert policy.candidates(Capability.REASONING) == ["b", "a"]
+
     def test_empty_capability_slot_returns_empty_list(self) -> None:
         policy = RoutingPolicy.from_config(_ConfigWithRouting())
         # REASONING is not in _FakeRoutingConfig.capabilities

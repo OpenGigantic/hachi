@@ -2,21 +2,46 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
+from hachi.cli.commands._refused_saves import end_with_reason
 from hachi.cli.commands.gateway import (
     _SERVE_DEFAULT_HOST,
     _SERVE_DEFAULT_NO_FRONTEND,
     _SERVE_DEFAULT_PORT,
+    _SERVE_DEFAULT_REQUIRE_KEY,
     serve,
 )
+from hachi.cli.first_run import _load_usable_settings
 from hachi.cli.launch import _launch_assistant
-from hachi.core.config import OnboardingService, get_hachi_paths
-from hachi.core.security import CredentialVault
+from hachi.core.config import (
+    DEFAULT_MODEL,
+    OnboardingService,
+    PermissionTier,
+    SettingsFileError,
+    SetupTier,
+    find_chosen_provider,
+    find_ready_provider,
+    get_hachi_paths,
+    load_effective_config,
+    permissions_in_force,
+    save_permission_tier,
+)
+from hachi.core.security import (
+    CredentialVault,
+    GrantError,
+    KeyStoreError,
+    add_folder,
+    lock_permissions,
+    require_one_item,
+)
 from hachi.gateway.workspace import (
     ensure_workspace,
     get_permissions_file,
@@ -25,7 +50,23 @@ from hachi.gateway.workspace import (
     show_current_permissions,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 console = Console()
+
+_SETUP_TIER_OPTION = typer.Option(
+    None,
+    "--tier",
+    case_sensitive=False,
+    help="Setup tier. Default: the tier you have, or lightning.",
+)
+_PERMISSION_TIER_OPTION = typer.Option(
+    None,
+    "--permission-tier",
+    case_sensitive=False,
+    help="Permission tier. Default: the tier you have, or guided.",
+)
 
 
 def onboard() -> None:
@@ -90,6 +131,7 @@ def _run_quickstart_wizard(
             port=_SERVE_DEFAULT_PORT,
             no_frontend=_SERVE_DEFAULT_NO_FRONTEND,
             open_browser=True,
+            require_key=_SERVE_DEFAULT_REQUIRE_KEY,
         )
 
 
@@ -109,7 +151,7 @@ def quickstart(
         None,
         "--base-url",
         help=(
-            "Endpoint for --provider custom, e.g. http://127.0.0.1:1234/v1 "
+            "Endpoint for --provider custom or ollama, e.g. http://127.0.0.1:1234/v1 "
             "(LM Studio, vLLM, llama.cpp). http:// is accepted for local services."
         ),
     ),
@@ -148,7 +190,7 @@ def init_command(
         None,
         "--base-url",
         help=(
-            "Endpoint for --provider custom, e.g. http://127.0.0.1:1234/v1 "
+            "Endpoint for --provider custom or ollama, e.g. http://127.0.0.1:1234/v1 "
             "(LM Studio, vLLM, llama.cpp). http:// is accepted for local services."
         ),
     ),
@@ -185,51 +227,81 @@ def permissions(
 
     Without flags, shows the current permission configuration.
     Use --reset to re-run the wizard, --tier to switch tiers,
-    or --allow/--block to add paths.
+    or --allow/--block to add paths. These three can be used together.
     """
-    from hachi.core.security import generate_permissions_og
-
     permissions_file = get_permissions_file()
 
-    # --reset: Re-run the wizard
     if reset:
-        if permissions_file.exists():
-            permissions_file.unlink()
-        run_permissions_wizard(console)
-        return
-
-    # --tier: Quick tier switch
-    if tier:
-        if tier not in ("sandbox", "guided", "unrestricted"):
+        if tier or allow or block:
             console.print(
-                f"[bold red]Invalid tier:[/] '{tier}'. Must be: sandbox, guided, unrestricted."
+                "[red]--reset asks for the tier and the folders itself.[/red] "
+                "Run it without other options."
             )
-            raise typer.Exit(1)
-
-        content = generate_permissions_og(tier)
-        with open(permissions_file, "w", encoding="utf-8") as f:
-            f.write(content)
-        console.print(f"[bold green]Permission tier set to:[/] {tier}")
-        show_current_permissions(console)
+            raise typer.Exit(2)
+        with _exit_if_not_saved():
+            run_permissions_wizard(console, from_scratch=True)
         return
 
-    # --allow: Add a path to allowed_paths
+    # A folder that can't be saved refuses the whole command, before the tier changes.
+    with _exit_if_not_saved():
+        for folder in filter(None, (allow, block)):
+            require_one_item(_resolve_folder(folder))
+
+    # The tier comes first, because it can create the file and change its folders.
+    if tier:
+        _set_tier(permissions_file, tier)
     if allow:
         _modify_permissions_path(permissions_file, "allowed_paths", allow, "add", console)
-        return
-
-    # --block: Add a path to blocked_paths
     if block:
         _modify_permissions_path(permissions_file, "blocked_paths", block, "add", console)
+    if tier or allow or block:
+        show_current_permissions(console)
         return
 
     # No flags: Show current permissions
     if not permissions_file.exists():
-        console.print("[yellow]No permissions configured yet.[/yellow]")
+        console.print(
+            "[yellow]No permissions configured yet, so Hachi uses the sandbox tier.[/yellow]"
+        )
         console.print("Run [bold]hachi permissions --reset[/bold] to set up permissions.")
         return
 
     show_current_permissions(console)
+
+
+@contextmanager
+def _exit_if_not_saved() -> Iterator[None]:
+    """End the command with the reason when the settings or permissions file refuses a change."""
+    try:
+        yield
+    except (GrantError, SettingsFileError) as exc:
+        console.print(f"[red]Not saved:[/red] {escape(exc.detail)}", soft_wrap=True)
+        raise typer.Exit(1) from exc
+
+
+def _resolve_folder(folder: str) -> str:
+    """Return the full path that the permissions file gets for *folder*."""
+    return str(Path(folder).expanduser().resolve())
+
+
+def _set_tier(permissions_file: Path, tier: str) -> None:
+    """Save the tier for ``--tier``, and show the permissions that are now in force."""
+    if tier not in ("sandbox", "guided", "unrestricted"):
+        console.print(
+            f"[bold red]Invalid tier:[/] '{tier}'. Must be: sandbox, guided, unrestricted."
+        )
+        raise typer.Exit(1)
+
+    with _exit_if_not_saved():
+        change = save_permission_tier(tier, permissions_file=permissions_file)
+    console.print(f"[bold green]Permission tier set to:[/] {tier}")
+    if change.kept:
+        console.print(f"Kept your settings: {', '.join(change.kept)}.")
+    if change.backup:
+        console.print(
+            "[yellow]Hachi couldn't read the old permissions file, so it wrote a new one.[/] "
+            f"Your blocked folders are in it, and the old file is at {change.backup}."
+        )
 
 
 def _modify_permissions_path(
@@ -250,127 +322,116 @@ def _modify_permissions_path(
         path: The path string to add.
         action: 'add' (future: 'remove').
         console: Rich console for output.
+
+    Raises:
+        typer.Exit: If the path can't be saved.
     """
     if not permissions_file.exists():
         console.print(
             "[yellow]No permissions file found. Run 'hachi permissions --reset' first.[/yellow]"
         )
-        return
+        raise typer.Exit(1)
 
-    # Read current file content
-    with open(permissions_file, encoding="utf-8") as f:
-        content = f.read()
-
-    # Find the filesystem node's field and append the path
-    resolved = str(Path(path).expanduser().resolve())
-    lines = content.splitlines()
-    modified = False
-
-    for i, line in enumerate(lines):
-        if line.strip().startswith(f"{field}="):
-            current_value = line.split("=", 1)[1].strip()
-            # Compare exact comma-separated tokens, not a substring (otherwise
-            # adding 'C:\\a' is wrongly rejected when 'C:\\abc' is already present).
-            existing = [token.strip() for token in current_value.split(",") if token.strip()]
-            if resolved in existing:
-                console.print(f"[yellow]'{resolved}' is already in {field}.[/yellow]")
-                return
-            existing.append(resolved)
-            lines[i] = f"{field}={', '.join(existing)}"
-            modified = True
-            break
-
-    if not modified:
-        console.print(
-            f"[red]Could not find '{field}' in the permissions file. Re-run with --reset.[/red]"
-        )
-        return
-
-    with open(permissions_file, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-
-    console.print(f"[bold green]Added[/] '{resolved}' to {field}.")
-    show_current_permissions(console)
+    resolved = _resolve_folder(path)
+    with _exit_if_not_saved():
+        require_one_item(resolved)
+        with lock_permissions(permissions_file):
+            _add_to_field(permissions_file, field, resolved, console)
 
 
-def reauth() -> None:
-    """Clear stored API credentials (like Slack/Notion tokens) so you can update them."""
-    vault = CredentialVault()
-    deleted = vault.clear_all()
-    if deleted > 0:
-        console.print(
-            Panel(
-                "[bold green]Credentials cleared successfully![/bold green]\n\n"
-                "The next time you boot Hachi and trigger an integration,\n"
-                "you will be prompted to enter your new tokens.",
-                title="Reauthentication Complete",
-                border_style="green",
-            )
-        )
+def _add_to_field(permissions_file: Path, field: str, resolved: str, console: Console) -> None:
+    """Add *resolved* to the list *field*, inside ``lock_permissions``, and say what happened."""
+    before = add_folder(permissions_file, field, resolved)
+    if before == ["*"]:
+        console.print(f"[yellow]{field} already holds every folder.[/yellow]")
+    elif resolved in before:
+        console.print(f"[yellow]'{escape(resolved)}' is already in {field}.[/yellow]")
     else:
-        console.print("[yellow]No credentials vault found. You're already starting fresh.[/yellow]")
+        console.print(f"[bold green]Added[/] '{escape(resolved)}' to {field}.")
+
+
+def reauth(
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
+) -> None:
+    """Delete every saved key, your model provider's too, so you can enter new ones."""
+    vault = CredentialVault()
+    saved = vault.list_token_metadata()
+    if not saved:
+        console.print("[yellow]No saved keys, so there is nothing to delete.[/yellow]")
+        return
+
+    if not yes:
+        console.print("This deletes every key that Hachi has saved:")
+        for key in saved:
+            console.print(f"  {key['name']} ({key['backend']})", markup=False, soft_wrap=True)
+        if not typer.confirm("Delete them all?", default=False):
+            console.print("[yellow]Cancelled.[/yellow] Your keys are still saved.")
+            return
+
+    try:
+        vault.clear_all()
+    except KeyStoreError as exc:
+        end_with_reason(console, "Hachi couldn't clear every store.", exc)
+    console.print(
+        Panel(
+            "[bold green]Every saved key is deleted.[/bold green]\n\n"
+            "To chat again, run [cyan]hachi quickstart[/cyan] and enter your provider's key.\n"
+            "To save any other key, run [cyan]hachi secrets --set NAME[/cyan].",
+            title="Reauthentication Complete",
+            border_style="green",
+        )
+    )
 
 
 def setup(
-    tier: str = typer.Option(
-        "lightning", "--tier", help="Setup tier: lightning, recommended, enhanced, power."
-    ),
-    permission_tier: str = typer.Option(
-        "guided", "--permission-tier", help="Permission tier: sandbox, guided, unrestricted."
-    ),
+    tier: SetupTier | None = _SETUP_TIER_OPTION,
+    permission_tier: PermissionTier | None = _PERMISSION_TIER_OPTION,
 ) -> None:
-    """Run or resume setup without launching a session."""
+    """Run or resume setup without launching a session.
+
+    It keeps the provider you chose. To change it, use hachi quickstart.
+    """
+    _load_usable_settings()
     ensure_workspace()
 
     service = OnboardingService()
-    detected = service.detect_environment()
-
-    provider: dict[str, str] = {
-        "kind": "anthropic",
-        "api_key_env": "ANTHROPIC_API_KEY",
-        "model": "claude-haiku-4-5",
-    }
-
-    if detected.get("ollama_cli"):
-        provider = {
-            "kind": "ollama",
-            "base_url": "http://127.0.0.1:11434/v1",
-            "model": "llama3.1:8b",
+    chosen_tier = tier or service.resume_state().selected_tier or "lightning"
+    answers: dict[str, object] = {}
+    if find_chosen_provider(service) is None:
+        answers["provider"] = find_ready_provider(service) or {
+            "kind": "anthropic",
+            "api_key_env": "ANTHROPIC_API_KEY",
+            "model": DEFAULT_MODEL,
         }
-    elif detected.get("openai_env"):
-        provider = {
-            "kind": "openai-compatible",
-            "api_key_env": "OPENAI_API_KEY",
-            "model": "gpt-4o-mini",
-        }
-
-    plan = service.build_tier_plan(
-        tier,
-        {
-            "provider": provider,
-            "permission_tier": permission_tier,
-        },
-    )
-    service.apply_setup(plan)
+    if permission_tier is not None:
+        answers["permission_tier"] = permission_tier
+    with _exit_if_not_saved():
+        service.apply_setup(service.build_tier_plan(chosen_tier, answers))
+    permissions = permissions_in_force()
+    provider = load_effective_config().provider
 
     # Validate the API key immediately after saving. Surface missing keys now,
     # not cryptically at boot time.
     key_ok, key_msg = service.validate_provider(
-        kind=provider["kind"], api_key_env=provider.get("api_key_env")
+        kind=provider.kind, api_key_env=provider.api_key_env
     )
     key_status = "[green]✓ API key found.[/green]" if key_ok else f"[yellow]⚠ {key_msg}[/yellow]"
+    if not key_ok and not service.needs_provider_key():
+        key_status = "[green]✓ A key was found, or this server needs none.[/green]"
 
     console.print(
         Panel(
             "[bold green]Setup saved.[/bold green]\n\n"
-            f"Tier: [cyan]{tier}[/cyan]\n"
-            f"Provider: [cyan]{provider['kind']}[/cyan]\n"
-            f"Permission tier: [cyan]{permission_tier}[/cyan]\n"
+            f"Tier: [cyan]{chosen_tier}[/cyan]\n"
+            f"Provider: [cyan]{provider.kind}[/cyan]\n"
+            f"Permission tier: [cyan]{permissions.tier}[/cyan]\n"
             f"{key_status}\n\n"
             "You can rerun setup anytime with [bold]hachi setup[/bold].",
             title="Onboarding",
         )
     )
+    if permissions.notice:
+        console.print(permissions.notice, style="yellow", markup=False)
 
     # Post-setup suggestion chips: starter prompts for the first session.
     try:

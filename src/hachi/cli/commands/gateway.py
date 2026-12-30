@@ -15,6 +15,7 @@ from rich.padding import Padding
 from rich.panel import Panel
 
 from hachi.cli.activity_log import ActivityLog
+from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import _apply_quick_setup_if_needed, _pre_flight_check
 from hachi.cli.frontend_build import find_frontend_dist
 from hachi.cli.gateway_runtime import _InProcessGatewayRuntime, set_active_runtime
@@ -25,9 +26,12 @@ from hachi.cli.gateway_server import (
     _resolve_gateway_auth_token,
     _run_gateway_http_server,
     _start_log_file,
+    _start_wake_worker,
     _wait_for_gateway_readiness,
     _wait_until_interrupted,
 )
+from hachi.cli.open_files import allow_open_files
+from hachi.cli.stop_signals import finish_first, ignore_repeats, stop_as_with_ctrl_c
 from hachi.core.config import read_env
 from hachi.gateway._startup import startup_timeout_seconds
 from hachi.gateway.control_plane import GatewayHTTPServer
@@ -44,9 +48,32 @@ def gateway(
         "--runtime/--no-runtime",
         help="Attach in-process runtime so chat/events/session endpoints are available.",
     ),
+    web_ui: bool = typer.Option(
+        False,
+        "--web-ui/--no-web-ui",
+        help="Serve the web UI too, as `hachi serve` does. The background service uses this.",
+    ),
 ) -> None:
     """Run the typed gateway HTTP server for connect/readiness flow consumers."""
-    _run_gateway_http_server(host=host, port=port, attach_runtime=runtime)
+    _run_gateway_http_server(
+        host=host,
+        port=port,
+        attach_runtime=runtime,
+        frontend_dist=_find_web_ui() if web_ui else None,
+    )
+
+
+def _find_web_ui() -> Path | None:
+    """Return the built web UI to mount, or say that there is none and return None."""
+    frontend_dist = find_frontend_dist()
+    if frontend_dist is None:
+        console.print(
+            "[yellow]Warning: no web UI found. This install bundles none and "
+            "there is no frontend/dist build. Run "
+            "[bold]npm run build --prefix frontend[/bold] in a source checkout, "
+            "or install the published wheel. Starting gateway-only.[/yellow]"
+        )
+    return frontend_dist
 
 
 #: Defaults for ``hachi serve``.
@@ -61,6 +88,7 @@ _SERVE_DEFAULT_HOST = "127.0.0.1"
 _SERVE_DEFAULT_PORT = 8787
 _SERVE_DEFAULT_NO_FRONTEND = False
 _SERVE_DEFAULT_OPEN_BROWSER = False
+_SERVE_DEFAULT_REQUIRE_KEY = True
 
 #: Setting this stops Hachi from opening a browser, for a machine with no display.
 _BROWSER_OPT_OUT = "HACHI_NO_BROWSER"
@@ -86,12 +114,14 @@ def _start_serve_gateway(
         OSError: If the server cannot start or does not answer the readiness route.
     """
     auth_token = _resolve_gateway_auth_token(host)
+    allow_open_files()
     runtime = _InProcessGatewayRuntime(on_event=activity.on_event)
     # Publish the active runtime so resume.py can rehydrate cold-start sessions.
     set_active_runtime(runtime)
 
+    plane = _build_gateway_control_plane(runtime=runtime, support=runtime)
     server = GatewayHTTPServer(
-        _build_gateway_control_plane(runtime=runtime, support=runtime),
+        plane,
         host=host,
         port=port,
         auth_token=auth_token,
@@ -106,6 +136,8 @@ def _start_serve_gateway(
         runtime.shutdown()
         set_active_runtime(None)
         raise
+    runtime.start_schedules()
+    _start_wake_worker(plane)
     return server, base_url, runtime, auth_token
 
 
@@ -172,6 +204,11 @@ def serve(
         "--open/--no-open",
         help="Open the web UI in your browser once the gateway answers readiness.",
     ),
+    require_key: bool = typer.Option(
+        _SERVE_DEFAULT_REQUIRE_KEY,
+        "--require-key/--no-require-key",
+        help="Stop when the provider's API key is missing, or start and let the web UI ask for it.",
+    ),
 ) -> None:
     """Start the Hachi gateway AND serve the pre-built web frontend in one command.
 
@@ -187,30 +224,24 @@ def serve(
         hachi serve --open     # and open it in the browser once it is ready
 
     Use ``hachi gateway`` if you want the backend API without the frontend.
+    The desktop app passes ``--no-require-key``, because it has no terminal to ask in.
     """
     _mark_oauth_non_interactive()
 
     # Locate the built web UI: the copy in the installed package, then a checkout.
-    _frontend_dist: Path | None = None
-    if not no_frontend:
-        _frontend_dist = find_frontend_dist()
-        if _frontend_dist is None:
-            console.print(
-                "[yellow]Warning: no web UI found. This install bundles none and "
-                "there is no frontend/dist build. Run "
-                "[bold]npm run build --prefix frontend[/bold] in a source checkout, "
-                "or install the published wheel. Starting gateway-only.[/yellow]"
-            )
+    _frontend_dist = None if no_frontend else _find_web_ui()
 
     ensure_workspace()
     _apply_quick_setup_if_needed()
-    if not _pre_flight_check():
+    if require_key and not _pre_flight_check():
         raise typer.Exit(1)
+    stop_if_database_damaged()
 
     log_path = _start_log_file()
     activity = ActivityLog(console)
+    stop_as_with_ctrl_c()
     try:
-        with activity:
+        with activity, finish_first() as stop:
             server, base_url, runtime, auth_token = _start_serve_gateway(
                 host, port, _frontend_dist, activity
             )
@@ -220,6 +251,8 @@ def serve(
 
     try:
         with activity:
+            if stop.is_requested:
+                raise KeyboardInterrupt
             _print_serve_summary(base_url, log_path, web_ui=_frontend_dist is not None)
             # The gateway answers readiness by now, so the browser lands on a working page.
             if open_browser and _frontend_dist is not None:
@@ -228,6 +261,7 @@ def serve(
     except KeyboardInterrupt:
         console.print("\n  [dim]Stopping...[/dim]")
     finally:
+        ignore_repeats()
         # The activity log is closed by now, so closing connections adds no lines to it.
         runtime.shutdown()
         server.stop()

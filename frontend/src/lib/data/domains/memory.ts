@@ -5,14 +5,16 @@
 //   GET  /memory              → GatewayMemory → memGroups, blocked, proposed
 //   GET  /memory/recall       → GatewayRecallHit[] → recall
 //   POST /memory/facts        → add a fact; body: { group, text }; returns { id }
-//   DELETE /memory/facts/{id} → delete a fact by content-hash id; returns { ok }
+//   DELETE /memory/facts/{id} → delete the fact that an edit replaced; returns { ok }
 //
+// features/memory/data.ts deletes a fact for good and reads where it came from.
 // Edits use two requests. Confirm the replacement before removing the original.
 // ============================================================
 
 import { apiGet, apiSend, USE_MOCKS } from '../client';
 import { registerLoader } from '../live';
 import { invalidate } from '../cache';
+import { dedupe } from '../dedupe';
 import { useStore } from '../../store/store';
 import type { MemGroup, BlockedItem, ProposedChange, RecallHit } from '../types';
 
@@ -103,43 +105,37 @@ function adaptRecallHit(raw: GatewayRecallHit): RecallHit {
 // In live mode: until the first successful fetch, seeded fixtures must NOT be
 // shown, so on failure we clear the slices instead of leaving them in place.
 let _hasEverSucceeded = false;
-// In-flight guard: concurrent calls coalesce into the running promise so
-// bootstrapLiveData + the on-navigate useEffect don't double-fetch on mount.
-// Resets to null on completion so subsequent navigations get a fresh fetch.
-let _inFlight: Promise<void> | null = null;
 
 /** Load memory groups, blocked items, and proposed change from the gateway. */
-export async function loadMemory(): Promise<void> {
+export function loadMemory(): Promise<void> {
+  return dedupe('memory', _loadMemoryImpl);
+}
+
+async function _loadMemoryImpl(): Promise<void> {
   if (USE_MOCKS) {
     // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
     useStore.getState().setLoaded('memory');
     return;
   }
-  if (_inFlight) return _inFlight;
-  _inFlight = (async () => {
-    try {
-      const raw = await apiGet<GatewayMemory>('/memory');
-      useStore.getState().hydrate({
-        memGroups: (raw.groups ?? []).map(adaptMemGroup),
-        blocked: (raw.blocked ?? []).map(adaptBlockedItem),
-        proposed: adaptProposed(raw.proposed),
-      });
-      _hasEverSucceeded = true;
-    } catch {
-      if (!_hasEverSucceeded) {
-        // First-load failure: clear seeded fixtures so we never present
-        // fabricated memory as if it were real gateway data.
-        useStore.getState().hydrate({ memGroups: [], blocked: [], proposed: null });
-      }
-      // Reconnecting flag is now managed centrally by client.ts via the
-      // registered callback, so no per-domain setReconnecting calls needed here.
-    } finally {
-      useStore.getState().setLoaded('memory');
+  try {
+    const raw = await apiGet<GatewayMemory>('/memory');
+    useStore.getState().hydrate({
+      memGroups: (raw.groups ?? []).map(adaptMemGroup),
+      blocked: (raw.blocked ?? []).map(adaptBlockedItem),
+      proposed: adaptProposed(raw.proposed),
+    });
+    _hasEverSucceeded = true;
+  } catch {
+    if (!_hasEverSucceeded) {
+      // First-load failure: clear seeded fixtures so we never present
+      // fabricated memory as if it were real gateway data.
+      useStore.getState().hydrate({ memGroups: [], blocked: [], proposed: null });
     }
-  })().finally(() => {
-    _inFlight = null;
-  });
-  return _inFlight;
+    // Reconnecting flag is now managed centrally by client.ts via the
+    // registered callback, so no per-domain setReconnecting calls needed here.
+  } finally {
+    useStore.getState().setLoaded('memory');
+  }
 }
 
 /**
@@ -169,7 +165,7 @@ export async function recallMemory(query: string): Promise<boolean> {
 registerLoader('memory', loadMemory);
 
 // ============================================================
-// Mutation wrappers: POST /memory/facts and DELETE /memory/facts/{id}
+// Mutation wrappers: POST /memory/facts, and DELETE for the fact that an edit replaced
 // ============================================================
 
 interface GatewayFactAddResponse {
@@ -216,25 +212,5 @@ export async function saveFact(groupId: string, factId: string, newText: string)
   } finally {
     invalidate('memory');
     await loadMemory();
-  }
-}
-
-/**
- * Delete a fact permanently. Optimistic removal fires via the store's
- * delFact action before this call.
- *
- * In MOCK mode: delegates entirely to the store action (optimistic-only).
- */
-export async function delFact(groupId: string, factId: string): Promise<void> {
-  if (USE_MOCKS) return; // store action already ran optimistically
-  try {
-    await apiSend<GatewayFactDeleteResponse>('DELETE', `/memory/facts/${factId}`);
-    // Bust the cache so the next route visit refetches, then reload immediately.
-    invalidate('memory');
-    await loadMemory();
-  } catch {
-    // Network errors surface the reconnecting banner via client.ts callback.
-    invalidate('memory');
-    void loadMemory(); // best-effort revert: puts the fact back if it still exists
   }
 }

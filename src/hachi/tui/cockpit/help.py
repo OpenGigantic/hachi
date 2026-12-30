@@ -1,7 +1,6 @@
-"""HelpModal: keymap cheat-sheet overlay for the Hachi Cockpit.
+"""HelpModal: the keys of the Hachi Cockpit.
 
-Shows four groups of key bindings in a two-column grid, matching the
-design's help keymap exactly.  Press ``?`` or ``escape`` to close.
+Two columns that fit a terminal of 80 by 24. Press ``?`` or ``escape`` to close.
 
 Usage (from CockpitScreen)::
 
@@ -13,93 +12,71 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
+from hachi.tui.cockpit.nav import VIEWS
 from hachi.tui.theme import BORDER_MUTED, FOREGROUND, MUTED, NAVY, SURFACE
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from textual.app import ComposeResult
     from textual.binding import BindingType
 
 _DIM = "#6E6A74"
 
-# Keymap data: list of (group_title, [(key, description), ...])
-_KEYMAP: list[tuple[str, list[tuple[str, str]]]] = [
-    (
-        "global",
-        [
-            ("ctrl+k", "command palette"),
-            ("ctrl+o", "toggle chat / cockpit"),
-            ("ctrl+j", "session switcher"),
-            ("ctrl+r", "refresh snapshot"),
-            ("?", "this help"),
-        ],
-    ),
-    (
-        "go to  (g + letter)",
-        [
-            ("gc", "chat"),
-            ("gd", "dashboard"),
-            ("ga", "agents"),
-            ("gt", "tasks"),
-            ("gp", "approvals"),
-            ("gg", "governance"),
-            ("gm", "memory"),
-            ("gk", "skills"),
-            ("gl", "audit"),
-            ("gr", "resources"),
-            ("gn", "connections"),
-            ("gs", "settings"),
-        ],
-    ),
-    (
-        "operator focus",
-        [
-            ("j / k", "move selection"),
-            ("enter / i", "toggle inspector"),
-            ("/", "filter"),
-            ("esc", "close inspector"),
-        ],
-    ),
-    (
-        "chat focus",
-        [
-            ("enter", "send"),
-            ("shift+enter", "newline"),
-            ("esc", "interrupt"),
-            ("a", "open approval"),
-        ],
-    ),
-]
+# Every key here has a handler. Keep it that way when a key goes.
+_EVERYWHERE: Sequence[tuple[str, str]] = (
+    ("⌃K", "commands"),
+    ("⌃O", "chat or cockpit"),
+    ("⌃R", "refresh"),
+    ("⌃C", "stop, or clear the text"),
+    ("⌃C ⌃C", "quit"),
+    ("⌃Q", "quit"),
+)
+_CHAT: Sequence[tuple[str, str]] = (
+    ("↵", "send"),
+    ("⌃J", "new line"),
+    ("PgUp PgDn", "scroll"),
+    ("Home End", "first or last message"),
+    ("esc", "stop the task"),
+    ("esc", "shortcuts on, when idle"),
+    ("a", "open a waiting approval"),
+)
+_COCKPIT: Sequence[tuple[str, str]] = (
+    ("↑↓  j k", "move"),
+    ("↵  i", "details on or off"),
+    ("/", "filter or search"),
+    ("y n A", "allow, deny, always allow"),
+)
 
 
-def _render_group(title: str, bindings: list[tuple[str, str]]) -> Text:
-    """Render a single keymap group as a Rich Text block.
+def _group(title: str, keys: Sequence[tuple[str, str]]) -> Text:
+    """Return one group of keys under its title."""
+    text = Text()
+    text.append(f"{title}\n", style=f"bold {_DIM}")
+    for key, what in keys:
+        text.append(f"{key:<10}", style=f"bold {NAVY}")
+        text.append(f"{what}\n", style=FOREGROUND)
+    return text
 
-    Args:
-        title: Group heading (displayed uppercase, muted).
-        bindings: Ordered list of (key, description) pairs.
 
-    Returns:
-        Rich Text block with the heading and all key rows.
-    """
-    t = Text(no_wrap=False)
-    t.append(f"  {title.upper()}\n", style=f"bold {_DIM}")
-    for key, desc in bindings:
-        t.append(f"  {key:<18}", style=f"bold {NAVY}")
-        t.append(f"{desc}\n", style=FOREGROUND)
-    return t
+def _go_to() -> Text:
+    """Return the keys that open a view, two on a row."""
+    text = Text()
+    text.append("go to, with the shortcuts on\n", style=f"bold {_DIM}")
+    half = (len(VIEWS) + 1) // 2
+    for left, right in zip(VIEWS[:half], VIEWS[half:], strict=True):
+        for view, end in ((left, ""), (right, "\n")):
+            text.append(f"g {view.mnemonic}  ", style=f"bold {NAVY}")
+            text.append(f"{view.label:<12}{end}", style=FOREGROUND)
+    return text
 
 
 class HelpModal(ModalScreen[None]):
-    """Keymap cheat-sheet modal.
-
-    Two-column layout: left column has global + go-to groups;
-    right column has operator-focus + chat-focus groups.
-    Press ``?`` or ``escape`` to dismiss.
-    """
+    """The keys, in two columns. Press ``?`` or ``escape`` to dismiss."""
 
     DEFAULT_CSS = f"""
     HelpModal {{
@@ -107,22 +84,23 @@ class HelpModal(ModalScreen[None]):
     }}
 
     HelpModal > Vertical {{
-        width: 62;
+        width: 78;
         height: auto;
-        max-height: 90vh;
+        max-height: 100%;
+        overflow-y: auto;
         background: {SURFACE};
         border: tall {BORDER_MUTED};
         padding: 1 2;
     }}
 
-    HelpModal Static.help-title {{
-        color: {FOREGROUND};
-        text-style: bold;
-        margin-bottom: 1;
+    HelpModal Horizontal {{
+        height: auto;
     }}
 
     HelpModal Static.help-col {{
         width: 1fr;
+        height: auto;
+        padding-right: 1;
         color: {FOREGROUND};
     }}
 
@@ -139,23 +117,14 @@ class HelpModal(ModalScreen[None]):
     ]
 
     def compose(self) -> ComposeResult:
-        """Yield the modal container with title, two columns, and footer."""
+        """Yield the two columns and how to close the window."""
+        gap = Text("\n")
         with Vertical():
-            yield Static("  keymap", classes="help-title")
-            # Left column: global + go to
-            left = Text(no_wrap=False)
-            global_title, global_bindings = _KEYMAP[0]
-            left.append_text(_render_group(global_title, global_bindings))
-            left.append("\n")
-            goto_title, goto_bindings = _KEYMAP[1]
-            left.append_text(_render_group(goto_title, goto_bindings))
-            yield Static(left, classes="help-col")
-            # Right column: operator focus + chat focus
-            right = Text(no_wrap=False)
-            op_title, op_bindings = _KEYMAP[2]
-            right.append_text(_render_group(op_title, op_bindings))
-            right.append("\n")
-            chat_title, chat_bindings = _KEYMAP[3]
-            right.append_text(_render_group(chat_title, chat_bindings))
-            yield Static(right, classes="help-col")
-            yield Static("  esc · close", classes="help-footer")
+            with Horizontal():
+                left = Text.assemble(_group("everywhere", _EVERYWHERE), gap, _group("chat", _CHAT))
+                yield Static(left, classes="help-col")
+                right = Text.assemble(_go_to(), gap, _group("cockpit views", _COCKPIT))
+                yield Static(right, classes="help-col")
+            yield Static(
+                "more keys are at the bottom of each view   esc · close", classes="help-footer"
+            )

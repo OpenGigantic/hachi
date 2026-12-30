@@ -13,6 +13,7 @@ from hachi.core.events import now_iso
 from hachi.core.runtime.job_handlers import handle_resume_run
 from hachi.core.runtime.state import RunState, RunStatus, WaitCondition, WaitKind
 from hachi.core.runtime.store import RunStateStore
+from hachi.core.runtime.waits import WaitConditionRegistry
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.fastapi_app import create_gateway_app
 from hachi.gateway.shared_services import ProcessSharedServices
@@ -124,6 +125,58 @@ def test_wake_uses_process_shared_services_job_queue(
         assert pending[0].payload == {"run_id": "run-shared", "result": {"ok": True}}
     finally:
         queue.shutdown()
+
+
+def test_wake_disarms_only_the_requested_run_on_a_shared_wait_key(
+    monkeypatch: pytest.MonkeyPatch, isolated_hachi_home: Path
+) -> None:
+    """Waking one of two runs on one event pattern leaves the other run armed."""
+    del isolated_hachi_home
+    monkeypatch.setenv("HACHI_GATEWAY_NO_AUTH", "1")
+    registry = WaitConditionRegistry()
+    monkeypatch.setattr("hachi.core.runtime.waits.get_wait_registry", lambda: registry)
+    now = now_iso()
+    wait = WaitCondition(kind=WaitKind.EVENT, key="deploy.*", created_at=now)
+    first = RunState(
+        run_id="run-one",
+        session_id="session-one",
+        status=RunStatus.WAITING,
+        wait=wait,
+        resume_cursor=1,
+        payload={},
+        updated_at=now,
+    )
+    second = RunState(
+        run_id="run-two",
+        session_id="session-two",
+        status=RunStatus.WAITING,
+        wait=wait,
+        resume_cursor=1,
+        payload={},
+        updated_at=now,
+    )
+    store = RunStateStore()
+    try:
+        for run in (first, second):
+            store.upsert(run)
+            registry.arm(run.run_id, wait)
+    finally:
+        store.close()
+
+    queue = InMemoryJobQueue()
+    cp = GatewayControlPlane()
+    cp.job_queue = queue
+    client = TestClient(create_gateway_app(cp, auth_token=None))
+
+    response = client.post("/runs/run-one/wake", json={"result": {"ok": True}})
+
+    assert response.status_code == 200, response.text
+    assert registry.get_condition("run-one") is None
+    assert registry.get_condition("run-two") == wait
+    assert registry.list_armed() == [("deploy.*", "run-two")]
+    pending = queue.get_pending()
+    assert [job.payload["run_id"] for job in pending] == ["run-one"]
+    assert registry.resolve_all("deploy.*", {"ok": True}) == ["run-two"]
 
 
 def test_wake_job_survives_restart_and_runs_handler(

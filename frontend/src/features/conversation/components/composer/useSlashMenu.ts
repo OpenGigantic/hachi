@@ -22,7 +22,8 @@ interface SlashMenuOptions {
   composer: string;
   slashOpen: boolean;
   setComposer: (value: string) => void;
-  onOpenSessionsPicker: () => void;
+  /** Without a picker to open, as on a phone, /sessions isn't listed (BB-50). */
+  onOpenSessionsPicker?: () => void;
 }
 
 export interface SlashMenu {
@@ -49,7 +50,9 @@ export function useSlashMenu({
   }, [composer]);
 
   const firstToken = composer.startsWith('/') ? composer.split(' ')[0] : '';
-  const filtered = SLASH_ITEMS.filter((i) => i.cmd.startsWith(firstToken));
+  const filtered = SLASH_ITEMS.filter(
+    (i) => i.cmd.startsWith(firstToken) && (onOpenSessionsPicker || i.cmd !== '/sessions'),
+  );
   // Once a space follows the command, you're typing its argument, so the menu
   // closes and Enter sends (BB-200).
   const commandComplete = composer.startsWith('/') && composer.includes(' ');
@@ -66,7 +69,7 @@ export function useSlashMenu({
       if (cmd === '/sessions') {
         setComposer('');
         setSlashIdx(-1);
-        onOpenSessionsPicker();
+        onOpenSessionsPicker?.();
         return;
       }
       setComposer(`${cmd} `);

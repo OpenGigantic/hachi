@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from hachi.core.config import read_env
+from hachi.core.config import how_to_add, read_env
 from hachi.core.llm import Capability
 from hachi.core.providers.search import ExtractResult, SearchResult
 from hachi.core.resilience import HealthRecorder, RetryPolicy, resilient_call
@@ -95,26 +95,25 @@ class TavilySearchProvider:
         self._policy = retry_policy or RetryPolicy()
         self._recorder = HealthRecorder(provider_name, self._policy)
         self.name: str = provider_name
-        # Lazy: built on first use.
+        # Lazy: built on first use, and again when the saved key changes (BB-634).
         self._client: Any | None = None
+        self._client_key: str | None = None
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
     def _get_client(self) -> Any:
-        """Return (or build) the Tavily HTTP client.
+        """Return the Tavily HTTP client for the key that is saved now.
 
         Raises:
             RuntimeError: When the SDK is not installed or no API key is set.
         """
-        if self._client is not None:
-            return self._client
-
         tavily_mod = _try_import_tavily()
         if tavily_mod is None:
+            steps = how_to_add("search", "Run `{command}` and restart Hachi")
             raise RuntimeError(
-                "Search is not available: install 'hachi-og[search]' to enable Tavily search."
+                f"Search is not available: 'hachi-og[search]' isn't installed. {steps}."
             )
 
         api_key = _resolve_api_key(self._secret_store)
@@ -123,11 +122,14 @@ class TavilySearchProvider:
                 "Search is not configured: set TAVILY_API_KEY or store the key via "
                 "'hachi secrets --set tavily_api_key'."
             )
+        if self._client is not None and api_key == self._client_key:
+            return self._client
 
         try:
             self._client = tavily_mod.TavilyClient(api_key=api_key)
         except Exception as exc:
             raise RuntimeError(f"Failed to initialize Tavily client: {exc}") from exc
+        self._client_key = api_key
 
         return self._client
 

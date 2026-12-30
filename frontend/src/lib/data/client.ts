@@ -25,6 +25,8 @@
 // always behave as mock regardless of this flag; see DATA_GAPS below.
 // ============================================================
 
+import { noteChange } from './dedupe';
+
 const env = import.meta.env as Record<string, string | undefined>;
 
 /** Base path/origin for every gateway call. Defaults to the proxied `/api`. */
@@ -35,6 +37,9 @@ export const USE_MOCKS: boolean = String(env.VITE_HACHI_USE_MOCKS).toLowerCase()
 
 /** Optional bearer token for direct (non-proxied) mode. Dev proxy injects its own. */
 const DIRECT_TOKEN: string | undefined = env.VITE_HACHI_TOKEN || undefined;
+
+/** The one route that the UI calls without needing a token. */
+const HEALTH_PATH = '/health';
 
 /** sessionStorage key for the token `hachi serve` handed to the page. */
 const TOKEN_STORAGE_KEY = 'hachi.gatewayToken';
@@ -49,8 +54,19 @@ function storedToken(): string | undefined {
   }
 }
 
+/** Store a gateway bearer token for this tab. */
+export function setGatewayToken(token: string): void {
+  const trimmed = token.trim();
+  if (!trimmed) return;
+  try {
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
+  } catch {
+    // Private browsing or storage disabled: the tab runs without a token.
+  }
+}
+
 /**
- * Take the gateway bearer token out of the URL fragment, once, at startup.
+ * Take the gateway bearer token out of the URL fragment.
  *
  * `hachi serve` opens the UI at `#token=<token>`. A fragment is never sent to the
  * server or in the `Referer` header, and removing it here keeps the token out of
@@ -61,12 +77,56 @@ export function captureTokenFromUrlHash(): void {
   if (!fragment) return;
   const token = new URLSearchParams(fragment).get('token');
   if (!token) return;
-  try {
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } catch {
-    // Private browsing or storage disabled: the tab runs without a token.
-  }
+  setGatewayToken(token);
   window.history.replaceState(null, '', window.location.pathname + window.location.search);
+}
+
+/**
+ * Check a token with the gateway, and keep it for this tab when the gateway accepts it.
+ *
+ * Throws the ApiError of the answer when it doesn't, and the browser's own error when
+ * the page may not store anything.
+ */
+export async function signIn(token: string): Promise<void> {
+  await request('GET', '/capabilities', { headers: { Authorization: `Bearer ${token}` } });
+  sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+}
+
+/**
+ * Capture the gateway token from the URL fragment now and on later hash changes.
+ *
+ * `hachi serve --open` can navigate an already-open tab to `#token=<token>`,
+ * which is a same-document navigation that does not reload the page.
+ *
+ * Returns a function that removes the listener.
+ */
+export function watchTokenFromUrlHash(): () => void {
+  captureTokenFromUrlHash();
+  window.addEventListener('hashchange', captureTokenFromUrlHash);
+  return () => window.removeEventListener('hashchange', captureTokenFromUrlHash);
+}
+
+/** True once the gateway has rejected this tab's bearer token. */
+let _authRequired = false;
+const _authListeners = new Set<() => void>();
+
+/** Subscribe to gateway sign-in changes; returns an unsubscribe function. */
+export function subscribeAuthRequired(listener: () => void): () => void {
+  _authListeners.add(listener);
+  return () => {
+    _authListeners.delete(listener);
+  };
+}
+
+/** Whether the gateway has rejected this tab's bearer token. */
+export function isAuthRequired(): boolean {
+  return _authRequired;
+}
+
+function markAuthRequired(): void {
+  if (_authRequired) return;
+  _authRequired = true;
+  for (const listener of _authListeners) listener();
 }
 
 /**
@@ -118,6 +178,14 @@ export function isNetworkError(err: unknown): boolean {
 /** True for the statuses a proxy answers with when the gateway behind it is unreachable. */
 function isGatewayDownStatus(status: number): boolean {
   return status === 502 || status === 503 || status === 504;
+}
+
+/**
+ * True when the gateway answered that the page has no valid token. A model provider that
+ * refuses an API key also ends in a 401, with another code.
+ */
+export function isSignedOut(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && err.code === 'unauthorized';
 }
 
 function buildUrl(path: string, params?: Record<string, unknown>): string {
@@ -178,13 +246,32 @@ export function registerReconnectCallback(cb: ReconnectCallback): void {
   _setReconnecting = cb;
 }
 
-async function request<T>(
-  method: string,
-  path: string,
-  opts?: { body?: unknown; params?: Record<string, unknown>; signal?: AbortSignal },
-): Promise<T> {
+type SignInCallback = (isSignedOut: boolean) => void;
+let _reportSignIn: SignInCallback | null = null;
+
+/** Register what learns from each answer of a protected route whether the page is signed in. */
+export function registerSignInCallback(cb: SignInCallback): void {
+  _reportSignIn = cb;
+}
+
+interface RequestOptions {
+  body?: unknown;
+  params?: Record<string, unknown>;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+}
+
+async function request<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
+  try {
+    return await send<T>(method, path, opts);
+  } finally {
+    if (method !== 'GET') noteChange();
+  }
+}
+
+async function send<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
   const headers = authHeaders(
-    opts?.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    opts?.body !== undefined ? { 'Content-Type': 'application/json' } : opts?.headers,
   );
 
   let res: Response;
@@ -199,17 +286,22 @@ async function request<T>(
     // fetch() rejected: the server is unreachable (connection refused,
     // DNS failure, offline, CORS preflight rejection). Signal reconnecting.
     _setReconnecting?.(true);
+    _reportSignIn?.(false);
     const msg = fetchErr instanceof Error ? fetchErr.message : 'Network error';
     throw new ApiError(msg, 0, 'network_error');
   }
 
   if (!res.ok) {
     const err = await parseError(res, method, path);
+    if (err.status === 401 && err.code === 'unauthorized') markAuthRequired();
     // The gateway answered unless a proxy in front of it reported it unreachable (BB-263).
     _setReconnecting?.(isNetworkError(err));
+    _reportSignIn?.(isSignedOut(err));
     throw err;
   }
   _setReconnecting?.(false);
+  // Anyone may ask for the health, so its answer says nothing about the token.
+  if (path !== HEALTH_PATH) _reportSignIn?.(false);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -230,4 +322,24 @@ export function apiSend<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   return request<T>(method, path, { body, signal });
+}
+
+/**
+ * Fetch the scripts of this page anew.
+ *
+ * WebKit remembers that a script failed to load, also after a reload, until this is done.
+ */
+export async function refetchScripts(): Promise<void> {
+  const scripts = document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]');
+  await Promise.allSettled(Array.from(scripts, ({ href }) => fetch(href, { cache: 'reload' })));
+}
+
+/** Ask the gateway whether it is there, and return the answer. It also sets the reconnecting flag. */
+export async function checkGateway(): Promise<boolean> {
+  try {
+    await request('GET', HEALTH_PATH);
+    return true;
+  } catch (err) {
+    return !isNetworkError(err);
+  }
 }

@@ -69,14 +69,14 @@ def build_authoring_router(
         valid ObjectGraph for .og files (returns 4xx on parse failure without overwriting),
         and writes atomically.
 
-        Body: ``{"content": "<full .og text>"}``
+        Body: ``{"content": "<full .og text>", "original": "<the text that was loaded>"}``
         Response: ``{"ok": true, "name": "<target-name>"}``
         """
         content = payload.content
         if not content.strip():
             raise HTTPException(status_code=422, detail="content cannot be empty")
         return await anyio.to_thread.run_sync(
-            lambda: control_plane.authoring_save_source(name, content)
+            lambda: control_plane.authoring_save_source(name, content, payload.original)
         )
 
     return authoring_router

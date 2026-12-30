@@ -1,0 +1,6 @@
+/* The page's own buttons, at the end of the phone top bar. */
+.slot {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+}

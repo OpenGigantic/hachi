@@ -1,0 +1,232 @@
+/* A flat card: the surface color and a hairline, no shadow, per the design tokens.
+   It fills the width it's given and is as tall as its content, up to the space it
+   floats in, and then scrolls. */
+.panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--hachi-surface);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: calc(var(--space-7) + var(--space-1));
+  padding: 0 var(--space-4);
+  border-bottom: var(--border);
+}
+
+.title {
+  margin: 0;
+  font: var(--weight-medium) var(--type-body-size) / var(--type-body-lh) var(--font-display);
+  color: var(--hachi-ink);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space-1) * 1.5);
+  font: var(--text-small);
+  color: var(--hachi-muted);
+}
+
+.statusDot {
+  width: calc(var(--space-1) * 1.5);
+  height: calc(var(--space-1) * 1.5);
+  border-radius: var(--radius-pill);
+}
+
+/* A long panel scrolls; its scrollbar stays hidden to keep the card clean. */
+.body {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.body::-webkit-scrollbar {
+  display: none;
+}
+
+.empty {
+  margin: 0;
+  font: var(--text-small);
+  color: var(--hachi-muted);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.sectionTitle {
+  margin: 0;
+  font: var(--weight-medium) var(--type-small-size) / var(--type-small-lh) var(--font-body);
+  color: var(--hachi-muted);
+}
+
+.count {
+  margin-left: var(--space-1);
+  color: var(--hachi-brand-fg);
+}
+
+.link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: var(--weight-medium) var(--type-small-size) / var(--type-small-lh) var(--font-body);
+  color: var(--hachi-trust);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.truncate {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Doing now ---- */
+
+.run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3);
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--hachi-cream);
+  text-align: left;
+  font: inherit;
+  color: var(--hachi-ink);
+  cursor: pointer;
+}
+
+.runTop {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  font: var(--weight-medium) var(--type-small-size) / var(--type-small-lh) var(--font-body);
+}
+
+.percent {
+  font: var(--weight-medium) var(--type-small-size) / var(--type-small-lh) var(--font-mono);
+}
+
+.track {
+  display: block;
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--hachi-line);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+.meta {
+  font: var(--text-small);
+  color: var(--hachi-muted);
+}
+
+/* ---- On watch, Finished recently ---- */
+
+.list {
+  margin: 0;
+  padding: 0 var(--space-3);
+  list-style: none;
+  background: var(--hachi-cream);
+  border-radius: var(--radius-md);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: calc(var(--space-6) + var(--space-2));
+  font: var(--weight-medium) var(--type-small-size) / var(--type-small-lh) var(--font-body);
+  color: var(--hachi-ink);
+}
+
+.row + .row {
+  border-top: var(--border);
+}
+
+.rowMeta {
+  flex-shrink: 0;
+  font: var(--text-small);
+  color: var(--hachi-muted);
+}
+
+.done {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--hachi-success);
+}
+
+/* ---- On a phone, inside ActivitySheet ---- */
+
+/* The panel fills the screen, and its head takes the place of the top bar it covers:
+   the same height and color, with the close button where the activity button was,
+   and an edge only once the list scrolls under it. */
+.sheet {
+  flex: 1;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  background: var(--hachi-canvas);
+}
+
+.sheet .head {
+  min-height: var(--shell-topbar-height);
+  padding: 0 calc(var(--space-4) - var(--space-1) * 1.5) 0 var(--space-4);
+  border-bottom-color: transparent;
+  transition: border-color var(--transition);
+}
+
+.sheet .head[data-scrolled="true"] {
+  border-bottom-color: var(--hachi-line);
+}
+
+.sheet .body {
+  flex: 1;
+}
+
+.close {
+  display: flex;
+  margin-left: auto;
+}
+
+/* Links stay one text line tall, and their padding reaches out to a 44px target. */
+.sheet .link {
+  padding: var(--space-3) 0;
+  margin: calc(var(--space-3) * -1) 0;
+}

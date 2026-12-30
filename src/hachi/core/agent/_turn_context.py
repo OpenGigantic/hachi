@@ -1,5 +1,4 @@
-"""
-Turn Context: Immutable per-request execution state
+"""Turn Context: Immutable per-request execution state.
 
 This module provides TurnContext, which captures all the immutable state needed
 for a single turn of agent execution. Instead of mutating shared loop state
@@ -14,8 +13,16 @@ Benefits:
 
 import datetime
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from hachi.core.agent._prompt_composer import compose as _compose_prompt
+
+if TYPE_CHECKING:
+    from hachi.core.security import TurnApprovals
+
+# How often the model may be asked in one turn. The caps for cost, tokens, time, and tool
+# calls can end a turn sooner.
+MAX_STEPS_PER_TURN = 50
 
 
 # CPython 3.14 note: frozen+slots dataclasses raise TypeError (not FrozenInstanceError)
@@ -23,8 +30,7 @@ from hachi.core.agent._prompt_composer import compose as _compose_prompt
 # FrozenInstanceError correctly.  This is a CPython quirk, not user-visible at runtime.
 @dataclass(frozen=True, slots=True)
 class TurnContext:
-    """
-    Immutable execution context for a single agent turn.
+    """Immutable execution context for a single agent turn.
 
     Captures all the dynamic/static state needed to run the LLM + tools
     in a single turn, preventing mutations to shared ExecutionLoop state.
@@ -55,11 +61,14 @@ class TurnContext:
     recalled_context: str | None = None
 
     # Execution parameters
-    max_iterations: int = 15
+    max_iterations: int = MAX_STEPS_PER_TURN
 
     # Origin metadata (for audit/tracing)
     surface: str = "cli"  # "cli", "tui", "web", "webhook", etc.
     source_ip: str | None = None
+
+    # Lets the turn's tools ask a person for approval. None when nobody can answer.
+    approvals: "TurnApprovals | None" = None
 
     @classmethod
     def build(
@@ -73,12 +82,11 @@ class TurnContext:
         user_profile_snapshot: str | None = None,
         agent_profile_snapshot: str | None = None,
         recalled_context: str | None = None,
-        max_iterations: int = 15,
+        max_iterations: int = MAX_STEPS_PER_TURN,
         surface: str = "cli",
         source_ip: str | None = None,
     ) -> "TurnContext":
-        """
-        Factory method to build a TurnContext with proper timestamp and composition.
+        """Build a TurnContext with proper timestamp and composition.
 
         Args:
             turn_id: Unique identifier for this turn (UUID or sequence)

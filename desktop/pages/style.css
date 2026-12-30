@@ -1,0 +1,103 @@
+/* The colors are Hachi's own, from frontend/src/styles/tokens/colors.css. */
+:root {
+  --canvas: #fbf7ef;
+  --surface: #fffdf8;
+  --line: #e2d9c9;
+  --ink: #1c1a20;
+  --muted: #696460;
+  --brand: #c23e2c;
+  --brand-hover: #a8351e;
+  --on-brand: #fbf7ef;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #16151a;
+    --surface: #201e25;
+    --line: #322f38;
+    --ink: #fbf7ef;
+    --muted: #9c968c;
+    --brand: #e25a44;
+    --brand-hover: #e86753;
+    --on-brand: #16151a;
+  }
+}
+
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  cursor: default;
+  display: grid;
+  font: 14px/1.5 system-ui, sans-serif;
+  margin: 0;
+  min-height: 100vh;
+  place-items: center;
+}
+
+main {
+  box-sizing: border-box;
+  max-width: 560px;
+  padding: 24px;
+  text-align: center;
+  width: 100%;
+}
+
+img,
+svg {
+  height: 72px;
+  width: 72px;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 500;
+  margin: 16px 0 4px;
+}
+
+p {
+  color: var(--muted);
+  margin: 0 0 20px;
+}
+
+a {
+  background: var(--brand);
+  border-radius: 8px;
+  color: var(--on-brand);
+  display: inline-block;
+  font-weight: 500;
+  padding: 8px 16px;
+  text-decoration: none;
+}
+
+a:hover {
+  background: var(--brand-hover);
+}
+
+a:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+details {
+  margin-top: 24px;
+  text-align: left;
+}
+
+summary {
+  color: var(--muted);
+}
+
+pre {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  margin: 8px 0 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre-wrap;
+}

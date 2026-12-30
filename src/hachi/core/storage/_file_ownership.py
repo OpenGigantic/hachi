@@ -36,6 +36,7 @@ _META_COLUMNS = (
     "scan_status",
     "created_at",
     "extracted_text_ref",
+    "problem",
 )
 
 
@@ -87,8 +88,8 @@ def save_meta_and_owner(
             """
             INSERT OR REPLACE INTO files
                 (file_id, name, media_type, size, status, scan_status, created_at,
-                 extracted_text_ref)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 extracted_text_ref, problem)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 meta.file_id,
@@ -99,6 +100,7 @@ def save_meta_and_owner(
                 meta.scan_status,
                 meta.created_at,
                 meta.extracted_text_ref,
+                meta.problem,
             ),
         )
         record_file_owner(conn, meta.file_id, owner_token_hash)
@@ -137,7 +139,7 @@ def get_meta_with_access(
         row = conn.execute(
             """
             SELECT f.file_id, f.name, f.media_type, f.size, f.status, f.scan_status,
-                   f.created_at, f.extracted_text_ref,
+                   f.created_at, f.extracted_text_ref, f.problem,
                    EXISTS (
                        SELECT 1 FROM file_owners o WHERE o.file_id = f.file_id
                    ) AS has_owners,

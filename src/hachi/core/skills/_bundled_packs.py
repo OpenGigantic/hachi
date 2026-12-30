@@ -22,9 +22,12 @@ def _bundled_packs_root() -> Path:
     """Return the path to the ``hachi/packs/`` directory in the package."""
     try:
         ref = importlib.resources.files("hachi") / "packs"
-        return Path(str(ref))
+        root = Path(str(ref))
+        if root.exists():
+            return root
     except Exception:
-        return Path(__file__).parents[2] / "packs"
+        pass
+    return Path(__file__).parents[2] / "packs"
 
 
 def list_bundled_pack_dirs() -> list[Path]:

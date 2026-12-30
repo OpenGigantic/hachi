@@ -30,7 +30,12 @@ export function selectorBody(css: string, selector: string): string | null {
 
 /** The `@media (max-width: 767px)` block of `css`, or an empty string. */
 export function phoneBlock(css: string): string {
-  const start = css.indexOf('@media (max-width: 767px)');
+  return mediaBlock(css, '(max-width: 767px)');
+}
+
+/** The body of the first `@media <query>` block of `css`, or an empty string. */
+export function mediaBlock(css: string, query: string): string {
+  const start = css.indexOf(`@media ${query}`);
   if (start < 0) return '';
   let depth = 0;
   for (let i = css.indexOf('{', start); i < css.length; i += 1) {

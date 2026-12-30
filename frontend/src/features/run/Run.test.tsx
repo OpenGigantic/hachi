@@ -36,7 +36,7 @@ describe('LiveRun', () => {
     expect(screen.getByRole('heading', { name: 'No active run' })).toBeTruthy();
     const button = screen.getByRole('button', { name: 'Open conversation' });
     fireEvent.click(button);
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/conversation' });
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/' });
   });
 
   it('renders an active run in live mode and stops it on click', () => {

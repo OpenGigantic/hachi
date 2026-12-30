@@ -30,13 +30,14 @@ import logging
 import os
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,9 @@ class ChecksumError(HachiError):
         super().__init__(f"{path} doesn't match its expected SHA-256 hash", code="io.checksum")
 
 
-def atomic_write_chunks(path: Path, chunks: Iterable[bytes], *, sha256: str) -> None:
+def atomic_write_chunks(
+    path: Path, chunks: Iterable[bytes], *, sha256: str, mode: int = 0o600
+) -> None:
     """Write a stream of bytes to *path* atomically, if its SHA-256 hash matches.
 
     The bytes go to a temp file alongside *path*, which replaces *path* only when the
@@ -98,6 +101,7 @@ def atomic_write_chunks(path: Path, chunks: Iterable[bytes], *, sha256: str) -> 
         path: Destination file path. Parent directory is created if missing.
         chunks: The bytes to write, in order.
         sha256: The expected hash, as lowercase hex.
+        mode: The permission bits of the written file.
 
     Raises:
         ChecksumError: When the hash doesn't match.
@@ -113,21 +117,55 @@ def atomic_write_chunks(path: Path, chunks: Iterable[bytes], *, sha256: str) -> 
                 fh.write(chunk)
         if digest.hexdigest() != sha256:
             raise ChecksumError(path)
+        Path(tmp_name).chmod(mode)
         Path(tmp_name).replace(path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
 
 
-def atomic_write_text(path: Path, text: str) -> None:
+def atomic_write_text(path: Path, text: str, *, errors: str = "strict", mode: int = 0o600) -> None:
     """Write UTF-8 *text* to *path* atomically.
 
     Args:
         path: Destination file path. Parent directory is created if missing.
         text: The new contents.
+        errors: How to encode what UTF-8 can't hold. ``surrogateescape`` writes back the
+            bytes of a file that was read with it.
+        mode: The permission bits of the written file.
     """
-    data = text.encode("utf-8")
-    atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest())
+    data = text.encode("utf-8", errors)
+    atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest(), mode=mode)
+
+
+@contextmanager
+def deleting(path: Path) -> Iterator[bool]:
+    """Delete the file at *path* together with a change that can fail.
+
+    The file is out of the way while the block runs. If the block raises an exception, the
+    file comes back.
+
+    Args:
+        path: The file to delete.
+
+    Yields:
+        Whether there was a file.
+
+    Raises:
+        OSError: If the file can't be moved. The block doesn't run then.
+    """
+    aside = path.with_name(f"{path.name}.removed")
+    try:
+        path.replace(aside)
+    except FileNotFoundError:
+        yield False
+        return
+    try:
+        yield True
+    except BaseException:
+        aside.replace(path)
+        raise
+    aside.unlink()
 
 
 def quarantine_corrupt_file(path: Path) -> Path | None:
@@ -156,3 +194,74 @@ def quarantine_corrupt_file(path: Path) -> Path | None:
         quarantine_path,
     )
     return quarantine_path
+
+
+def atomic_write_document(path: Path, data: bytes, *, mode: int | None = None) -> None:
+    """Write *data* to *path* so a write that fails leaves the old file as it was.
+
+    Used by the ``write_file`` and ``edit_file`` tools, which rewrite a document the user
+    may already have: a full disk, a size limit or a crash must not leave it truncated
+    (issue #1024). The bytes go to a sibling temp file that replaces *path* only once it
+    is whole.
+
+    Args:
+        path: Destination file path. Parent directory is created if missing.
+        data: The new contents.
+        mode: The permission bits of the written file. Defaults to the ones *path* has now,
+            since the temp file would otherwise arrive owner-only and replacing a document
+            would quietly narrow who can read it.
+
+    A file with several names (hard links) is the exception: replacing it would leave the
+    other names pointing at the old bytes, so it is written in place and the old bytes are
+    put back if the write fails. Every name keeps seeing one whole version either way.
+    """
+    if _has_several_names(path):
+        _write_in_place(path, data)
+        return
+    if mode is None:
+        try:
+            mode = path.stat().st_mode & 0o7777
+        except OSError:
+            mode = 0o600
+    atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest(), mode=mode)
+
+
+class WriteRestoreError(HachiError):
+    """A write failed and the old bytes could not be put back."""
+
+
+def _has_several_names(path: Path) -> bool:
+    """Whether *path* is one of several names for the same file (a hard link)."""
+    try:
+        return path.stat().st_nlink > 1
+    except OSError:
+        return False
+
+
+def _write_in_place(path: Path, data: bytes) -> None:
+    """Write over *path* and put the old bytes back if the write fails.
+
+    Used for a file with hard links, which cannot be replaced by a rename without breaking
+    the link. If the old text cannot be restored either, the error says the file is damaged
+    rather than leaving the caller to find out later.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        previous = path.read_bytes() if path.exists() else None
+    except OSError:
+        previous = None
+    try:
+        with path.open("wb") as fh:
+            fh.write(data)
+    except OSError as exc:
+        if previous is None:
+            raise
+        try:
+            with path.open("wb") as fh:
+                fh.write(previous)
+        except OSError as restore_exc:
+            raise WriteRestoreError(
+                f"{exc}; the old text could not be put back either ({restore_exc}), so "
+                f"'{path}' may be damaged. rollback_changes can restore it from its checkpoint."
+            ) from exc
+        raise

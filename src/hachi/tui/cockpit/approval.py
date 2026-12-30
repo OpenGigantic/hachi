@@ -1,7 +1,7 @@
 """ApprovalModal: leash dialog for pending approval requests.
 
 Shows the approval details (agent, action, target, why, risk, policy) and
-lets the operator decide: allow once, deny, or always allow host.
+lets the operator decide: allow once, deny, or allow for the session.
 
 Design language: calm, non-alarming.  Copy theme: "you hold the leash."
 
@@ -59,7 +59,7 @@ class ApprovalModal(ModalScreen[None]):
     ----
     y   allow once (BRAND primary)
     n   deny
-    A   always allow host
+    A   allow for the rest of the session
     esc deny and close
     """
 
@@ -143,6 +143,11 @@ class ApprovalModal(ModalScreen[None]):
         self._approval = approval
         self._cockpit_screen = cockpit_screen
 
+    @property
+    def request_id(self) -> str:
+        """The request that the window asks about."""
+        return self._approval.id
+
     def compose(self) -> ComposeResult:
         """Yield the approval dialog layout."""
         ap = self._approval
@@ -212,8 +217,8 @@ class ApprovalModal(ModalScreen[None]):
         self._decide("deny", "denied")
 
     def action_always_allow(self) -> None:
-        """Always allow this host and close."""
-        self._decide("always", "always allowed for this host")
+        """Allow this request for the rest of the session and close."""
+        self._decide("always", "allowed for this session")
 
     # ------------------------------------------------------------------
     # Internal

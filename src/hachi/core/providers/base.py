@@ -10,9 +10,12 @@ in the concrete adapter modules (``anthropic_provider.py``, etc.).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from hachi.core.llm import BaseLLMClient, Capability, ModelDescriptor
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 @dataclass
@@ -54,6 +57,12 @@ class ExtractResult:
     content: str
     title: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def listed_models(provider_config: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the models that a provider's settings list, in ``model`` and ``allowed_models``."""
+    models = (provider_config.get("model"), *(provider_config.get("allowed_models") or ()))
+    return tuple(str(model) for model in models if model)
 
 
 @runtime_checkable

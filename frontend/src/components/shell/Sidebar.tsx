@@ -5,6 +5,11 @@ import { HachiMascot } from '../brand/HachiMascot';
 import { Switch } from '../ui/Switch';
 import { NavItem } from './NavItem';
 import { BudgetWidget } from './BudgetWidget';
+import { RecentConversations } from './RecentConversations';
+import { RoundIconButton } from '../ui/RoundIconButton';
+import { TopBarSlot } from './TopBarSlot';
+import { usePageScrolled } from './usePageScrolled';
+import { SummonJarvisButton } from '../../features/jarvis/components/SummonJarvisButton';
 import { useStore } from '../../lib/store/store';
 import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
 import { useIsMobile } from '../../lib/hooks/useMediaQuery';
@@ -27,8 +32,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: null,
     items: [
-      { key: 'home', route: '/', label: 'Today', icon: 'home' },
-      { key: 'conversation', route: '/conversation', label: 'Conversation', icon: 'chat' },
+      { key: 'home', route: '/', label: 'Home', icon: 'home' },
       { key: 'work', route: '/work', label: 'Work', icon: 'work' },
       { key: 'approvals', route: '/approvals', label: 'The leash', icon: 'leash' },
       { key: 'memory', route: '/memory', label: 'Memory', icon: 'memory' },
@@ -89,10 +93,12 @@ function SidebarContents({
 
   return (
     <>
-      {/* Mascot */}
-      <div className={styles.mascot} role="img" aria-label={label}>
-        <HachiMascot state={state} scale={3} decor={false} />
-      </div>
+      {/* Mascot: the phone menu shows it smaller, in its header */}
+      {!onNavClick && (
+        <div className={styles.mascot} role="img" aria-label={label}>
+          <HachiMascot state={state} scale={3} decor={false} />
+        </div>
+      )}
 
       {/* Search / palette button */}
       <button
@@ -123,7 +129,7 @@ function SidebarContents({
         }}
       >
         <Icon name="search" size={15} />
-        <span style={{ flex: 1, textAlign: 'left' }}>Search or jump…</span>
+        <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap' }}>Search or jump…</span>
         {!onNavClick && (
           <span
             style={{
@@ -132,12 +138,16 @@ function SidebarContents({
               border: '0.5px solid var(--hachi-line)',
               borderRadius: '5px',
               padding: '1px 5px',
+              whiteSpace: 'nowrap',
             }}
           >
             {isMac() ? '⌘K' : 'Ctrl K'}
           </span>
         )}
       </button>
+
+      {/* A phone has no conversation picker, so the menu lists conversations. */}
+      {onNavClick && <RecentConversations onOpen={onNavClick} />}
 
       {/* Nav list: flexes and scrolls when taller than the sidebar, so the
           operator toggle and budget widget below it are never clipped. */}
@@ -227,6 +237,9 @@ function SidebarContents({
         />
       </div>
 
+      {/* macOS-only Jarvis desktop companion */}
+      <SummonJarvisButton onBeforeOpen={onNavClick} />
+
       {/* Budget widget */}
       <BudgetWidget spent={spent} budget={budget} onClick={handleBudgetClick} />
     </>
@@ -239,6 +252,8 @@ export function Sidebar() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLButtonElement>(null);
   const location = useLocation();
+  const isPageScrolled = usePageScrolled('hachi-main', location.pathname);
+  const { state, label } = useHachiStatus();
 
   // Close drawer on route change
   useEffect(() => {
@@ -278,19 +293,21 @@ export function Sidebar() {
     return (
       <>
         {/* Top bar: always visible on mobile */}
-        <div className="hachi-topbar" role="banner">
-          <button
+        <div
+          className="hachi-topbar"
+          role="banner"
+          data-scrolled={isPageScrolled ? 'true' : undefined}
+        >
+          <RoundIconButton
             ref={menuButtonRef}
-            type="button"
-            className="hachi-hamburger"
-            aria-label={drawerOpen ? 'Close navigation' : 'Open navigation'}
-            aria-expanded={drawerOpen}
-            aria-controls="hachi-drawer"
+            icon={drawerOpen ? 'x' : 'menu'}
+            label={drawerOpen ? 'Close navigation' : 'Open navigation'}
+            isExpanded={drawerOpen}
+            controls="hachi-drawer"
             onClick={() => setDrawerOpen((v) => !v)}
-          >
-            <Icon name={drawerOpen ? 'x' : 'menu'} size={22} />
-          </button>
+          />
           <span className="hachi-topbar-title">hachi</span>
+          <TopBarSlot />
         </div>
 
         {/* Backdrop: always mounted; opacity driven by data-open so transition fires */}
@@ -321,9 +338,17 @@ export function Sidebar() {
             borderRight: 'var(--border)',
             display: 'flex',
             flexDirection: 'column',
-            padding: '8px 8px 12px',
+            padding: '0 8px 12px',
           }}
         >
+          {/* The menu covers the top bar, so it has its own header and close button. */}
+          <div className={styles.drawerHead}>
+            <span className={styles.drawerMark} role="img" aria-label={label}>
+              <HachiMascot state={state} scale={2.5} decor={false} />
+            </span>
+            <span className={styles.drawerTitle}>hachi</span>
+            <RoundIconButton icon="x" label="Close menu" onClick={dismissDrawer} />
+          </div>
           <SidebarContents searchRef={searchRef} onNavClick={dismissDrawer} />
         </aside>
       </>

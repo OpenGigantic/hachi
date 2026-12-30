@@ -122,6 +122,12 @@
   font-size: calc(var(--type-body-size) * 0.875);
 }
 
+.detail {
+  display: block;
+  color: var(--hachi-muted);
+  font: var(--text-small);
+}
+
 .option[aria-selected="true"] {
   background: var(--hachi-trust-tint);
   color: var(--hachi-trust);

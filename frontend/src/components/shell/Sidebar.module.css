@@ -15,6 +15,32 @@
   overflow-y: auto;
 }
 
+/* The phone menu's header: as tall as the top bar it covers, its close button's circle
+   16px from the menu's edge like the bar's buttons. */
+.drawerHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  height: var(--shell-topbar-height);
+  margin: 0 calc(var(--space-2) * -1) var(--space-3);
+  padding: 0 calc(var(--space-4) - var(--space-1) * 1.5) 0 var(--space-4);
+  border-bottom: var(--border);
+  /* The menu is a surface, so its close button's circle takes the next step up. */
+  --round-button-fill: var(--hachi-cream);
+  --round-button-hover: var(--hachi-line-strong);
+}
+
+.drawerMark {
+  display: inline-flex;
+}
+
+.drawerTitle {
+  flex: 1;
+  font: var(--weight-medium) var(--type-body-size) / var(--type-body-lh) var(--font-display);
+  color: var(--hachi-ink);
+}
+
 .version {
   margin: var(--space-2) 0 var(--space-1);
   padding: 0 var(--space-3);

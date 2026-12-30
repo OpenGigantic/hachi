@@ -437,10 +437,12 @@ class TestDeliverResult:
     def test_webhook_http_error_logged_not_raised(self) -> None:
         """An HTTP error from the webhook does not propagate; it is logged."""
         schedule = self._make_schedule()
-        with patch("hachi.jobs.scheduler._delivery.httpx.post") as mock_post:
-            mock_post.side_effect = Exception("Connection refused")
+        with patch("hachi.jobs.scheduler._delivery.httpx.Client") as mock_client_cls:
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.post.side_effect = Exception("Connection refused")
             # Must not raise.
             deliver_result(schedule, "result")
+        mock_client.post.assert_called_once()
 
     def test_allow_outbound_secrets_env_disables_redaction(
         self, monkeypatch: pytest.MonkeyPatch

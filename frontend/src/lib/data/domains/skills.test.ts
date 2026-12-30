@@ -7,8 +7,9 @@
 //
 // Fix: deduplicateSkillsByName() in skills.ts filters the raw list before mapping.
 
-import { describe, it, expect } from 'vitest';
-import { deduplicateSkillsByName } from './skills';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useStore } from '../../store/store';
+import { deduplicateSkillsByName, loadSkills } from './skills';
 
 type RawSkill = {
   name: string;
@@ -50,5 +51,24 @@ describe('deduplicateSkillsByName (BB-34)', () => {
 
   it('handles an empty list', () => {
     expect(deduplicateSkillsByName([])).toEqual([]);
+  });
+});
+
+describe('unused skills (BB-451)', () => {
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['was never used, such as each one after an installation', null, false],
+    ['was used 60 days ago', daysAgo(60), false],
+    ['was used 91 days ago', daysAgo(91), true],
+  ])('a skill that %s: %s → %s', async (_what, last_used, stale) => {
+    const raw = [{ name: 'git_sync', role: 'skill', keyword_count: 1, use_count: 0, last_used }];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(raw))));
+
+    await loadSkills();
+
+    expect(useStore.getState().skills.map((skill) => skill.stale)).toEqual([stale]);
   });
 });

@@ -1,0 +1,39 @@
+name: sqlite-vec tests
+description: Runs the sqlite memory backend's tests on the Python that uv installs. Check out the repository first.
+
+# The sqlite memory backend loads sqlite-vec as a SQLite extension, which some Python
+# builds don't allow (ADR-0009). The python.org build for macOS is one, so these steps
+# use the Python that uv installs, check that it loads extensions, and run the backend's
+# tests, including the one that downloads the embedding models and compares their vectors.
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v6
+
+    - name: Install Python 3.11 with uv
+      shell: bash
+      run: uv python install 3.11
+
+    - name: Sync dependencies
+      shell: bash
+      env:
+        UV_PYTHON_PREFERENCE: only-managed
+      run: uv sync --extra dev --python 3.11
+
+    - name: Check that SQLite can load extensions
+      shell: bash
+      env:
+        UV_PYTHON_PREFERENCE: only-managed
+      run: uv run python -c "import sqlite3; assert hasattr(sqlite3.Connection, 'enable_load_extension'), 'this Python cannot load SQLite extensions'"
+
+    - name: Run the sqlite memory backend tests
+      shell: bash
+      env:
+        UV_PYTHON_PREFERENCE: only-managed
+        HACHI_TEST_DOWNLOADS: "1"
+      run: >-
+        uv run python -m pytest -q -rs
+        tests/unit/core/test_memory_vectors.py
+        tests/unit/core/test_memory_provider.py
+        tests/integration/test_sqlite_memory_session.py

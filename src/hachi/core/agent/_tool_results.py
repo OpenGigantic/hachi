@@ -18,6 +18,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+# The most characters of a text result that the model gets. The loop cuts off the rest.
+TOOL_RESULT_CHARS = 8_000
+TOOL_THREAD_PREFIX = "hachi-tool"  # The start of the name of every thread that runs a tool.
+
 
 @dataclass(frozen=True)
 class ToolResultBlocks:

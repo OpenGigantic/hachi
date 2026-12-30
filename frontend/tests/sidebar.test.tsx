@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { initApprovals } from '../src/lib/data/fixtures';
+import { initApprovals, sessions } from '../src/lib/data/fixtures';
 import { Sidebar } from '../src/components/shell/Sidebar';
 import { useStore } from '../src/lib/store/store';
 import { phoneBlock, ruleBody, stylesheet } from './module-css';
@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-router', () => ({
     </a>
   ),
   useNavigate: () => vi.fn(),
-  useLocation: () => ({ pathname: '/' }),
+  useLocation: () => ({ pathname: '/', search: {} }),
 }));
 
 /** jsdom has no matchMedia; answer the phone-width query the shell asks. */
@@ -116,6 +116,19 @@ describe('Sidebar drawer on a phone (BB-269)', () => {
     expect(document.activeElement).toBe(search);
   });
 
+  it('has its own close button, which gives focus back to the menu button (BB-269)', () => {
+    stubViewport(true);
+    render(<Sidebar />);
+    const menu = screen.getByRole('button', { name: 'Open navigation' });
+    fireEvent.click(menu);
+    const drawer = within(screen.getByRole('complementary', { name: 'Menu' }));
+
+    fireEvent.click(drawer.getByRole('button', { name: 'Close menu' }));
+
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menu);
+  });
+
   it('returns focus to the menu button when Escape closes it', () => {
     stubViewport(true);
     render(<Sidebar />);
@@ -161,6 +174,61 @@ describe('Sidebar drawer on a phone (BB-269)', () => {
   });
 });
 
+describe('Phone top bar', () => {
+  it('shows its edge once the page under it scrolls, and not before', () => {
+    stubViewport(true);
+    render(
+      <>
+        <Sidebar />
+        <main id="hachi-main">
+          <div data-testid="page" />
+        </main>
+      </>,
+    );
+    const bar = screen.getByRole('banner');
+    expect(bar.hasAttribute('data-scrolled')).toBe(false);
+
+    const page = screen.getByTestId('page');
+    Object.defineProperty(page, 'clientHeight', { configurable: true, value: 400 });
+    Object.defineProperty(page, 'scrollHeight', { configurable: true, value: 1200 });
+    act(() => {
+      page.scrollTop = 80;
+      fireEvent.scroll(page);
+    });
+
+    expect(bar.getAttribute('data-scrolled')).toBe('true');
+  });
+});
+
+describe('Sidebar drawer: recent conversations', () => {
+  it('lists them in the phone menu, and closes the menu when you choose one', () => {
+    const switchSession = vi.fn();
+    useStore.setState({ sessions, switchSession });
+    stubViewport(true);
+    render(<Sidebar />);
+    const menu = screen.getByRole('button', { name: 'Open navigation' });
+    fireEvent.click(menu);
+
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'Recent conversations' })).getByRole('button', {
+        name: sessions[1].title,
+      }),
+    );
+
+    expect(switchSession).toHaveBeenCalledWith(sessions[1].id);
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it('leaves them out of the desktop sidebar, which has the conversation picker', () => {
+    useStore.setState({ sessions });
+    stubViewport(false);
+    render(<Sidebar />);
+
+    expect(screen.queryByRole('region', { name: 'Recent conversations' })).toBeNull();
+  });
+});
+
 describe('Sidebar layout rules (BB-269)', () => {
   // The link list was a scroller squeezed between the search box and the budget
   // widget, so the System group sat below its fold on a laptop and in the drawer.
@@ -170,14 +238,14 @@ describe('Sidebar layout rules (BB-269)', () => {
     expect(ruleBody(phone, 'nav')).toMatch(/overflow-y\s*:\s*visible/);
   });
 
-  it('keeps the menu button visible above the open drawer', () => {
+  it('covers the screen from the top, so the top bar never cuts into it (BB-360)', () => {
+    // The drawer sat below a fixed offset while the bar sat in the page's flow, so any
+    // shift between them showed the chat in a strip under the bar.
     const phone = phoneBlock(stylesheet('../src/styles/responsive.css'));
-    expect(ruleBody(phone, 'hachi-sidebar-drawer')).toMatch(
-      /top\s*:\s*var\(--shell-topbar-height\)/,
-    );
-    expect(ruleBody(phone, 'hachi-drawer-backdrop')).toMatch(
-      /top\s*:\s*var\(--shell-topbar-height\)/,
-    );
+    expect(ruleBody(phone, 'hachi-sidebar-drawer')).toMatch(/top\s*:\s*0/);
+    const backdrop = ruleBody(phone, 'hachi-drawer-backdrop');
+    expect(backdrop).toMatch(/inset\s*:\s*0/);
+    expect(backdrop).not.toMatch(/top\s*:/);
   });
 
   it('sizes the links in the stylesheet, compact on desktop and touch-sized on a phone', () => {

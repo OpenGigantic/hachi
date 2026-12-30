@@ -1,11 +1,12 @@
-"""Run a command so that a timeout stops its process group and output stays bounded.
+"""Run a command so that its process group ends in time and its output stays bounded.
 
 ``subprocess.run(..., timeout=...)`` kills only the direct child and buffers all output.
-``run_contained`` starts the command in its own session, signals the whole group on
-timeout, and keeps only the head and tail of each output stream.
+``run_contained`` starts the command in its own session, signals the whole group on a
+timeout or when nobody waits for the command any more (:func:`commands_end_when`), and keeps
+only the head and tail of each output stream.
 
 Windows has no POSIX process groups, so the command runs inside a job object that is
-terminated on timeout, which stops the command and every process it started.
+terminated then, which stops the command and every process it started.
 """
 
 from __future__ import annotations
@@ -20,12 +21,13 @@ import subprocess
 import sys
 import threading
 import time
+from contextvars import ContextVar
 from ctypes import wintypes
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
     from typing import IO
 
@@ -35,16 +37,34 @@ MAX_OUTPUT_BYTES = 256 * 1024  # per stream
 _CHUNK_BYTES = 64 * 1024
 _TERM_GRACE_SEC = 2.0
 _READER_JOIN_SEC = 2.0
+_STEP_SEC = 0.1  # How often a wait for a command looks whether anyone still needs it.
+
+_is_unneeded: ContextVar[Callable[[], bool]] = ContextVar(
+    "hachi.command_is_unneeded", default=lambda: False
+)
 
 
 @dataclass(frozen=True)
 class ContainedResult:
-    """Outcome of a contained command."""
+    """Outcome of a contained command.
+
+    ``timed_out`` is also true for a command that ended because nobody needed it any more.
+    """
 
     stdout: str
     stderr: str
     returncode: int
     timed_out: bool
+
+
+@contextlib.contextmanager
+def commands_end_when(is_unneeded: Callable[[], bool]) -> Iterator[None]:
+    """End each command that runs in this block, on this thread, once *is_unneeded* says so."""
+    token = _is_unneeded.set(is_unneeded)
+    try:
+        yield
+    finally:
+        _is_unneeded.reset(token)
 
 
 class _BoundedBuffer:
@@ -109,12 +129,16 @@ def _finished(
 ) -> bool:
     """Return True if the command exits and closes its pipes within ``timeout``."""
     deadline = time.monotonic() + timeout
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return False
-    _join(readers, deadline - time.monotonic())
-    return not any(thread.is_alive() for thread in readers)
+    is_unneeded = _is_unneeded.get()
+    while (left := deadline - time.monotonic()) > 0 and not is_unneeded():
+        try:
+            proc.wait(timeout=min(left, _STEP_SEC))
+        except subprocess.TimeoutExpired:
+            continue
+        _join(readers, min(left, _STEP_SEC))
+        if not any(thread.is_alive() for thread in readers):
+            return True
+    return False
 
 
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
@@ -265,7 +289,7 @@ def run_contained(
     env: Mapping[str, str] | None = None,
     max_output: int = MAX_OUTPUT_BYTES,
 ) -> ContainedResult:
-    """Run ``argv`` without a shell and kill its process group (or job) on timeout.
+    """Run ``argv`` without a shell, and kill its process group (or job) if it ends too late.
 
     On a normal exit nothing is killed on either platform: a process the command left
     running keeps running.

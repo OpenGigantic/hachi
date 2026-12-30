@@ -1,0 +1,45 @@
+/* One row, as tall as a nav link, so the links above it keep their room. */
+.button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  width: 100%;
+  height: calc(var(--space-6) + var(--space-1));
+  margin-bottom: var(--space-1);
+  padding: 0 var(--space-3);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--hachi-ink);
+  font: var(--weight-regular) 0.875rem / var(--type-small-lh) var(--font-body);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+
+.button:hover {
+  background: var(--hachi-cream);
+}
+
+.icon {
+  display: inline-flex;
+  color: var(--hachi-muted);
+}
+
+.label {
+  flex: 1;
+}
+
+.progress {
+  color: var(--text-muted);
+  font: var(--text-small);
+}
+
+/* The phone menu's rows are touch-sized. */
+@media (width < 48rem) {
+  .button {
+    height: calc(var(--space-7) - var(--space-1));
+  }
+}

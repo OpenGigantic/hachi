@@ -33,7 +33,9 @@ logger = logging.getLogger(__name__)
 MINILM_NAME = "all-MiniLM-L6-v2"
 _MINILM_DIMENSIONS = 384
 _MINILM_MAX_TOKENS = 256
-_BATCH_SIZE = 32
+# ONNX Runtime keeps the memory of the largest batch. 32 long texts need twice as much as 8,
+# and the vectors differ only by rounding.
+_BATCH_SIZE = 8
 _MINILM_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 _MINILM_URL = (
     "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/{revision}/{path}"
@@ -187,7 +189,7 @@ class MiniLMEmbedder:
         return result
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        """Embed texts, 32 at a time.
+        """Embed texts, 8 at a time.
 
         Args:
             texts: The texts to embed; anything past 256 tokens is ignored.

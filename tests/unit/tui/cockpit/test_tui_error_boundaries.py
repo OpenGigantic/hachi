@@ -9,13 +9,13 @@ from typing import Any
 
 import httpx
 import pytest
-from textual.widgets import Input
 
 from hachi.client.gaps import placeholder_trust_bar
 from hachi.client.gateway import GatewayError
 from hachi.client.sse import RuntimeEvent
 from hachi.tui.cockpit import app as app_module
 from hachi.tui.cockpit.app import CockpitApp
+from hachi.tui.cockpit.composer import Composer
 from hachi.tui.cockpit.data import CockpitData
 from hachi.tui.cockpit.screen import CockpitScreen
 from hachi.tui.cockpit.trust_bar import TrustBar
@@ -98,7 +98,7 @@ def test_a_failed_chat_stream_ends_the_reply(
             screen = pilot.app.screen
             assert isinstance(screen, CockpitScreen)
             view = screen.query_one(ChatView)
-            view.query_one(Input).value = "summarize my day"
+            view.query_one(Composer).value = "summarize my day"
             await pilot.press("enter")
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()

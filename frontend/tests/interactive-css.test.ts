@@ -78,10 +78,3 @@ describe('interactive.css: buttons must not inherit the UA ButtonFace gray', () 
     ).toBe(true);
   });
 });
-
-describe('interactive.css: overflow link hover treatment (BB-86)', () => {
-  it('.hachi-more-approvals-link has a :hover underline rule', () => {
-    expect(CSS).toContain('.hachi-more-approvals-link:hover');
-    expect(CSS).toContain('text-decoration: underline');
-  });
-});

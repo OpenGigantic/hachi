@@ -17,7 +17,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from hachi.core.agent import ToolRegistry, ToolResultBlocks
-from hachi.core.llm import LLMResponse
+from hachi.core.llm import LLMResponse, ProviderReplyError
 from hachi.tools.vision_tools import _make_view_image, register_vision_tools
 
 # ---------------------------------------------------------------------------
@@ -270,6 +270,26 @@ def test_vision_gate_c_graceful_fallback_router_no_candidate(tmp_path: Path) -> 
     # Should include a hint about configuring a vision model.
     lower = result.lower()
     assert "vision" in lower and ("configure" in lower or "no vision" in lower)
+
+
+def test_a_vision_model_that_fails_is_named_with_the_reason(tmp_path: Path) -> None:
+    """BB-789: it said that no vision model is available, right after one had failed."""
+
+    class _FailingClient(_RoutedVisionClient):
+        def generate(self, messages: Any, **_kw: Any) -> LLMResponse:
+            raise ProviderReplyError("The server has no room for this request.")
+
+    view = _make_view_image(
+        _Gate("guided"),
+        "ollama",
+        session_client=_NoVisionClient(),
+        router=_RouterWithVision(_FailingClient()),
+    )
+    result = view(str(_write_png(tmp_path)))
+
+    assert isinstance(result, str)
+    assert "The server has no room for this request." in result
+    assert "no vision-capable" not in result
 
 
 # ---------------------------------------------------------------------------

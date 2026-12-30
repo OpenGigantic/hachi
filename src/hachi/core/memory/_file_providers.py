@@ -15,24 +15,34 @@ from typing import TYPE_CHECKING, Any
 
 from hachi.core.memory._embeddings import EmbeddingError, EmbeddingModelNotDownloadedError
 from hachi.core.memory._listing import MemoryListing, file_listing
-from hachi.core.memory._profiles import Profile, count_profile, profile_file, save_profile_fact
+from hachi.core.memory._profiles import (
+    Profile,
+    count_profile,
+    profile_file,
+    profile_node,
+    save_profile_fact,
+)
 from hachi.core.memory._provider import (
     MemoryCounts,
     MemoryProvider,
     MemoryUnavailableError,
 )
 from hachi.core.memory._redaction import redact_results, redact_text
-from hachi.core.memory._snapshot import file_snapshot
-from hachi.core.memory._vectors import (
-    VectorStore,
-)
+from hachi.core.memory._snapshot import continue_snapshot, file_snapshot
+from hachi.core.memory._turn_changes import note_saved_fact
+from hachi.core.memory._vectors import VectorStore, drop_vectors
+from hachi.core.memory._writer import fact_name
 from hachi.core.security import scan as guard_scan
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from hachi.core.memory._fact_sources import FactHistory, FactSource
     from hachi.core.memory._index import MemoryIndex
     from hachi.core.memory._records import Delegation, LoggedDelegation, MemoryRecords
     from hachi.core.memory._writer import MemoryWriter
     from hachi.core.providers import Embedder
+    from hachi.core.sessions import TurnSpan
 
 logger = logging.getLogger(__name__)
 
@@ -117,9 +127,11 @@ class FTS5MemoryProvider(MemoryProvider):
         blocked = self._blocked(content, category)
         if blocked:
             return blocked
-        name = writer.write_fact(content, category=category)
         # write_fact writes core_memory.og; the id is the index's, so delete() takes it.
-        return f"core_memory:{name}"
+        fact_id = f"core_memory:{fact_name(content)}"
+        is_new = self.read_fact(fact_id) is None
+        writer.write_fact(content, category=category)
+        return note_saved_fact(fact_id, is_new=is_new)
 
     def search(self, query: str, top_k: int = 5) -> list[dict[str, Any]]:
         """FTS5 similarity search via the attached MemoryIndex; episodes are left out."""
@@ -178,9 +190,76 @@ class FTS5MemoryProvider(MemoryProvider):
 
     def delete(self, fact_id: str) -> bool:
         """Remove a fact, given its id in the index, from its memory file."""
+        return self.forget_fact(fact_id) is not None
+
+    def read_fact(self, fact_id: str) -> FactHistory | None:
+        """Return what a fact and its older versions say, and which messages taught them."""
         if self._memory_writer is None:
-            return False
-        return bool(self._memory_writer.remove_node(fact_id))
+            return None
+        found: FactHistory | None = self._memory_writer.read_fact(fact_id)
+        return found
+
+    def add_fact_source(self, fact_id: str, source: FactSource) -> None:
+        """Name a message that taught a fact."""
+        if self._memory_writer is not None:
+            self._memory_writer.add_source(fact_id, source)
+
+    def has_episode(self, session_id: str) -> bool:
+        """Return whether ``journal/`` holds a digest of a conversation."""
+        digest = f"journal/{session_id}:episode-{session_id}"
+        return self._memory_writer is not None and self._memory_writer.read_fact(digest) is not None
+
+    def forget_fact(self, fact_id: str) -> FactHistory | None:
+        """Remove a fact and its older versions, and say which messages taught it."""
+        if self._memory_writer is None:
+            return None
+        forgotten: FactHistory | None = self._memory_writer.forget_fact(fact_id)
+        self._overwrite_forgotten()
+        return forgotten
+
+    def read_facts_of(
+        self, session_ids: Collection[str], *, with_ended: bool = False
+    ) -> dict[str, str]:
+        """Return the facts that only some conversations taught, by id."""
+        if self._memory_writer is None:
+            return {}
+        facts: dict[str, str] = self._memory_writer.read_facts_of(
+            session_ids, with_ended=with_ended
+        )
+        return facts
+
+    def forget_sessions(self, session_ids: Collection[str], *, with_facts: bool) -> int:
+        """Remove conversations' digests, and on request the facts that only they taught."""
+        if self._records is not None:
+            self._records.forget_sessions(session_ids)
+        if self._memory_writer is None:
+            return 0
+        removed = int(self._memory_writer.forget_sessions(session_ids, with_facts=with_facts))
+        self._overwrite_forgotten()
+        return removed
+
+    def forget_delegations(self, span: TurnSpan) -> list[str]:
+        """Remove the tasks that a turn gave to sub-agents, and what was learned from them.
+
+        The facts go first, because only the log says which ones they are.
+        """
+        if self._records is None:
+            return []
+        learned = {f"core_memory:{fact_name(fact)}" for fact in self._records.read_facts_of(span)}
+        gone: list[str] = []
+        for fact_id in learned:
+            fact = self.read_fact(fact_id)
+            # Another conversation can have taught it too, or nobody knows which one (0.4.0).
+            if fact and {source.session_id for source in fact.sources} == {span.session_id}:
+                self.forget_fact(fact_id)
+                gone.extend(fact.texts)
+        self._records.forget_turn(span)
+        return gone
+
+    def _overwrite_forgotten(self) -> None:
+        """Take what facts that are gone said out of the search index's file."""
+        if self._graph_index is not None:
+            self._graph_index.overwrite_deleted()
 
     def save_profile_fact(self, profile: Profile, content: str, category: str) -> str:
         """Save to ``profile.og`` or ``agent.og``, with the profile limit and the guard."""
@@ -190,7 +269,10 @@ class FTS5MemoryProvider(MemoryProvider):
         blocked = self._blocked(content, category)
         if blocked:
             return blocked
-        return save_profile_fact(writer, self._graph_index, profile, content, category)
+        node = profile_node(profile, content, category)
+        is_new = self.read_fact(f"{profile_file(profile)}:{node.name}") is None
+        fact_id = save_profile_fact(writer, self._graph_index, profile, content, category)
+        return note_saved_fact(fact_id, is_new=is_new)
 
     def search_profile(self, query: str, top_k: int = 10) -> list[dict[str, Any]]:
         """Search ``profile.og``."""
@@ -209,18 +291,18 @@ class FTS5MemoryProvider(MemoryProvider):
 
     def count_memory(self) -> MemoryCounts:
         """Count the facts in the memory files and the records kept beside them."""
-        index = self._graph_index
+        index: MemoryIndex | None = self._graph_index
         records = self._records
         return MemoryCounts(
-            core_memory=index.count_facts() if index is not None else 0,
-            user_profile=self.count_profile("user"),
-            agent_profile=self.count_profile("agent"),
+            core_memory=index.count_facts() if index else 0,
+            user_profile=index.count_file_nodes("profile", with_chats=True) if index else 0,
+            agent_profile=index.count_file_nodes("agent", with_chats=True) if index else 0,
             delegation_log=records.count_delegations() if records is not None else 0,
             quarantine=records.count_quarantine() if records is not None else 0,
         )
 
     def count_profile(self, profile: Profile) -> int:
-        """Count the facts in ``profile.og`` or ``agent.og``."""
+        """Count the facts in ``profile.og`` or ``agent.og`` that count toward the limit."""
         if self._graph_index is None:
             return 0
         return count_profile(self._graph_index, profile)
@@ -236,6 +318,12 @@ class FTS5MemoryProvider(MemoryProvider):
         if self._graph_index is None:
             return ""
         return file_snapshot(self._graph_index)
+
+    def continue_memory_snapshot(self, kept: str) -> tuple[str, str]:
+        """Return *kept* and the new facts, or a new block if a fact of it is gone."""
+        if self._graph_index is None:
+            return "", ""
+        return continue_snapshot(self._graph_index, kept)
 
     def shutdown(self) -> None:
         """No resources to release."""
@@ -299,6 +387,18 @@ class SqliteMemoryProvider(FTS5MemoryProvider):
         semantic = self._vector_results(query, top_k, episodes=episodes)
         found = {result["id"] for result in semantic}
         return (semantic + [result for result in keyword if result["id"] not in found])[:top_k]
+
+    def _overwrite_forgotten(self) -> None:
+        """Take what facts that are gone said out of the search index, and their vectors."""
+        super()._overwrite_forgotten()
+        index = self._graph_index
+        if index is None:
+            return
+        try:
+            with self._lock:
+                drop_vectors(index.db_path, keep=index.read_node_texts())
+        except (sqlite3.Error, ImportError):
+            logger.warning("The vectors of forgotten facts go with the next search", exc_info=True)
 
     def _vector_results(self, query: str, top_k: int, *, episodes: bool) -> list[dict[str, str]]:
         index = self._graph_index

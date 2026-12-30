@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
+from hachi.core.config import ProviderSettings
 
 runner = CliRunner()
 
@@ -27,7 +28,7 @@ class _FakeClient:
 
 def _cfg(*, model: str = "claude-haiku-4-5", allowed: list[str] | None = None) -> SimpleNamespace:
     return SimpleNamespace(
-        provider=SimpleNamespace(
+        provider=ProviderSettings(
             kind="anthropic",
             model=model,
             allowed_models=allowed or [],

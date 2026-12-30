@@ -38,4 +38,5 @@ class _ProviderChoice:
     kept: Any
     """The provider from settings.toml the user chose to keep, or None."""
     custom_base_url: str | None
-    custom_model: str | None
+    model: str | None
+    """The model for a custom server, or one that the running Ollama has. None: the default."""

@@ -7,11 +7,14 @@ from collections.abc import Sequence
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, File, HTTPException, UploadFile, params
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, params
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from hachi.core.agent import SpendCapReachedError
+from hachi.core.config import SettingsFileError
 from hachi.gateway.errors import error_response
-from hachi.gateway.schemas.voice import VoiceSpeakBody
+from hachi.gateway.readable_settings import require_readable_settings
+from hachi.gateway.schemas.voice import VoiceConfigBody, VoiceConfigResponse, VoiceSpeakBody
 
 _log = logging.getLogger(__name__)
 
@@ -25,6 +28,15 @@ def build_voice_router(protected_dependencies: Sequence[params.Depends]) -> APIR
     _add_speech_routes(voice_router)
     _add_config_routes(voice_router)
     return voice_router
+
+
+def _explain_refusal(exc: Exception) -> JSONResponse:
+    """Answer a request that was never sent to a speech server."""
+    if isinstance(exc, SettingsFileError):
+        raise exc  # The app's handler says which file and line to fix.
+    if isinstance(exc, SpendCapReachedError):
+        return error_response(exc.http_status, "spend_cap_reached", str(exc))
+    return error_response(503, "voice_not_configured", str(exc))
 
 
 def _add_speech_routes(voice_router: APIRouter) -> None:
@@ -56,8 +68,8 @@ def _add_speech_routes(voice_router: APIRouter) -> None:
                     raw, filename=audio.filename or "", content_type=content_type
                 )
             )
-        except VoiceConfigError as exc:
-            return error_response(503, "voice_not_configured", str(exc))
+        except (VoiceConfigError, SpendCapReachedError, SettingsFileError) as exc:
+            return _explain_refusal(exc)
         except Exception as exc:  # noqa: BLE001
             _log.warning("STT transcription failed: %s", exc)
             return error_response(
@@ -86,8 +98,8 @@ def _add_speech_routes(voice_router: APIRouter) -> None:
                     provider=body.provider,
                 )
             )
-        except VoiceConfigError as exc:
-            return error_response(503, "voice_not_configured", str(exc))
+        except (VoiceConfigError, SpendCapReachedError, SettingsFileError) as exc:
+            return _explain_refusal(exc)
         except Exception as exc:  # noqa: BLE001
             _log.warning("TTS synthesis failed: %s", exc)
             return error_response(
@@ -105,21 +117,37 @@ def _add_speech_routes(voice_router: APIRouter) -> None:
 def _add_config_routes(voice_router: APIRouter) -> None:
     """Add the routes that read and change the voice settings."""
     from hachi.gateway.voice_endpoints import (
+        VoiceConfigError,
+    )
+    from hachi.gateway.voice_endpoints import (
         set_voice_config as _voice_set_config,
     )
     from hachi.gateway.voice_endpoints import (
         voice_config as _voice_config,
     )
 
-    @voice_router.get("/config", summary="Get voice configuration")
+    @voice_router.get(
+        "/config",
+        summary="Get voice configuration",
+        response_model=VoiceConfigResponse,
+        dependencies=[Depends(require_readable_settings)],
+    )
     async def route_voice_config() -> Any:
         """Return the current voice provider config summary for the UI."""
         return await anyio.to_thread.run_sync(_voice_config)
 
-    @voice_router.put("/config", summary="Update voice configuration")
-    async def route_voice_set_config(patch: dict[str, Any]) -> Any:
+    @voice_router.put(
+        "/config",
+        summary="Update voice configuration",
+        response_model=VoiceConfigResponse,
+        dependencies=[Depends(require_readable_settings)],
+    )
+    async def route_voice_set_config(body: VoiceConfigBody) -> Any:
         """Persist voice config fields and return the updated summary."""
+        patch = body.model_dump(exclude_unset=True)
         try:
             return await anyio.to_thread.run_sync(lambda: _voice_set_config(patch))
+        except VoiceConfigError as exc:
+            return error_response(400, "invalid_voice_setting", str(exc))
         except Exception as exc:  # noqa: BLE001
             return error_response(500, "config_write_error", str(exc))

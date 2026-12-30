@@ -63,7 +63,7 @@ def test_apply_setup_normalizes_stale_model_when_provider_changes(
 
     updated = load_effective_config(paths=paths)
     assert updated.provider.kind == "anthropic"
-    assert updated.provider.model == "claude-haiku-4-5"
+    assert updated.provider.model == "claude-haiku-5-5"
 
 
 def test_apply_setup_rejects_invalid_permission_tier(tmp_path: Path) -> None:

@@ -38,7 +38,7 @@ def _service(tmp_path: Path) -> OnboardingService:
 
 
 def test_provider_defaults() -> None:
-    assert default_model_for("anthropic") == "claude-haiku-4-5"
+    assert default_model_for("anthropic") == "claude-haiku-5-5"
     assert default_api_key_env_for("anthropic") == "ANTHROPIC_API_KEY"
     assert default_api_key_env_for("ollama") == ""
 
@@ -46,7 +46,7 @@ def test_provider_defaults() -> None:
 def test_openrouter_provider_supported(tmp_path: Path, monkeypatch) -> None:
     from types import SimpleNamespace
 
-    assert default_model_for("openrouter") == "openai/gpt-4o-mini"
+    assert default_model_for("openrouter") == "openai/gpt-6-luna"
     assert default_api_key_env_for("openrouter") == "OPENROUTER_API_KEY"
 
     service = _service(tmp_path)

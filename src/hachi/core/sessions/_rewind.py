@@ -6,15 +6,16 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import sqlite3
-    import threading
     from collections.abc import Sequence
+
+    from hachi.core.sessions._open import ConnectionLock
 
 
 class TranscriptRewindMixin:
     """Gives SessionStore the queries a conversation rewind needs."""
 
     _conn: sqlite3.Connection
-    _lock: threading.Lock
+    _lock: ConnectionLock
 
     if TYPE_CHECKING:
 

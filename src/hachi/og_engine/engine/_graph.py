@@ -1,13 +1,41 @@
 """File metadata, changelogs, traverse hints, and the skill dependency graph."""
 
+from pathlib import Path
 from typing import Any
 
 from hachi.og_engine.engine._base import _EngineBase
-from hachi.og_engine.parser import OGNode
+from hachi.og_engine.parser import OGFile, OGNode
 
 
 class _GraphMixin(_EngineBase):
     """Read file-level metadata and walk the dependencies between skills."""
+
+    def _file_is_visible(self, og_file: OGFile) -> bool:
+        """Return True when this engine's agent role may inspect *og_file* (BB-365)."""
+        if self._agent_role == "*" or not og_file.nodes:
+            return True
+        return any(self._is_visible(node) for node in og_file.nodes)
+
+    def _file_is_fully_visible(self, og_file: OGFile) -> bool:
+        """Return True when every node in *og_file* is visible to this engine (BB-365)."""
+        if self._agent_role == "*" or not og_file.nodes:
+            return True
+        return all(self._is_visible(node) for node in og_file.nodes)
+
+    def _changelog_entry_is_visible(self, og_file: OGFile, target: str) -> bool:
+        """Return False when a changelog *target* names a node hidden from this role."""
+        node_ref = target.strip()
+        if node_ref.startswith("node[") and node_ref.endswith("]"):
+            node_ref = node_ref[len("node[") : -1].strip()
+        else:
+            return True
+        filepath = og_file.source_file
+        stem = Path(filepath).stem if filepath else ""
+        for node in og_file.nodes:
+            if node_ref not in {node.name, f"{stem}:{node.name}"}:
+                continue
+            return self._is_visible(node)
+        return True
 
     def get_file_index(self, filepath: str) -> str:
         """Return the formatted ::index routing table for a specific .og file.
@@ -23,9 +51,22 @@ class _GraphMixin(_EngineBase):
             A formatted index string, or empty string if no index exists.
         """
         og_file = self._files.get(filepath)
-        if og_file:
+        if not og_file or not self._file_is_visible(og_file):
+            return ""
+        if self._agent_role == "*" or not og_file.index:
             return og_file.get_index_prompt()
-        return ""
+        node_by_name = {node.name: node for node in og_file.nodes}
+        visible_entries = [
+            entry
+            for entry in og_file.index
+            if entry.node_id not in node_by_name or self._is_visible(node_by_name[entry.node_id])
+        ]
+        if not visible_entries:
+            return ""
+        if len(visible_entries) == len(og_file.index):
+            return og_file.get_index_prompt()
+        filtered = og_file.model_copy(update={"index": visible_entries})
+        return filtered.get_index_prompt()
 
     def get_file_meta(self, filepath: str) -> dict[str, str] | None:
         """Return the ::meta block for a specific .og file.
@@ -37,7 +78,7 @@ class _GraphMixin(_EngineBase):
             A dict of metadata fields, or None if the file is not loaded.
         """
         og_file = self._files.get(filepath)
-        if og_file and og_file.meta:
+        if og_file and og_file.meta and self._file_is_fully_visible(og_file):
             return og_file.meta.model_dump()
         return None
 
@@ -54,8 +95,12 @@ class _GraphMixin(_EngineBase):
             A list of changelog entry dicts.
         """
         og_file = self._files.get(filepath)
-        if og_file and og_file.changelog:
-            return [e.model_dump() for e in og_file.changelog]
+        if og_file and og_file.changelog and self._file_is_visible(og_file):
+            return [
+                e.model_dump()
+                for e in og_file.changelog
+                if self._changelog_entry_is_visible(og_file, e.target)
+            ]
         return []
 
     def get_node_changelog(self, name: str) -> dict[str, Any] | None:
@@ -75,10 +120,11 @@ class _GraphMixin(_EngineBase):
         """
         qid = self._resolve_name(name)
         node = self._nodes.get(qid) if qid else None
-        if not node:
+        if not node or not self._is_visible(node):
             return None
         filepath = node.source_file
-        meta = self.get_file_meta(filepath) or {}
+        og_file = self._files.get(filepath)
+        meta = og_file.meta.model_dump() if og_file and og_file.meta else {}
         return {
             "name": name,
             "version": meta.get("version", ""),
@@ -108,7 +154,7 @@ class _GraphMixin(_EngineBase):
         """
         qid = self._resolve_name(name)
         node = self._nodes.get(qid) if qid else None
-        if not node:
+        if not node or not self._is_visible(node):
             return None
         return {
             "name": name,
@@ -130,6 +176,17 @@ class _GraphMixin(_EngineBase):
                     deps.append(dep_id)
         return deps
 
+    def _visible_direct_deps(self, node: OGNode) -> list[str]:
+        """Return direct dependency names visible to this engine's agent role (BB-365)."""
+        visible: list[str] = []
+        for dep in self._direct_deps(node):
+            dep_qid = self._resolve_name(dep)
+            dep_node = self._nodes.get(dep_qid) if dep_qid else None
+            if dep_node is not None and not self._is_visible(dep_node):
+                continue
+            visible.append(dep)
+        return visible
+
     def get_dependency_chain(self, name: str, max_depth: int = 10) -> dict[str, Any] | None:
         """Resolve a skill's transitive ``requires`` dependency chain.
 
@@ -150,10 +207,11 @@ class _GraphMixin(_EngineBase):
             loaded, and ``has_cycle`` flags a dependency loop. ``None`` if unknown.
         """
         root_qid = self._resolve_name(name)
-        if root_qid is None or root_qid not in self._nodes:
+        root_node = self._nodes.get(root_qid) if root_qid else None
+        if root_node is None or not self._is_visible(root_node):
             return None
 
-        direct = self._direct_deps(self._nodes[root_qid])
+        direct = self._visible_direct_deps(root_node)
         chain: list[str] = []
         missing: list[str] = []
         visited: set[str] = set()
@@ -163,9 +221,9 @@ class _GraphMixin(_EngineBase):
             nonlocal has_cycle
             cur_qid = self._resolve_name(current)
             node = self._nodes.get(cur_qid) if cur_qid else None
-            if node is None or depth > max_depth:
+            if node is None or not self._is_visible(node) or depth > max_depth:
                 return
-            for dep in self._direct_deps(node):
+            for dep in self._visible_direct_deps(node):
                 if dep in path:  # back-edge into the current path → cycle
                     has_cycle = True
                     continue
@@ -173,7 +231,8 @@ class _GraphMixin(_EngineBase):
                     continue
                 visited.add(dep)
                 dep_qid = self._resolve_name(dep)
-                if dep_qid and dep_qid in self._nodes:
+                dep_node = self._nodes.get(dep_qid) if dep_qid else None
+                if dep_node is not None and self._is_visible(dep_node):
                     chain.append(dep)
                     walk(dep, depth + 1, path | {dep})
                 elif dep not in missing:

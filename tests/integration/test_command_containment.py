@@ -109,10 +109,20 @@ def test_runaway_output_does_not_exhaust_parent_memory() -> None:
     code = textwrap.dedent(
         """
         import resource
+        from pathlib import Path
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
         from hachi.tools.os_tools import _raw_run_terminal_command
         out = _raw_run_terminal_command("yes", timeout=3)
-        peak_mb = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+        # Read VmHWM from /proc/self/status rather than ru_maxrss: on Linux,
+        # fork()+execve() inherits the parent pytest worker's pre-fork ru_maxrss,
+        # which exceeds 300 MB once xdist workers load heavy modules earlier in
+        # the session. VmHWM reflects this child process's actual post-exec peak.
+        vmhwm_kb = next(
+            int(line.split()[1])
+            for line in Path("/proc/self/status").read_text().splitlines()
+            if line.startswith("VmHWM:")
+        )
+        peak_mb = vmhwm_kb // 1024
         print(len(out), peak_mb, out.startswith("Error executing command"))
         """
     )

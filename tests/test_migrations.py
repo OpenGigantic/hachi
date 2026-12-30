@@ -178,3 +178,28 @@ class TestRunStateStoreMigrations:
         store1.close()
         store2 = RunStateStore(db_path=db)
         store2.close()
+
+    def test_a_database_without_the_detail_column_is_upgraded(self, tmp_path):
+        """The runs of an older version stay, and can say later why they were cut off (BB-681)."""
+        from hachi.core.runtime.store import RunStateStore
+
+        with sqlite3.connect(tmp_path / "runs.db") as conn:
+            conn.execute(
+                "CREATE TABLE runs (run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL,"
+                " status TEXT NOT NULL DEFAULT 'pending', wait_kind TEXT, wait_key TEXT,"
+                " wait_timeout_at TEXT, resume_cursor INTEGER NOT NULL DEFAULT 0,"
+                " payload TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO runs (run_id, session_id, status, updated_at)"
+                " VALUES ('old', 'chat', 'running', '2026-12-01T00:00:00+00:00')"
+            )
+        conn.close()
+
+        store = RunStateStore(db_path=tmp_path / "runs.db")
+        [waiting] = store.put_back_lost_runs()
+
+        assert store.get("old") == waiting
+        assert waiting.status == "waiting"
+        assert waiting.detail
+        store.close()

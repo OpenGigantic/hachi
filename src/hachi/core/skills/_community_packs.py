@@ -5,7 +5,7 @@ Lets users share and install `.og` skill packs from GitHub repos or direct URLs.
 Pack resolution order
 ----------------------
 1. ``user/repo`` shorthand  → GitHub archive tarball
-   ``https://github.com/{user}/{repo}/archive/refs/heads/{ref}.tar.gz``
+   ``https://codeload.github.com/{user}/{repo}/tar.gz/{ref}``
 2. Full ``https://...`` URL ending in ``.tar.gz`` / ``.zip``  → direct download
 3. Full ``https://...`` URL ending in ``.og``  → single-skill install
 4. Local ``/path/to/dir``  → directory copy (no HTTP)
@@ -43,7 +43,12 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from hachi.core.security import ArchiveSecurityError, validate_outbound_url
+from hachi.core.security import (
+    ArchiveSecurityError,
+    ValidationResult,
+    fetch_pinned_bytes,
+    validate_outbound_url,
+)
 
 # ---------------------------------------------------------------------------
 # Public data types
@@ -90,6 +95,7 @@ class _FetchResult:
 # ---------------------------------------------------------------------------
 
 _GITHUB_SHORTHAND = re.compile(r"^[\w.-]+/[\w.-]+(?:@[\w/.-]+)?$")
+_GITHUB_ARCHIVE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/archive/(.+)\.(tar\.gz|zip)$")
 
 
 def _parse_shorthand(spec: str) -> tuple[str, str, str]:
@@ -106,7 +112,12 @@ def _parse_shorthand(spec: str) -> tuple[str, str, str]:
 
 
 def _github_archive_url(user: str, repo: str, ref: str) -> str:
-    return f"{_GITHUB_HOST}/{user}/{repo}/archive/refs/heads/{ref}.tar.gz"
+    return f"{_GITHUB_HOST}/{user}/{repo}/archive/{ref}.tar.gz"
+
+
+def _direct_url(url: str) -> str:
+    """Return where a GitHub archive link redirects to, or any other URL unchanged."""
+    return _GITHUB_ARCHIVE.sub(r"https://codeload.github.com/\1/\3/\2", url)
 
 
 def _derive_pack_name(url: str) -> str:
@@ -134,29 +145,20 @@ def _derive_pack_name(url: str) -> str:
     return last or "unnamed"
 
 
-def _validate_url(url: str) -> None:
-    """Raise ValueError if the URL is blocked by net_guard."""
-    ok, reason = validate_outbound_url(url)
-    if not ok:
-        raise ValueError(f"URL blocked by security policy: {reason}")
+def _validate_url(url: str) -> ValidationResult:
+    """Raise ValueError if the URL is blocked by net_guard, else return ValidationResult."""
+    result = validate_outbound_url(url)
+    if not result.ok:
+        raise ValueError(f"URL blocked by security policy: {result.reason}")
+    return result
 
 
-# ---------------------------------------------------------------------------
 # Download helpers (injectable for tests)
-# ---------------------------------------------------------------------------
 
 
-def _default_fetcher(url: str) -> bytes:
-    """Download ``url`` and return the raw bytes.
-
-    Uses httpx with follow_redirects=False (SSRF safety) and a 30 s timeout.
-    """
-    import httpx  # lazy import; httpx is a project dependency
-
-    with httpx.Client(follow_redirects=False, timeout=30.0) as client:
-        response = client.get(url)
-        response.raise_for_status()
-        return response.content
+def _default_fetcher(url: str, net_result: ValidationResult | None = None) -> bytes:
+    """Download *url* over a pinned-IP GET with follow_redirects=False (BB-367)."""
+    return fetch_pinned_bytes(url, net_result, timeout=30.0)
 
 
 # ---------------------------------------------------------------------------
@@ -481,7 +483,6 @@ def install_pack(
         ValueError: URL blocked by security policy or unsupported format.
         FileNotFoundError: Local path does not exist.
     """
-    _fetch = fetcher or _default_fetcher
     pack_name = _derive_pack_name(spec)
     packs_root = skills_dir / "packs"
 
@@ -514,8 +515,9 @@ def install_pack(
         pack_name = repo
 
     dest = _resolve_pack_dir(packs_root, pack_name)
-    _validate_url(archive_url)
-    raw = _fetch(archive_url)
+    url = _direct_url(archive_url)
+    net_result = _validate_url(url)
+    raw = fetcher(url) if fetcher is not None else _default_fetcher(url, net_result)
     dest.mkdir(parents=True, exist_ok=True)
     written = _extract_remote_payload(archive_url, raw, dest)
     dest, effective_name, meta = _finalize_pack_dir(

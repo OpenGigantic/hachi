@@ -5,10 +5,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import keyring
+import pytest
+from keyring.backends import fail
 from typer.testing import CliRunner
 
 from hachi.cli.commands.providers import secrets
 from hachi.cli.main import app
+from hachi.core.config import get_hachi_paths
 
 runner = CliRunner()
 
@@ -81,3 +85,23 @@ def test_name_without_value_prompts_in_a_terminal(monkeypatch) -> None:
         "sk-typed",
         metadata={"name": "ANTHROPIC_API_KEY", "labels": {"source": "cli"}},
     )
+
+
+@pytest.mark.parametrize("command", [["secrets", "--set", "MY_KEY=v"], ["set", "MY_KEY=v"]])
+def test_without_a_keychain_the_error_names_the_way_out(
+    isolated_hachi_home: object, command: list[str]
+) -> None:
+    """BB-780: both commands ended in a traceback."""
+    usual = keyring.get_keyring()
+    keyring.set_keyring(fail.Keyring())
+    try:
+        result = runner.invoke(app, command)
+    finally:
+        keyring.set_keyring(usual)
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    shown = " ".join(result.output.split())
+    assert "Nothing was saved" in shown
+    assert "HACHI_SECRET_STORE=dotenv" in shown
+    assert str(get_hachi_paths().config_dir / ".env") in result.output.replace("\n", "")

@@ -184,7 +184,7 @@ class _SearchMixin(_EngineBase):
 
         return [
             {
-                "name": node.name,
+                "name": qid if len(self._bare_name_index.get(node.name, [])) > 1 else node.name,
                 "role": node.role,
                 "keywords": ", ".join(node.keywords),
                 "source_file": node.source_file,
@@ -254,6 +254,22 @@ class _SearchMixin(_EngineBase):
         self._pass2_count = 0
         self._pass3_count = 0
 
+    def _ambiguous_name_hint(self, name: str) -> str | None:
+        """Suggest only qualified names the caller can see."""
+        matches = self._bare_name_index.get(name, [])
+        if len(matches) < 2:
+            return None
+        choices = sorted(
+            qid
+            for qid in matches
+            if (node := self.get_node(qid)) is not None and self._is_skill_node(node)
+        )
+        if not choices:
+            return None
+        if len(choices) == 1:
+            return f"Use '{choices[0]}' for '{name}'."
+        return f"Several skills match '{name}', so use one of these names: {', '.join(choices)}."
+
     def peek(self, names: list[str]) -> dict[str, Any]:
         """Pass 2: return the compressed view of one or more nodes.
 
@@ -278,7 +294,8 @@ class _SearchMixin(_EngineBase):
             qid = self._resolve_name(name)
             node = self._nodes.get(qid) if qid else None
             if not node or not self._is_visible(node):
-                result[name] = {"error": f"Skill '{name}' not found."}
+                hint = self._ambiguous_name_hint(name)
+                result[name] = {"error": hint or f"Skill '{name}' not found."}
                 continue
 
             result[name] = {
@@ -317,6 +334,8 @@ class _SearchMixin(_EngineBase):
         qid = self._resolve_name(name)
         node = self._nodes.get(qid) if qid else None
         if not node or not self._is_visible(node):
+            if hint := self._ambiguous_name_hint(name):
+                return f"Error: {hint}"
             return f"Error: Skill '{name}' not found in the loaded skills."
 
         selected = list(blocks) if blocks else list(DEFAULT_LOAD_BLOCKS)

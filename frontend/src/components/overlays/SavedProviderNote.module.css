@@ -1,0 +1,15 @@
+.note {
+  margin: 0 0 8px;
+  padding: 11px 14px;
+  border: 0.5px solid var(--hachi-success);
+  border-radius: 10px;
+  background: var(--hachi-success-tint);
+  color: var(--hachi-ink);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.note[data-missing="true"] {
+  border-color: var(--hachi-working);
+  background: var(--hachi-working-tint);
+}

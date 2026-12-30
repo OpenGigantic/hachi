@@ -17,11 +17,12 @@ Design notes for this repo:
   (see .claude/hooks/auto_format.py).
 - `mypy` runs the scoped strict gate (mypy-strict-gate.ini), not the full tree.
   The full tree has known existing errors and is advisory in CI.
-- pytest runs the full suite (the contract, CLAUDE.md Rule 2) with the coverage floor,
-  sequentially and deliberately without `-n auto`. Parallel workers starve the
-  wall-clock timing tests
-  (e.g. `test_two_sessions_run_concurrently`, the notifier non-blocking test) and make the
-  gate flaky, so tests run one at a time.
+- pytest runs the full suite (the contract, CLAUDE.md Rule 2) with the coverage floor
+  and bounded xdist parallelism (`-n auto --maxprocesses=6`, paired with
+  `--dist=loadfile` in `pyproject.toml`). Unbounded `-n auto` oversubscribes
+  hyperthreaded or many-core hosts and starves subprocess/timing tests; capping at 6
+  workers cuts full-suite runtime ~3.7x while preserving headroom and staying 1:1 on
+  4-vCPU CI runners (BB-368).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
+DESKTOP = ("--manifest-path", "desktop/Cargo.toml")
 
 # Windows consoles default to cp1252 and choke on non-ASCII output; force UTF-8 so the
 # gate never crashes on a glyph. Best-effort.
@@ -70,6 +72,7 @@ class Step:
     blocking: bool = True
     in_quick: bool = True
     needs_frontend: bool = False
+    needs_cargo: bool = False
 
 
 # The gate. Ordered fast-to-slow so cheap failures surface first.
@@ -138,6 +141,10 @@ STEPS: list[Step] = [
         blocking=False,
     ),
     Step("prose (style guide)", [["uv", "run", "python", "scripts/check_prose.py", "--stats"]]),
+    # One entry per number. `.gitattributes` merges docs/bug-bank.md with `merge=union`, so two
+    # pull requests that add an entry at the same time both survive without a conflict, and a
+    # union merge can drop a line from an entry without a word (issue #991). This names both.
+    Step("bug bank (docs)", [["uv", "run", "python", "scripts/check_bug_bank.py"]]),
     Step("eval regression", [["uv", "run", "hachi", "eval", "run"]]),
     # CI parity. CI had a blocking `benchmark` job (removed on 2026-11-23; see the note
     # in .github/workflows/ci.yml) that was missing from this gate, so `preflight.py`
@@ -196,9 +203,29 @@ STEPS: list[Step] = [
         needs_frontend=True,
     ),
     # Slow steps, skipped by --quick.
-    # Blocking, with the coverage floor, to match the CI `test` job (BB-99: this gate
-    # and CI move together).
-    Step("pytest (full suite)", [["uv", "run", "pytest", "-q", "--cov"]], in_quick=False),
+    # Blocking, with the coverage floor and bounded xdist workers, to match the CI
+    # `test` job (BB-99: this gate and CI move together; BB-368).
+    Step(
+        "pytest (full suite)",
+        [["uv", "run", "pytest", "-q", "-n", "auto", "--maxprocesses=6", "--cov"]],
+        in_quick=False,
+    ),
+    # The desktop app, as in .github/workflows/desktop.yml.
+    Step(
+        "desktop format and lint",
+        [
+            ["cargo", "fmt", *DESKTOP, "--check"],
+            ["cargo", "clippy", *DESKTOP, "--locked", "--all-targets", "--", "-D", "warnings"],
+        ],
+        in_quick=False,
+        needs_cargo=True,
+    ),
+    Step(
+        "desktop tests",
+        [["cargo", "test", *DESKTOP, "--locked"]],
+        in_quick=False,
+        needs_cargo=True,
+    ),
     Step(
         "frontend build",
         [["npm", "run", "--prefix", "frontend", "build"]],
@@ -275,6 +302,13 @@ def main() -> int:
                 if args.no_frontend
                 else "frontend/node_modules absent (npm ci --prefix frontend)"
             )
+            results.append(Result(step, "skip", detail=why))
+            print(f"  {YELLOW('skip')}  {step.name} {DIM('(' + why + ')')}")
+            continue
+
+        # The app builds on macOS only so far (ADR-0013).
+        if step.needs_cargo and (sys.platform != "darwin" or shutil.which("cargo") is None):
+            why = "needs macOS and cargo"
             results.append(Result(step, "skip", detail=why))
             print(f"  {YELLOW('skip')}  {step.name} {DIM('(' + why + ')')}")
             continue

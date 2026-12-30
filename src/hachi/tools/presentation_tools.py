@@ -4,7 +4,7 @@ The agent describes the presentation it wants (title, theme, outline), and this
 tool builds a ``.pptx`` file on disk using ``python-pptx``.  The result is the
 absolute path to the created file so the agent can reference or send it.
 
-``python-pptx`` is an optional dependency (``uv sync --extra presentations``).
+``python-pptx`` is an optional dependency, in the extra ``presentations``.
 When absent the tool degrades gracefully with an actionable install hint.
 """
 
@@ -14,6 +14,8 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
+
+from hachi.core.config import ONLY_THE_USER_INSTALLS, how_to_add
 
 logger = logging.getLogger(__name__)
 
@@ -252,9 +254,10 @@ def make_generate_presentation(gate: Any | None = None) -> Any:
         try:
             import pptx  # noqa: F401
         except ImportError:
+            steps = how_to_add("presentations", "It takes `{command}` and a restart of Hachi")
             return (
-                "python-pptx is not installed. "
-                "Run `uv sync --extra presentations` to enable presentation generation."
+                f"Presentations need python-pptx, which isn't installed. {steps}. "
+                f"{ONLY_THE_USER_INSTALLS}"
             )
 
         # Resolve output path

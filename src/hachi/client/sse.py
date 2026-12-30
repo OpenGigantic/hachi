@@ -29,7 +29,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -46,6 +46,8 @@ if TYPE_CHECKING:
 # infinite sequence number (BB-181).
 _NOT_AN_ENVELOPE = (AttributeError, OverflowError, TypeError, ValueError)
 
+_PAGE = 500  # The most events that the gateway returns at once.
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeEvent:
@@ -55,12 +57,30 @@ class RuntimeEvent:
     ``event_type``: domain event name, e.g. ``text.stream.delta``.
     ``payload``:    raw event payload dict.
     ``time``:       ISO-8601 timestamp string from the gateway envelope.
+    ``turn_id``:    the turn the event belongs to, or None between turns.
     """
 
     sequence: int
     event_type: str
     payload: dict[str, Any]
     time: str
+    turn_id: str | None = None
+
+    @classmethod
+    def from_envelope(cls, envelope: dict[str, Any], default_type: str = "message") -> RuntimeEvent:
+        """Read the gateway's envelope of an event.
+
+        Args:
+            envelope: One event, from the stream or from ``GET /sessions/{id}/events``.
+            default_type: The event type when the envelope has none.
+        """
+        return cls(
+            sequence=int(envelope.get("sequence") or 0),
+            event_type=str(envelope.get("event_type") or default_type),
+            payload=dict(envelope.get("payload") or {}),
+            time=str(envelope.get("time") or ""),
+            turn_id=str(envelope.get("turn_id") or "") or None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,19 +144,14 @@ class _Frame:
 
     def _to_event(self) -> RuntimeEvent:
         """Read the gateway's envelope from the frame's data, keeping what it could read."""
-        sequence, event_type, time = 0, self.name, ""
-        payload: dict[str, Any] = {}
+        event = RuntimeEvent(0, self.name, {}, "")
         with contextlib.suppress(*_NOT_AN_ENVELOPE):
-            envelope = json.loads("\n".join(self.data))
-            sequence = int(envelope.get("sequence") or 0)
-            event_type = str(envelope.get("event_type") or self.name)
-            payload = dict(envelope.get("payload") or {})
-            time = str(envelope.get("time") or "")
+            event = RuntimeEvent.from_envelope(json.loads("\n".join(self.data)), self.name)
         # The frame's id field, when it's a number, is the sequence.
         if self.id is not None:
             with contextlib.suppress(ValueError):
-                sequence = int(self.id)
-        return RuntimeEvent(sequence=sequence, event_type=event_type, payload=payload, time=time)
+                event = replace(event, sequence=int(self.id))
+        return event
 
 
 def _parse_sse_frames(
@@ -150,7 +165,7 @@ def _parse_sse_frames(
     - Blank lines dispatch the accumulated frame.
     - ``id``, ``event``, ``data`` fields are accumulated per frame.
     - The ``data`` field is assumed to contain a JSON envelope with shape
-      ``{sequence, event_type, payload, time}`` (the gateway's
+      ``{sequence, event_type, payload, time, turn_id}`` (the gateway's
       ``GatewayEventPayload``); a frame whose data isn't one still yields an event.
     """
     reader = _LineReader()
@@ -212,6 +227,57 @@ def stream_events(
         raise
     except httpx.RequestError as exc:
         raise GatewayError(f"SSE {url} request failed: {exc}") from exc
+
+
+def follow_events(
+    client: GatewayClient,
+    session_id: str,
+    *,
+    after: int = 0,
+    stop_event: threading.Event,
+    pause_seconds: float = 1.0,
+) -> Iterator[RuntimeEvent]:
+    """Yield a session's events until *stop_event* is set.
+
+    The gateway ends a stream that has been quiet for a while, but a turn can stay quiet
+    for longer. This opens the stream again after the last event it had.
+
+    Args:
+        client: A configured ``GatewayClient``.
+        session_id: The gateway session to subscribe to.
+        after: The sequence number to start after.
+        stop_event: Ends the iteration at the next chunk, or during a pause.
+        pause_seconds: How long to wait before the stream is opened again.
+
+    Raises:
+        GatewayError: On HTTP errors or transport failures.
+    """
+    while not stop_event.is_set():
+        for event in stream_events(client, session_id, StreamQuery(after=after), stop_event):
+            after = max(after, event.sequence)
+            yield event
+        stop_event.wait(pause_seconds)
+
+
+def saved_events(client: GatewayClient, session_id: str) -> list[RuntimeEvent]:
+    """Return every event of a saved conversation, oldest first.
+
+    Args:
+        client: A configured ``GatewayClient``.
+        session_id: Either id of the conversation.
+
+    Raises:
+        GatewayError: On HTTP errors or transport failures.
+    """
+    events: list[RuntimeEvent] = []
+    while True:
+        after = events[-1].sequence if events else 0
+        path = f"/sessions/{session_id}/events"
+        page = client._get(path, after=after, limit=_PAGE) or {}
+        batch = [RuntimeEvent.from_envelope(envelope) for envelope in page.get("events", [])]
+        events += batch
+        if len(batch) < _PAGE:
+            return events
 
 
 def _iter_chunks(

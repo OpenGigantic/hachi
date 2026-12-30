@@ -1,22 +1,58 @@
+import type { SpendCap } from '../../lib/data/spendCap';
+import { fmtDailyCap, fmtUSD, TODAY_SPEND_NOT_LOADED } from '../../lib/ui/format';
 import { HachiMark } from '../brand/HachiMark';
 
 export interface BudgetWidgetProps {
-  spent: number;
-  budget: number;
+  spent: number | undefined;
+  budget: SpendCap;
   onClick: () => void;
 }
 
+function BudgetBar({ spent, cap }: { spent: number; cap: number }) {
+  const pct = Math.min(100, (spent / cap) * 100);
+  return (
+    <div
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pct)}
+      aria-label={`Budget used: ${fmtUSD(spent)} of ${fmtUSD(cap)}`}
+      style={{
+        height: '4px',
+        borderRadius: '999px',
+        background: 'var(--hachi-line)',
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          width: `${pct}%`,
+          height: '100%',
+          background: 'var(--hachi-trust)',
+          borderRadius: '999px',
+          transition: 'width var(--dur-slow) var(--ease)',
+        }}
+      />
+    </div>
+  );
+}
+
 export function BudgetWidget({ spent, budget, onClick }: BudgetWidgetProps) {
-  const pct = budget > 0 ? Math.min(100, (spent / budget) * 100) : 0;
-  const spentStr = `$${spent.toFixed(2)}`;
-  const budgetStr = `$${budget.toFixed(2)}`;
+  const isLoaded = spent !== undefined && budget !== undefined;
+  let label = TODAY_SPEND_NOT_LOADED;
+  if (isLoaded) {
+    label =
+      budget === null
+        ? `Today's spend: ${fmtUSD(spent)}, no daily cap`
+        : `Today's budget: ${fmtUSD(spent)} spent of ${fmtUSD(budget)}`;
+  }
 
   return (
     <button
       type="button"
       className="hachi-budget-widget"
       onClick={onClick}
-      aria-label={`Today's budget: ${spentStr} spent of ${budgetStr}`}
+      aria-label={label}
       style={{
         textAlign: 'left',
         background: 'var(--hachi-cream)',
@@ -36,42 +72,24 @@ export function BudgetWidget({ spent, budget, onClick }: BudgetWidgetProps) {
           marginBottom: '8px',
         }}
       >
-        <span
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontWeight: '500',
-            fontSize: '22px',
-            color: 'var(--hachi-ink)',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {spentStr}
+        {isLoaded && (
+          <span
+            style={{
+              fontFamily: 'var(--font-display)',
+              fontWeight: '500',
+              fontSize: '22px',
+              color: 'var(--hachi-ink)',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {fmtUSD(spent)}
+          </span>
+        )}
+        <span style={{ fontSize: '13px', color: 'var(--hachi-muted)' }}>
+          {isLoaded ? fmtDailyCap(budget) : TODAY_SPEND_NOT_LOADED}
         </span>
-        <span style={{ fontSize: '13px', color: 'var(--hachi-muted)' }}>of {budgetStr} today</span>
       </div>
-      <div
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(pct)}
-        aria-label={`Budget used: ${spentStr} of ${budgetStr}`}
-        style={{
-          height: '4px',
-          borderRadius: '999px',
-          background: 'var(--hachi-line)',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            width: `${pct}%`,
-            height: '100%',
-            background: 'var(--hachi-trust)',
-            borderRadius: '999px',
-            transition: 'width var(--dur-slow) var(--ease)',
-          }}
-        />
-      </div>
+      {isLoaded && budget !== null && <BudgetBar spent={spent} cap={budget} />}
       <div
         style={{
           display: 'flex',

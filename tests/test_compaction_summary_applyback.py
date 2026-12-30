@@ -17,7 +17,9 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from hachi.core.llm import Message
+import pytest
+
+from hachi.core.llm import LLMResponse, Message
 from hachi.core.memory import MemoryManager
 from hachi.jobs.queue import InMemoryJobQueue, JobWorker
 
@@ -276,3 +278,24 @@ def test_apply_summary_replaces_content_in_place() -> None:
 
     # Other messages must be untouched.
     assert mm._history[0].content == "some other message"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        LLMResponse(content="", stop_reason="max_tokens"),
+        LLMResponse(content="First,", stop_reason="refusal"),
+    ],
+    ids=["no-room", "declined"],
+)
+def test_a_summary_that_the_model_did_not_write_leaves_no_blank(answer: LLMResponse) -> None:
+    """BB-651: an empty text, or a few words, took the place of the older messages."""
+    client = MagicMock()
+    client.generate.return_value = answer
+    memory = MemoryManager(max_active_messages=8, job_queue=None, llm_client=client)
+    memory._history.extend(_make_messages(12))
+
+    memory._sliding_window_compact()
+
+    [checkpoint] = [m.content for m in memory._history if "[Context compacted." in str(m.content)]
+    assert "First," not in checkpoint

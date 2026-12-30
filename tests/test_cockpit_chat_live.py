@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-import time
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -172,14 +171,22 @@ class TestChatViewOffline:
         _run(_body())
 
     def test_submit_does_not_block_the_ui_while_sending(self) -> None:
-        """A slow send must run off the Textual main thread."""
+        """BB-1150: a slow send must run off the Textual main thread."""
         mock_data = MagicMock(spec=CockpitData)
         mock_data.is_live = True
         mock_data.start_session.return_value = "session-1"
         mock_data.stream.return_value = iter(())
 
-        def _slow_send(_sid: str, _text: str, timeout: float | None = None) -> dict[str, object]:
-            threading.Event().wait(0.6)
+        send_started = threading.Event()
+        release_send = threading.Event()
+        send_done = threading.Event()
+
+        def _slow_send(
+            _sid: str, _text: str, timeout: float | None = None, request_id: str | None = None
+        ) -> dict[str, object]:
+            send_started.set()
+            release_send.wait(timeout=5)
+            send_done.set()
             return {"response": "slow reply"}
 
         mock_data.send.side_effect = _slow_send
@@ -188,10 +195,16 @@ class TestChatViewOffline:
             async with _OfflineApp().run_test(headless=True) as pilot:
                 chat = pilot.app.query_one("#view-chat", ChatView)
                 chat._data = mock_data
-                started = time.monotonic()
-                chat._on_composer_submit("hello")
-                elapsed = time.monotonic() - started
-                assert elapsed < 0.25, f"submit blocked the UI thread for {elapsed:.2f}s"
+                try:
+                    chat._on_composer_submit("hello")
+                    assert not send_done.is_set(), "submit waited for the send on the UI thread"
+                    for _ in range(500):
+                        if send_started.is_set():
+                            break
+                        await pilot.pause(0.01)
+                    assert send_started.is_set(), "the send never ran"
+                finally:
+                    release_send.set()
 
         _run(_body())
 

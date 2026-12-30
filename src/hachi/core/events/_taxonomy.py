@@ -21,6 +21,7 @@ BOOT_FAILED = "boot.failed"
 # Session lifecycle
 SESSION_CHAT_STARTED = "session.chat.started"
 SESSION_CHAT_COMPLETED = "session.chat.completed"
+SESSION_CHAT_FAILED = "session.chat.failed"
 SESSION_PERSISTED = "session.persisted"
 SESSION_RESUMED = "session.resumed"
 SESSION_REWOUND = "session.rewound"
@@ -42,6 +43,11 @@ TOOL_CALL_COMPLETED = "tool.call.completed"
 # Permission lifecycle
 PERMISSION_REQUESTED = "permission.requested"
 PERMISSION_DECIDED = "permission.decided"
+
+# Action receipt, verification, and undo lifecycle
+RECEIPT_RECORDED = "receipt.recorded"
+VERIFICATION_COMPLETED = "verification.completed"
+UNDO_COMPLETED = "undo.completed"
 
 # Sub-agent and job lifecycle
 SUBAGENT_STARTED = "subagent.started"
@@ -78,6 +84,7 @@ MODEL_ROUTED = "model.routed"
 # Promoted from raw literals in the codebase (closes taxonomy gap)
 JOB_RETRY = "job.retry"
 BUDGET_EXCEEDED = "budget.exceeded"
+BUDGET_UNENFORCED = "budget.unenforced"
 LLM_RETRY = "llm.retry"
 SESSION_TIME_LIMIT = "session.time.limit"
 

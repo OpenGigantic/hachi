@@ -1,0 +1,16 @@
+.name {
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-medium);
+}
+
+.learned:empty {
+  display: none;
+}
+
+.note {
+  color: var(--hachi-muted);
+}
+
+.fact {
+  overflow-wrap: anywhere;
+}

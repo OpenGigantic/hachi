@@ -1,0 +1,85 @@
+name: QA dashboard
+
+# Publishes the QA report from a passing CI run on `main` to GitHub Pages
+# (docs/qa-dashboard.md). It has its own workflow so that a publishing problem shows up
+# here and never changes the CI result.
+#
+# GitHub reads a `workflow_run` workflow from the default branch only, so a change to this
+# file takes effect after it is merged.
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - main
+
+permissions: {}
+
+jobs:
+  # A pull request from a fork's `main` branch also matches the filter above, so each job
+  # checks that the run came from a push.
+  pages-off:
+    name: Not published, GitHub Pages is off
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      !github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Explain how to turn on GitHub Pages
+        run: echo "::warning title=QA report not published::GitHub Pages is off for this repository. In Settings > Pages, set Source to GitHub Actions."
+
+  build:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Download the QA report from the CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: qa-dashboard-report
+          path: report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Build the dashboard page
+        run: python scripts/build_qa_dashboard.py --report-dir report --output-dir site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  # A separate job, as in GitHub's own Pages workflows. In two runs the deploy step ran in
+  # the same job, half a second after the upload, and found no artifact.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      pages: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

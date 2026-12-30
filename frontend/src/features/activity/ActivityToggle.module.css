@@ -1,0 +1,61 @@
+/* One pill, as tall as the header's other controls: 32px buttons in a 2px inset. */
+.group {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  padding: calc(var(--space-1) / 2);
+  background: var(--hachi-surface);
+  border-radius: var(--radius-pill);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space-1) * 1.5);
+  height: var(--space-6);
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-pill);
+  font: var(--weight-medium) var(--type-small-size) / var(--type-small-lh) var(--font-body);
+  cursor: pointer;
+  transition: filter var(--transition);
+}
+
+.chip:hover {
+  filter: brightness(1.15);
+}
+
+.chipWaiting {
+  background: var(--hachi-brand-tint);
+  color: var(--hachi-brand-fg);
+}
+
+.chipRunning {
+  background: var(--hachi-working-tint);
+  color: var(--hachi-working-fg);
+}
+
+.toggle {
+  display: grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--hachi-muted);
+  cursor: pointer;
+  transition:
+    background var(--transition),
+    color var(--transition);
+}
+
+.toggle:hover {
+  color: var(--hachi-ink);
+}
+
+.toggle[aria-expanded="true"] {
+  background: var(--hachi-cream);
+  color: var(--hachi-ink);
+}

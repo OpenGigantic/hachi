@@ -10,16 +10,17 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useConversationSearch } from '../../lib/hooks/useConversationSearch';
 import { useFocusTrap } from '../../lib/hooks/useFocusTrap';
 import { useTaskStarter } from '../../lib/hooks/useTaskStarter';
 import { useStore } from '../../lib/store/store';
+import { fmtDate } from '../../lib/ui/format';
 import { Icon } from '../icons/Icon';
 import styles from './CommandPalette.module.css';
 
 // ---- nav route map ----
 const navRoutes: Record<string, string> = {
   home: '/',
-  chat: '/conversation',
   work: '/work',
   approvals: '/approvals',
   memory: '/memory',
@@ -40,8 +41,7 @@ function safeRoute(key: string): string {
 }
 
 const navMeta = [
-  { key: 'home', label: 'Today', icon: 'home' },
-  { key: 'chat', label: 'Conversation', icon: 'chat' },
+  { key: 'home', label: 'Home', icon: 'home' },
   { key: 'work', label: 'Work', icon: 'work' },
   { key: 'approvals', label: 'The leash', icon: 'leash' },
   { key: 'memory', label: 'Memory', icon: 'memory' },
@@ -146,6 +146,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const pq = query.trim().toLowerCase();
+  const matches = useConversationSearch(query);
 
   const go = (route: string, hash?: string) => {
     closePalette();
@@ -153,7 +154,8 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
   };
 
   const execItem = (item: PaletteItemData) => {
-    pushRecent(item.label);
+    // What was said in a conversation doesn't belong in the browser's storage.
+    if (!item.detail) pushRecent(item.label);
     item.go();
   };
 
@@ -164,8 +166,8 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
     go: () => go(safeRoute(n.key)),
   }));
 
-  const actionsAll = [
-    { label: 'Start a new task', icon: 'plus', shortcut: 'N', go: () => go('/conversation') },
+  const actionsAll: PaletteItemData[] = [
+    { label: 'Start a new task', icon: 'plus', shortcut: null, go: () => go('/') },
     {
       label: 'Watch a live run',
       icon: 'eye',
@@ -182,7 +184,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
       go: () => {
         if (reason) {
           showToast(reason, 'blocked');
-          go('/conversation');
+          go('/');
           return;
         }
         closePalette();
@@ -223,7 +225,19 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
     go: () => {
       switchSession(sess.id);
       closePalette();
-      navigate({ to: '/conversation' });
+      navigate({ to: '/' });
+    },
+  }));
+
+  const saidItems: PaletteItemData[] = matches.map((match) => ({
+    id: match.session_id,
+    label: match.excerpt,
+    detail: [match.title, fmtDate(Date.parse(match.said_at))].filter(Boolean).join(' · '),
+    icon: 'chat',
+    shortcut: null,
+    go: () => {
+      closePalette();
+      navigate({ to: '/', search: { session: match.session_id } });
     },
   }));
 
@@ -249,6 +263,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
     { title: 'Go to', items: fuzzyFilt(placesAll) },
     { title: 'Do', items: fuzzyFilt(actionsAll) },
     { title: pq ? 'Recent' : 'Conversations', items: fuzzyFilt(recentSessions) },
+    { title: 'Said in conversations', items: saidItems },
   ].filter((group) => group.items.length > 0);
 
   const flatItems = paletteGroups.flatMap((g) => g.items);
@@ -294,7 +309,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
             className={styles.input}
             value={query}
             onChange={(e) => handleQueryChange(e.target.value)}
-            placeholder="Search commands"
+            placeholder="Search commands and conversations"
             autoComplete="off"
             role="combobox"
             aria-label="Search commands"
@@ -333,7 +348,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
                 const idx = flatIdx++;
                 return (
                   <PaletteItem
-                    key={item.label}
+                    key={item.id ?? item.label}
                     item={item}
                     id={`palette-item-${idx}`}
                     active={selectedIndex === idx}
@@ -377,7 +392,11 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
 }
 
 interface PaletteItemData {
+  /** Tells apart items that can have the same label. */
+  id?: string;
   label: string;
+  /** A second, quieter line. */
+  detail?: string;
   icon: string;
   shortcut: string | null;
   go: () => void;
@@ -418,7 +437,10 @@ function PaletteItem({
       onMouseMove={active ? undefined : onHover}
     >
       <Icon name={item.icon} size={17} />
-      <span className={styles.label}>{item.label}</span>
+      <span className={styles.label}>
+        {item.label}
+        {item.detail && <span className={styles.detail}>{item.detail}</span>}
+      </span>
       {item.shortcut && <kbd>{item.shortcut}</kbd>}
       <Icon name="enter" size={16} className={styles.enter} />
     </button>

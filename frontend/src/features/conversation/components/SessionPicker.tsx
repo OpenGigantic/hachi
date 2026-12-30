@@ -3,8 +3,8 @@
 
 import { type RefObject, useEffect, useRef } from 'react';
 import { Icon } from '../../../components/icons/Icon';
-import { ConfirmButton } from '../../../components/ui/ConfirmButton';
 import type { Session } from '../../../lib/data/types';
+import { listedSessions } from '../../../lib/ui/sessions';
 import styles from './SessionPicker.module.css';
 
 interface SessionPickerProps {
@@ -12,7 +12,8 @@ interface SessionPickerProps {
   sessions: Session[];
   activeId: string | null;
   onSwitch: (id: string) => void;
-  onDelete: (id: string) => void;
+  /** Asks for confirmation, so it doesn't delete right away. */
+  onDelete: (session: Session) => void;
   onCleanupEmpty: () => void;
   onClose: () => void;
 }
@@ -27,6 +28,7 @@ export function SessionPicker({
   onClose,
 }: SessionPickerProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const listed = listedSessions(sessions);
   // Opening moves keyboard focus to the first conversation in the list.
   useEffect(() => {
     ref.current?.querySelector('button')?.focus();
@@ -62,72 +64,70 @@ export function SessionPicker({
       aria-label="Recent sessions"
       className={styles.menu}
     >
-      {/* Session list: filter out empty unnamed sessions (0 turns, no title) */}
-      {sessions.filter(
-        (s) => s.active || !(s.turns === 0 && (s.title === 'Unnamed session' || !s.title)),
-      ).length === 0 && <div className={styles.empty}>No recent sessions</div>}
-      {sessions
-        .filter((s) => s.active || !(s.turns === 0 && (s.title === 'Unnamed session' || !s.title)))
-        .map((s) => {
-          const isActive = s.id === activeId;
-          return (
-            <div
-              key={s.id}
-              className={[
-                styles.sessionRow,
-                isActive ? styles.sessionRowActive : styles.sessionRowIdle,
-              ]
-                .filter(Boolean)
-                .join(' ')}
+      {listed.length === 0 && <div className={styles.empty}>No recent sessions</div>}
+      {listed.map((s) => {
+        const isActive = s.id === activeId;
+        return (
+          <div
+            key={s.id}
+            className={[
+              styles.sessionRow,
+              isActive ? styles.sessionRowActive : styles.sessionRowIdle,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <button
+              type="button"
+              aria-current={isActive ? 'true' : undefined}
+              onClick={() => {
+                onSwitch(s.id);
+                onClose();
+              }}
+              className={styles.sessionButton}
             >
-              <button
-                type="button"
-                aria-current={isActive ? 'true' : undefined}
-                onClick={() => {
-                  onSwitch(s.id);
-                  onClose();
-                }}
-                className={styles.sessionButton}
+              <span
+                className={[
+                  styles.sessionIcon,
+                  isActive ? styles.sessionIconActive : styles.sessionIconIdle,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
-                <span
+                <Icon name={isActive ? 'circle-check' : 'message-square'} size={14} />
+              </span>
+              <div className={styles.sessionText}>
+                <div
                   className={[
-                    styles.sessionIcon,
-                    isActive ? styles.sessionIconActive : styles.sessionIconIdle,
+                    styles.sessionTitle,
+                    isActive ? styles.sessionTitleActive : styles.sessionTitleIdle,
                   ]
                     .filter(Boolean)
                     .join(' ')}
                 >
-                  <Icon name={isActive ? 'circle-check' : 'message-square'} size={14} />
-                </span>
-                <div className={styles.sessionText}>
-                  <div
-                    className={[
-                      styles.sessionTitle,
-                      isActive ? styles.sessionTitleActive : styles.sessionTitleIdle,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                  >
-                    {s.title}
-                  </div>
-                  <div className={styles.sessionMeta}>
-                    {s.date}
-                    {s.turns ? ` · ${s.turns} turn${s.turns !== 1 ? 's' : ''}` : ''}
-                  </div>
+                  {s.title}
                 </div>
-              </button>
-              <ConfirmButton
-                label="Delete"
-                confirmLabel="Delete?"
-                onConfirm={() => onDelete(s.id)}
-                tone="danger"
-                icon="trash"
-                ariaLabel={`Delete ${s.title}`}
-                style={{ flexShrink: 0 }}
-              />
-            </div>
-          );
-        })}
+                <div className={styles.sessionMeta}>
+                  {s.date}
+                  {s.turns ? ` · ${s.turns} turn${s.turns !== 1 ? 's' : ''}` : ''}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              className={styles.deleteButton}
+              aria-label={`Delete ${s.title}`}
+              onClick={() => {
+                onClose();
+                triggerRef.current?.focus();
+                onDelete(s);
+              }}
+            >
+              <Icon name="trash" size={15} />
+            </button>
+          </div>
+        );
+      })}
 
       {/* FIX 3: Clean up empty sessions affordance */}
       <button

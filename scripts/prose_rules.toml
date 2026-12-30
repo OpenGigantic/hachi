@@ -52,12 +52,14 @@ proper_nouns = [
     "Claude Code", "Claude Design", "GitHub Actions", "Meta Cloud API",
     "Hachi", "ObjectGraph", "Open", "Gigantic",
     "Python", "Node", "React", "TypeScript", "Textual", "Typer", "Rich", "Vite", "Vitest",
+    "Rust", "Tauri", "WebKit",
     "Docker", "Compose", "Kubernetes", "Linux", "Windows", "Mac", "Ubuntu", "WSL",
     "Anthropic", "Claude", "Codex", "Cursor", "Copilot", "Gemini", "Groq", "Ollama",
     "Google", "Gmail", "Drive", "Calendar", "Workspace", "Notion", "Slack", "Telegram",
     "Discord", "WhatsApp", "Chroma", "Langfuse", "Playwright", "Tavily",
     "Apache", "Contributor", "Covenant", "Conventional", "Commits", "Markdown",
     "English", "Stripe", "Linear",
+    "Hermes Agent", "Hermes", "OpenHuman", "TinyHuman", "TinyHumans", "TinyRank",
 ]
 
 [sentences]

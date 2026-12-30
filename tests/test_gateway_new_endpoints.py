@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from hachi.core.config import LimitsSettings
 from hachi.gateway.control_plane import GatewayControlPlane
 from hachi.gateway.fastapi_app import create_gateway_app
 
@@ -48,10 +49,7 @@ class _FakeResolvedConfig:
     """Minimal ResolvedConfig double used to test get_config() mapping."""
 
     def __init__(self, per_task: float | None = None, daily: float | None = None) -> None:
-        self.limits = SimpleNamespace(
-            max_turn_cost_usd=per_task,
-            max_daily_cost_usd=daily,
-        )
+        self.limits = LimitsSettings(max_turn_cost_usd=per_task, max_daily_cost_usd=daily)
         self.provider = SimpleNamespace(
             kind="anthropic",
             model="claude-haiku-4-5",
@@ -219,7 +217,7 @@ def test_get_config_endpoint_masks_secrets_via_http(monkeypatch: pytest.MonkeyPa
 def test_authoring_save_source_returns_ok() -> None:
     """POST /authoring/targets/{name}/source with valid content returns {"ok": true}."""
 
-    def _stub(name: str, content: str) -> dict:
+    def _stub(name: str, content: str, original: str | None) -> dict:
         return {"ok": True, "name": name}
 
     cp = GatewayControlPlane(authoring_save_source=_stub)
@@ -237,7 +235,7 @@ def test_authoring_save_source_returns_ok() -> None:
 def test_authoring_save_source_empty_content_returns_422() -> None:
     """POST /authoring/targets/{name}/source with empty content must be rejected."""
 
-    def _stub(name: str, content: str) -> dict:  # pragma: no cover
+    def _stub(name: str, content: str, original: str | None) -> dict:  # pragma: no cover
         return {"ok": True, "name": name}
 
     cp = GatewayControlPlane(authoring_save_source=_stub)
@@ -251,7 +249,7 @@ def test_authoring_save_source_empty_content_returns_422() -> None:
 
 def test_authoring_save_source_missing_content_field_returns_422() -> None:
     """POST body missing the ``content`` field must be rejected with 422."""
-    cp = GatewayControlPlane(authoring_save_source=lambda n, c: {"ok": True, "name": n})
+    cp = GatewayControlPlane(authoring_save_source=lambda n, c, o: {"ok": True, "name": n})
     with _app(cp) as client:
         resp = client.post("/authoring/targets/brain-core.og/source", json={})
     assert resp.status_code == 422

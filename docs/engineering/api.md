@@ -49,6 +49,9 @@ Error responses use one shape, the `ErrorResponse` model:
 {"code": "session_expired", "message": "The session has ended. Start a new one.", "details": null}
 ```
 
+The `/v1` routes are the exception.
+Their router uses `OpenAIRoute`, which puts the same answer into the `error` object that OpenAI clients read.
+
 - `code` is a stable, lowercase identifier that callers can branch on.
   Don't change or reuse one.
 - `message` is for people and follows the style guide.

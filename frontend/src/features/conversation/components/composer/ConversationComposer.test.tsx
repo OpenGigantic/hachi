@@ -1,7 +1,7 @@
 // Keyboard behavior of the composer: the slash-command menu and sending with Enter.
 
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useStore } from '../../../../lib/store/store';
 import { ConversationComposer } from './ConversationComposer';
 
@@ -37,7 +37,11 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  useStore.setState({ startTask: original.startTask });
+  useStore.setState({
+    startTask: original.startTask,
+    stopStreaming: original.stopStreaming,
+    streaming: false,
+  });
   useStore.getState().setComposer('');
 });
 
@@ -116,12 +120,40 @@ describe('ConversationComposer: slash commands', () => {
     expect(useStore.getState().composer).toBe('/memory ');
   });
 
+  it('turns Send into Stop while Hachi replies, in the same place', () => {
+    const stopStreaming = vi.fn();
+    useStore.setState({ stopStreaming });
+    renderComposer();
+    const send = screen.getByRole('button', { name: 'Send message' });
+
+    act(() => useStore.setState({ streaming: true }));
+
+    const stop = screen.getByRole('button', { name: 'Stop generating' });
+    expect(stop).toBe(send);
+    expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+    fireEvent.click(stop);
+    expect(stopStreaming).toHaveBeenCalledOnce();
+
+    act(() => useStore.setState({ streaming: false }));
+
+    expect(screen.getByRole('button', { name: 'Send message' })).toBe(send);
+    expect(screen.queryByRole('button', { name: 'Stop generating' })).toBeNull();
+  });
+
   it('opens the session picker for /sessions instead of inserting it', () => {
     const box = renderComposer();
     type(box, '/se');
     press(box, 'Enter');
     expect(openSessions).toHaveBeenCalledOnce();
     expect(useStore.getState().composer).toBe('');
+  });
+
+  it('leaves /sessions out where there is no picker to open, as on a phone (BB-50)', () => {
+    render(<ConversationComposer onStartContinuous={() => {}} gatewayReady={false} />);
+    const box = screen.getByRole('textbox', { name: 'Message Hachi' });
+    type(box, '/');
+    expect(screen.getByRole('option', { name: /^\/memory/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /^\/sessions/ })).toBeNull();
   });
 
   it('sends a command with an argument on Enter (BB-200)', () => {

@@ -16,6 +16,7 @@ from hachi.core.llm._routing.router import (
     ResolvedModel,
     RouteConstraints,
 )
+from hachi.core.llm._routing.serving import ConfiguredProvider, find_serving_provider
 
 __all__ = [
     "Capability",
@@ -29,4 +30,6 @@ __all__ = [
     "ResolvedModel",
     "NoRouteError",
     "budget_constraints",
+    "ConfiguredProvider",
+    "find_serving_provider",
 ]

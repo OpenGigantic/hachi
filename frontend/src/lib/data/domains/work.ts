@@ -15,9 +15,12 @@
 // ============================================================
 
 import { apiGet, apiSend, USE_MOCKS } from '../client';
+import { dedupe } from '../dedupe';
 import { registerLoader } from '../live';
 import { useStore } from '../../store/store';
-import type { Run, FailedTask, FinishedTask, Routine } from '../types';
+import { runSchedule } from './scheduleRun';
+import { findRetry } from './workRetry';
+import type { Run, FailedTask, FinishedTask, Routine, RoutineRun } from '../types';
 import { EMPTY_VALUE } from '../../ui/format';
 
 // ---- Gateway shapes (mirror Python dataclasses / dict exactly) ----
@@ -39,6 +42,13 @@ interface GatewayJobFailure {
   timestamp: string;
 }
 
+interface GatewayScheduleRun {
+  started_at: string;
+  outcome: string;
+  detail: string;
+  cost_usd: number | null;
+}
+
 interface GatewaySchedule {
   schedule_id: string;
   name: string;
@@ -52,6 +62,7 @@ interface GatewaySchedule {
   created_at: string;
   last_run?: string | null;
   next_run?: string | null;
+  runs?: GatewayScheduleRun[]; // Newest first.
 }
 
 interface GatewaySchedulesResponse {
@@ -74,6 +85,7 @@ interface GatewayRunStateView {
   wait_key?: string | null;
   wait_timeout_at?: string | null;
   resume_cursor?: number;
+  detail?: string;
   updated_at: string;
 }
 
@@ -123,13 +135,12 @@ function adaptJob(raw: GatewayJob): Run {
     status,
     progress: status === 'working' ? 0.5 : status === 'done' ? 1.0 : 0,
     spent: 0,
-    budget: 1.0,
     meta: raw.kind,
     when: 'running',
   };
 }
 
-function adaptJobFailure(raw: GatewayJobFailure): FailedTask {
+function adaptJobFailure(raw: GatewayJobFailure, schedules: GatewaySchedule[]): FailedTask {
   const numId = _idCounter(raw.job_id);
   const when = raw.timestamp
     ? new Date(raw.timestamp).toLocaleTimeString('en-GB', {
@@ -146,6 +157,7 @@ function adaptJobFailure(raw: GatewayJobFailure): FailedTask {
     cost: 0,
     error: raw.error ?? 'Unknown error',
     owner: raw.kind ?? undefined,
+    ...findRetry(raw, schedules),
   };
 }
 
@@ -164,8 +176,11 @@ function humanizeSchedule(raw: GatewaySchedule): string {
               : dow === '1,2,3,4,5'
                 ? 'weekdays'
                 : `day ${dow}`;
+        const zone = raw.timezone === 'utc' ? ' UTC' : '';
         const timeStr =
-          hour !== '*' && min !== '*' ? ` at ${hour.padStart(2, '0')}:${min.padStart(2, '0')}` : '';
+          hour !== '*' && min !== '*'
+            ? ` at ${hour.padStart(2, '0')}:${min.padStart(2, '0')}${zone}`
+            : '';
         return `${dayStr}${timeStr}`;
       }
     }
@@ -212,6 +227,16 @@ function humanizeLastRun(lastRun: string | null | undefined): string | undefined
   }
 }
 
+function adaptScheduleRun(raw: GatewayScheduleRun): RoutineRun {
+  const ok = raw.outcome === 'completed';
+  return {
+    when: humanizeLastRun(raw.started_at) ?? EMPTY_VALUE,
+    cost: raw.cost_usd,
+    ok,
+    problem: ok ? undefined : raw.detail || raw.outcome,
+  };
+}
+
 function adaptSchedule(raw: GatewaySchedule): Routine {
   const numId = _idCounter(raw.schedule_id);
   _scheduleIdMap.set(numId, raw.schedule_id);
@@ -224,6 +249,7 @@ function adaptSchedule(raw: GatewaySchedule): Routine {
     last: humanizeLastRun(raw.last_run),
     cost: 0,
     paused: !raw.enabled,
+    runHistory: raw.runs?.filter((run) => run.outcome !== 'running').map(adaptScheduleRun),
   };
 }
 
@@ -257,10 +283,11 @@ function adaptDurableRun(raw: GatewayRunStateView): Run | null {
     status: uiStatus,
     progress: uiStatus === 'done' ? 1 : uiStatus === 'working' ? 0.5 : 0,
     spent: 0,
-    budget: 1.0,
     meta: `durable/${raw.status}`,
     owner: raw.wait_kind ?? 'runtime',
     when,
+    problem: raw.detail || undefined,
+    sessionId: raw.session_id,
   };
 }
 
@@ -285,7 +312,7 @@ function adaptDurableFailure(raw: GatewayRunStateView): FailedTask | null {
     status: raw.status,
     when,
     cost: 0,
-    error: raw.status === 'cancelled' ? 'Run cancelled' : 'Durable run failed',
+    error: raw.detail || (raw.status === 'cancelled' ? 'Run cancelled' : 'Durable run failed'),
     owner: raw.wait_kind ?? 'runtime',
     waitingOn: raw.wait_key ?? undefined,
   };
@@ -323,12 +350,43 @@ function adaptDurableFinished(raw: GatewayRunStateView): FinishedTask | null {
 // shown, so on failure we clear the slice instead of leaving them in place.
 let _hasEverSucceeded = false;
 
-export async function loadWork(): Promise<void> {
+// Changes that the lists show before the gateway has answered them.
+let _changesStarted = 0;
+let _changesRunning = 0;
+
+/**
+ * Send a change that the lists already show, and then load them again.
+ *
+ * An answer to a load that overlaps the change can be from before it, so it isn't shown (BB-1484).
+ */
+async function sendShownChange(
+  method: 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<void> {
+  _changesStarted += 1;
+  _changesRunning += 1;
+  try {
+    await apiSend<unknown>(method, path, body);
+  } finally {
+    _changesRunning -= 1;
+    void loadWork();
+  }
+}
+
+/** Load the lists of the Work page. After a change, this waits for a load from before it. */
+export function loadWork(): Promise<void> {
+  return dedupe('work', _loadWorkImpl);
+}
+
+async function _loadWorkImpl(): Promise<void> {
   if (USE_MOCKS) {
     // Keep the seeded fixtures, but mark the screen loaded as the live path does (BB-197).
     useStore.getState().setLoaded('work');
     return;
   }
+  const changesBefore = _changesStarted;
+  const isOverlapped = _changesRunning > 0;
   try {
     const [rawJobs, rawFailed, rawSchedules, rawRuns] = await Promise.all([
       apiGet<GatewayJob[]>('/jobs/active'),
@@ -336,14 +394,23 @@ export async function loadWork(): Promise<void> {
       apiGet<GatewaySchedulesResponse>('/schedules'),
       apiGet<GatewayRunsResponse>('/runs', { limit: 100 }),
     ]);
+    if (isOverlapped || changesBefore !== _changesStarted) return;
 
-    const runs: Run[] = (rawJobs ?? []).map(adaptJob);
-    const failed: FailedTask[] = (rawFailed ?? []).map(adaptJobFailure);
-    const routines: Routine[] = (rawSchedules?.schedules ?? []).map(adaptSchedule);
+    const schedules = rawSchedules?.schedules ?? [];
+    const failed: FailedTask[] = (rawFailed ?? []).map((job) => adaptJobFailure(job, schedules));
+    const routines: Routine[] = schedules.map(adaptSchedule);
 
     const durableRuns = (rawRuns?.runs ?? [])
       .map(adaptDurableRun)
       .filter((r): r is Run => r !== null);
+    // The gateway names the job of a woken task after its run. If that run has a row of its
+    // own, a row for the job would show the task twice.
+    const wakes = new Set(
+      (rawRuns?.runs ?? [])
+        .filter((r) => adaptDurableRun(r) !== null)
+        .map((r) => `wake:${r.run_id.slice(0, 8)}`),
+    );
+    const runs: Run[] = (rawJobs ?? []).filter((job) => !wakes.has(job.label)).map(adaptJob);
     const durableFailed = (rawRuns?.runs ?? [])
       .map(adaptDurableFailure)
       .filter((r): r is FailedTask => r !== null);
@@ -395,7 +462,7 @@ export async function pauseRoutineLive(numericId: number): Promise<void> {
   const enabled = routine ? !routine.paused : true;
 
   try {
-    await apiSend<unknown>('PUT', `/schedules/${scheduleId}/enabled`, { enabled });
+    await sendShownChange('PUT', `/schedules/${scheduleId}/enabled`, { enabled });
   } catch {
     // Revert the optimistic update on failure.
     // Network errors surface the reconnecting banner via client.ts callback.
@@ -427,7 +494,7 @@ export async function deleteRoutineLive(numericId: number): Promise<void> {
   if (!scheduleId) return; // fixture: optimistic removal was enough
 
   try {
-    await apiSend<unknown>('DELETE', `/schedules/${scheduleId}`);
+    await sendShownChange('DELETE', `/schedules/${scheduleId}`);
   } catch {
     // Revert on failure.
     // Network errors surface the reconnecting banner via client.ts callback.
@@ -496,34 +563,21 @@ export async function cancelDurableRunLive(numericId: number): Promise<boolean> 
 }
 
 /**
- * Force-trigger a routine (schedule) immediately via
- * POST /schedules/{id}/run-now.
+ * Ask the gateway to run a routine now, and say whether it does.
  *
- * Applies the store's optimistic action (closes the detail panel + toast)
- * first, exactly like pauseRoutineLive/deleteRoutineLive. When the numeric id
- * doesn't map to a real gateway schedule (mock fixture, or live mode before
- * loadWork() ever populated the map), the optimistic action alone is the
- * whole behavior, the same fallback shape as pauseRoutineLive.
- *
- * Returns true when the gateway confirmed dispatch (`{ok: true}`), false
- * otherwise (fixture id, gateway unavailable, or the gateway rejected it,
- * e.g. no active session). Callers use the return value to show a live vs.
- * generic toast.
+ * Returns true when the gateway started it. Otherwise the reason is shown, and the routine's
+ * details stay open.
  */
 export async function runRoutineNowLive(numericId: number): Promise<boolean> {
-  useStore.getState().runRoutineNow(numericId);
-  if (USE_MOCKS) return false;
-
-  const scheduleId = _scheduleIdMap.get(numericId);
-  if (!scheduleId) return false; // fixture or unknown id: optimistic update was enough
-
-  try {
-    const result = await apiSend<{ ok: boolean; schedule_id?: string }>(
-      'POST',
-      `/schedules/${encodeURIComponent(scheduleId)}/run-now`,
-    );
-    return Boolean(result?.ok);
-  } catch {
-    return false;
+  const store = useStore.getState();
+  if (!USE_MOCKS) {
+    const scheduleId = _scheduleIdMap.get(numericId);
+    const problem = scheduleId ? await runSchedule(scheduleId) : 'Hachi has no such routine.';
+    if (problem !== null) {
+      store.showToast(`Could not run it now. ${problem}`, 'blocked');
+      return false;
+    }
   }
+  store.runRoutineNow(numericId);
+  return !USE_MOCKS;
 }

@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useStore.setState({ pendingAttachments: [] });
+  vi.restoreAllMocks();
 });
 
 describe('ConversationComposer: attachments', () => {
@@ -70,6 +71,31 @@ describe('ConversationComposer: attachments', () => {
     expect(screen.getByRole('alert').textContent).toContain('Remove failed attachments');
     fireEvent.click(screen.getByRole('button', { name: 'Remove large.txt' }));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says why Hachi cannot read a file and still lets you send it (BB-453)', async () => {
+    files.uploadFile.mockResolvedValue('sha-pdf');
+    files.getFileMeta.mockResolvedValue({
+      name: 'lease.pdf',
+      media_type: 'application/pdf',
+      size: 42,
+      problem:
+        "Hachi can't read PDF files yet. Run `uv tool install 'hachi-og[files]'` and restart Hachi.",
+    });
+    const input = renderComposer();
+    await act(async () => choose(input, [new File(['%PDF'], 'lease.pdf')]));
+
+    expect(screen.getByRole('status').textContent).toContain("Hachi can't read PDF files yet.");
+    expect(screen.getByText("uv tool install 'hachi-og[files]'").tagName).toBe('CODE');
+    expect(screen.getByText("Hachi can't read this")).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send message' })).toHaveProperty('disabled', false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove lease.pdf' }));
+    expect(screen.queryByText(/restart Hachi/)).toBeNull();
+  });
+
+  it('lets you pick a file of any type (BB-453)', () => {
+    expect(renderComposer().accept).toBe('');
   });
 
   it('shows the chip while uploading, then the stored file', async () => {
@@ -184,5 +210,26 @@ describe('ConversationComposer: attachments', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /remove/i }));
     expect(useStore.getState().pendingAttachments).toEqual([]);
+  });
+
+  it('lets go of the preview of an image once the message is sent (BB-1467)', async () => {
+    const kept = new Set<string>();
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:${kept.size + 1}`;
+      kept.add(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => void kept.delete(url));
+    files.uploadFile.mockResolvedValueOnce('sha-a').mockResolvedValueOnce('sha-b');
+    files.getFileMeta.mockResolvedValue(null);
+    const input = renderComposer();
+    const images = ['a.png', 'b.png'].map((name) => new File(['x'], name, { type: 'image/png' }));
+    await act(async () => choose(input, images));
+    expect(kept.size).toBe(2);
+
+    act(() => useStore.getState().startTask('Look at these'));
+
+    expect(chat.startTaskLive).toHaveBeenCalledOnce();
+    expect(kept.size).toBe(0);
   });
 });

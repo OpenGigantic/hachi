@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from hachi.core.config import read_env
+from hachi.core.config import ResolvedConfig, read_env
 from hachi.core.llm import Capability
 from hachi.core.providers.base import (
     AIProvider,
@@ -160,7 +160,7 @@ class ProviderRegistry:
             }
         )
 
-        def _register_provider_config(pcfg: Any) -> None:
+        def _register_provider_config(pcfg: Any, setting: str = "provider") -> None:
             """Register one ProviderSettings (or dict-like) entry."""
             if isinstance(pcfg, dict):
                 kind = str(pcfg.get("kind", "anthropic")).lower()
@@ -177,12 +177,15 @@ class ProviderRegistry:
                         if val is not None:
                             cfg_dict[attr] = val
 
+            # The first provider of a kind is registered under the kind's name. A later one
+            # gets its own name, or it would take over the first one's chats (BB-1421).
+            name = setting if reg.get_by_name(kind) else kind
             if kind == "anthropic":
-                reg.register(AnthropicProvider(provider_config=cfg_dict, secret_store=secret_store))
+                reg.register(AnthropicProvider(cfg_dict, secret_store, name))
             elif kind in _OPENAI_COMPAT_KINDS:
                 reg.register(
                     OpenAICompatProvider(
-                        kind=kind, provider_config=cfg_dict, secret_store=secret_store
+                        kind=kind, provider_config=cfg_dict, secret_store=secret_store, name=name
                     )
                 )
             else:
@@ -206,7 +209,7 @@ class ProviderRegistry:
 
         for _name, pcfg in additional.items():
             try:
-                _register_provider_config(pcfg)
+                _register_provider_config(pcfg, f"providers.{_name}")
             except Exception:
                 logger.warning(
                     "ProviderRegistry.from_config: failed to register provider %r",
@@ -222,7 +225,11 @@ class ProviderRegistry:
 
             _retry = RetryPolicy.from_config(config)
             _voice_cfg = getattr(config, "voice", None)
-            _speech = OpenAICompatibleSpeechProvider.from_config(_voice_cfg, retry_policy=_retry)
+            _speech = OpenAICompatibleSpeechProvider.from_config(
+                _voice_cfg,
+                retry_policy=_retry,
+                config=config if isinstance(config, ResolvedConfig) else None,
+            )
             if _speech.capabilities():
                 reg.register(_speech)
                 logger.debug(
@@ -235,58 +242,76 @@ class ProviderRegistry:
                 exc_info=False,
             )
 
-        # Search provider (Initiative A / Issue 5): register TavilySearchProvider when:
-        #   (a) config.search.provider == "tavily", OR
-        #   (b) TAVILY_API_KEY env var is set, OR
-        #   (c) the secret store holds a "tavily_api_key" entry.
-        # The provider itself resolves the key lazily at call time; we only decide
-        # here whether to register the adapter (defensively, no network call).
-        try:
-            _search_cfg = getattr(config, "search", None)
-            _search_provider_name = (
-                getattr(_search_cfg, "provider", None) if _search_cfg is not None else None
-            )
-            _tavily_by_config = (
-                _search_provider_name and str(_search_provider_name).lower() == "tavily"
-            )
-
-            # Resolve key availability without triggering a network round-trip.
-            _tavily_env_key = bool((read_env("TAVILY_API_KEY") or "").strip())
-            _tavily_store_key = False
-            if not _tavily_env_key and secret_store is not None:
-                # The integrations UI stores the key namespaced as
-                # "apikey.tavily.tavily_api_key" (oauth_flow.store_apikey_credential),
-                # while `hachi set tavily_api_key=...` stores the bare name. Check both.
-                for _k in ("apikey.tavily.tavily_api_key", "tavily_api_key"):
-                    try:
-                        _stored = secret_store.get(_k)
-                    except Exception:
-                        _stored = None
-                    if _stored and str(_stored).strip():
-                        _tavily_store_key = True
-                        break
-
-            if _tavily_by_config or _tavily_env_key or _tavily_store_key:
-                from hachi.core.providers.tavily_provider import TavilySearchProvider
-                from hachi.core.resilience import RetryPolicy as _RetryPolicy
-
-                _search_retry = _RetryPolicy.from_config(config)
-                _tavily = TavilySearchProvider(
-                    secret_store=secret_store,
-                    retry_policy=_search_retry,
-                )
-                reg.register(_tavily)
-                logger.debug(
-                    "ProviderRegistry: registered Tavily search provider "
-                    "(by_config=%s, env=%s, store=%s)",
-                    _tavily_by_config,
-                    _tavily_env_key,
-                    _tavily_store_key,
-                )
-        except Exception:
-            logger.debug(
-                "ProviderRegistry.from_config: search provider init skipped (no key or error)",
-                exc_info=False,
-            )
+        # Search provider (Initiative A / Issue 5 / #729): delegated to a helper
+        # so from_config stays flat while supporting Tavily and opt-in WebRouter.
+        _register_search_provider(reg, config, secret_store)
 
         return reg
+
+
+def _register_search_provider(
+    reg: ProviderRegistry,
+    config: object,
+    secret_store: object = None,
+) -> None:
+    """Register the configured or auto-detected SearchProvider on *reg*.
+
+    When ``[search] provider = "webrouter"`` is set, registers the keyless
+    :class:`~hachi.core.providers.webrouter_provider.WebRouterSearchProvider`.
+    Otherwise, preserves Tavily detection by config, ``TAVILY_API_KEY``, or
+    secret store entry.
+    """
+    try:
+        from hachi.core.resilience import RetryPolicy
+
+        search_cfg = getattr(config, "search", None)
+        search_provider_name = (
+            getattr(search_cfg, "provider", None) if search_cfg is not None else None
+        )
+        normalized_name = str(search_provider_name).strip().lower() if search_provider_name else ""
+
+        if normalized_name == "webrouter":
+            from hachi.core.providers.webrouter_provider import WebRouterSearchProvider
+
+            reg.register(WebRouterSearchProvider(retry_policy=RetryPolicy.from_config(config)))
+            logger.debug("ProviderRegistry: registered WebRouter search provider (by_config=True)")
+            return
+
+        tavily_by_config = normalized_name == "tavily"
+        # Resolve key availability without triggering a network round-trip.
+        tavily_env_key = bool((read_env("TAVILY_API_KEY") or "").strip())
+        tavily_store_key = False
+        getter = getattr(secret_store, "get", None)
+        if not tavily_env_key and callable(getter):
+            # The integrations UI stores the key namespaced as
+            # "apikey.tavily.tavily_api_key" (oauth_flow.store_apikey_credential),
+            # while `hachi set tavily_api_key=...` stores the bare name. Check both.
+            for key_ref in ("apikey.tavily.tavily_api_key", "tavily_api_key"):
+                try:
+                    stored = getter(key_ref)
+                except Exception:
+                    stored = None
+                if stored and str(stored).strip():
+                    tavily_store_key = True
+                    break
+
+        if tavily_by_config or tavily_env_key or tavily_store_key:
+            from hachi.core.providers.tavily_provider import TavilySearchProvider
+
+            tavily = TavilySearchProvider(
+                secret_store=secret_store,
+                retry_policy=RetryPolicy.from_config(config),
+            )
+            reg.register(tavily)
+            logger.debug(
+                "ProviderRegistry: registered Tavily search provider "
+                "(by_config=%s, env=%s, store=%s)",
+                tavily_by_config,
+                tavily_env_key,
+                tavily_store_key,
+            )
+    except Exception:
+        logger.debug(
+            "ProviderRegistry.from_config: search provider init skipped (no key or error)",
+            exc_info=False,
+        )

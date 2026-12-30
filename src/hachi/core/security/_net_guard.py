@@ -109,13 +109,21 @@ class ValidationResult:
         yield self.reason
 
 
-def validate_outbound_url(url: str, *, allow_private: bool = False) -> ValidationResult:
+def validate_outbound_url(
+    url: str,
+    *,
+    allow_private: bool = False,
+    allow_loopback: bool = False,
+) -> ValidationResult:
     """Validate an outbound URL and return a :class:`ValidationResult`.
 
     Rejects non-http(s) schemes (blocks ``file://``, ``gopher://`` etc.) and,
     unless ``allow_private`` is set, any host that resolves to a non-public
-    address. Every resolved address must be public (defends against a hostname
-    that resolves to a mix of public + private IPs).
+    address. When ``allow_loopback`` is ``True``, loopback addresses
+    (``127.0.0.0/8``, ``::1``, ``localhost``) are permitted while private LAN,
+    CGNAT, link-local / cloud metadata, and reserved addresses remain blocked.
+    Every resolved address must satisfy the policy (defends against mixed
+    public + private DNS answers).
 
     The ``resolved_ips`` field of the returned result carries the IPs that were
     validated. Callers that proceed to open a TCP connection SHOULD connect to one
@@ -145,7 +153,7 @@ def validate_outbound_url(url: str, *, allow_private: bool = False) -> Validatio
         return ValidationResult(ok=True, reason="ok")
 
     lowered = host.lower()
-    if lowered in {"localhost", "localhost.localdomain"}:
+    if not allow_loopback and lowered in {"localhost", "localhost.localdomain"}:
         return ValidationResult(ok=False, reason="localhost is not allowed")
 
     try:
@@ -161,14 +169,33 @@ def validate_outbound_url(url: str, *, allow_private: bool = False) -> Validatio
     if not addresses:
         return ValidationResult(ok=False, reason="host did not resolve to any address")
 
-    for addr in addresses:
-        if not _ip_is_public(addr):
-            return ValidationResult(
-                ok=False,
-                reason=f"host resolves to a non-public address ({addr})",
-            )
+    disallowed = _first_disallowed_ip(addresses, allow_loopback=allow_loopback)
+    if disallowed is not None:
+        return ValidationResult(
+            ok=False,
+            reason=f"host resolves to a non-public address ({disallowed})",
+        )
 
     return ValidationResult(ok=True, reason="ok", resolved_ips=frozenset(addresses))
+
+
+def _first_disallowed_ip(addresses: set[str], *, allow_loopback: bool) -> str | None:
+    """Return the first address in *addresses* rejected by outbound policy, or ``None``."""
+    for addr in addresses:
+        if _ip_is_public(addr):
+            continue
+        if allow_loopback and _ip_is_loopback(addr):
+            continue
+        return addr
+    return None
+
+
+def _ip_is_loopback(raw_ip: str) -> bool:
+    """Return True when *raw_ip* is a loopback address."""
+    try:
+        return ipaddress.ip_address(raw_ip).is_loopback
+    except ValueError:
+        return False
 
 
 def _sort_resolved_ips(resolved_ips: frozenset[str]) -> list[str]:
@@ -228,3 +255,30 @@ def pin_url_to_resolved_ip(
 ) -> tuple[str, dict[str, str], dict[str, str]]:
     """Return the first deterministic ``(url, headers, extensions)`` pinned target."""
     return pin_url_candidates(url, net_result, headers)[0]
+
+
+def fetch_pinned_bytes(
+    url: str,
+    net_result: ValidationResult | None,
+    *,
+    timeout: float = 30.0,
+) -> bytes:
+    """Download *url* over a pinned-IP HTTP GET with redirects disabled (BB-367)."""
+    import httpx
+
+    candidates = pin_url_candidates(url, net_result)
+    last_exc: httpx.ConnectError | httpx.ConnectTimeout | None = None
+    with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+        for connect_url, headers, extensions in candidates:
+            try:
+                if headers or extensions:
+                    response = client.get(connect_url, headers=headers, extensions=extensions)
+                else:
+                    response = client.get(connect_url)
+                response.raise_for_status()
+                return response.content
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                last_exc = exc
+    if last_exc is not None:
+        raise last_exc
+    raise httpx.ConnectError(f"no validated IP candidates for {url}")

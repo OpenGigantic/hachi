@@ -9,9 +9,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from hachi.channels.base import ChannelAdapter, InboundMessage, OutboundMessage
+from hachi.integrations.messaging.chat_text import SLACK, split_with_symbols
 
 if TYPE_CHECKING:
     from hachi.integrations.messaging.slack import SlackSender
+
+
+# Slack asks for at most this many characters in one message, and cuts at 40,000.
+_MAX_TEXT = 4000
 
 
 class SlackAdapter(ChannelAdapter):
@@ -23,7 +28,9 @@ class SlackAdapter(ChannelAdapter):
         self._sender = sender
 
     def send(self, message: OutboundMessage) -> None:
-        self._sender.send(text=message.text, channel=message.recipient_id)
+        """Send an answer to ``message.recipient_id``, as several messages if it is long."""
+        for part in split_with_symbols(message.text, _MAX_TEXT, SLACK):
+            self._sender.send(text=part, channel=message.recipient_id)
 
     def poll_once(self) -> list[InboundMessage]:
         return []  # Slack inbound is delivered to /channels/slack/inbound, not polled.

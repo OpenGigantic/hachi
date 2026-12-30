@@ -7,35 +7,30 @@ model-agnostic, allowing swapping between Anthropic, OpenAI, or local execution
 """
 
 import abc
-import json
 import logging
-import uuid
 from collections.abc import Generator, Mapping
+from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import anthropic
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
-from hachi.core.config import default_api_key_env_for, read_env
+from hachi.core.config import DEFAULT_MODEL, read_env
+from hachi.core.llm import _message_adapt as _msg_adapt
+from hachi.core.llm import _pictures, _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
-from hachi.core.llm._saved_key import read_saved_key
+from hachi.core.llm._answer_end import OUT_OF_ROOM
+from hachi.core.llm._answer_wait import CONNECT_SECONDS, AnthropicHttpClient, ModelHttpClient
+from hachi.core.llm._anthropic_access import require_own_key
+from hachi.core.llm._claude_prompt import claude_prompt
+from hachi.core.llm._provider_credentials import resolve_provider_credentials
+from hachi.core.llm._provider_rules import choose_model, follow_provider_rules
+from hachi.core.llm._tool_call_ids import new_tool_call_id, with_own_ids
 from hachi.core.security import SecretStore
 
 logger = logging.getLogger(__name__)
-
-
-def _synthesize_tool_call_id() -> str:
-    """Generate a unique tool_use id for providers that stream an empty/constant one.
-
-    BB-54: some OpenAI-compatible providers omit the ``id`` field on a
-    tool-call delta (or reuse a constant placeholder). Pairing tool calls by
-    id downstream (``ExecutionLoop``) would then collide: the second call's
-    future/result silently overwrites the first's. A random uuid4-based id
-    guarantees uniqueness within a response.
-    """
-    return f"call_{uuid.uuid4().hex}"
 
 
 def _read_dotenv(path: Path) -> dict[str, str]:
@@ -120,7 +115,7 @@ class LLMResponse(BaseModel):
     """Standardized response returned by any underlying LLM provider."""
 
     content: str = Field(default="", description="The textual response from the model.")
-    tool_calls: list[ToolCall] = Field(
+    tool_calls: Annotated[list[ToolCall], AfterValidator(with_own_ids)] = Field(
         default_factory=list, description="Any tool calls requested by the model."
     )
     usage: TokenUsage = Field(
@@ -135,6 +130,9 @@ class LLMResponse(BaseModel):
             "clean completion apart from a max_tokens cutoff mid-tool-call (BB-54)."
         ),
     )
+    interruption: str = Field(default="", description="Why the reply broke off, if it did.")
+    refusal: str = Field(default="", description="Why the model declined, if the provider says.")
+    model: str = Field(default="", description="The fallback model that answered, if one did.")
 
 
 class BaseLLMClient(abc.ABC):
@@ -165,6 +163,10 @@ class BaseLLMClient(abc.ABC):
             An LLMResponse containing the text output and any requested tool calls.
         """
         pass
+
+    def context_window(self) -> int | None:
+        """Ask the server how many tokens the model accepts. None when it doesn't say."""
+        return None
 
     def generate_stream(
         self,
@@ -203,6 +205,11 @@ class BaseLLMClient(abc.ABC):
         if response.content:
             yield response.content
         return response
+
+    @cached_property
+    def pictures(self) -> _pictures.PictureMemory:
+        """How the model's provider takes pictures. The router keeps it from turn to turn."""
+        return _pictures.PictureMemory()
 
     def list_models(self) -> list[str]:
         """Return the model ids the provider currently exposes.
@@ -269,14 +276,8 @@ class UnconfiguredLLMClient(BaseLLMClient):
         raise LLMNotConfiguredError(self._message())
 
     def _message(self) -> str:
-        return (
-            "No LLM provider is configured, so Hachi cannot generate a reply.\n"
-            "Fix it with one of:\n"
-            "  hachi quickstart                 # guided setup (writes the config)\n"
-            "  export ANTHROPIC_API_KEY=sk-ant-...   # or the key for your provider\n"
-            "Then restart the session.\n"
-            + (f"Underlying error: {self.reason}" if self.reason else "")
-        )
+        reason = f": {self.reason.rstrip('.')}." if self.reason else "."
+        return f"Hachi can't use a model yet{reason} Run hachi quickstart to set one up."
 
     def list_models(self) -> list[str]:
         """Discovery is impossible without a credential; never raise (base contract)."""
@@ -305,9 +306,10 @@ class AnthropicClient(BaseLLMClient):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "claude-haiku-4-5",
+        model: str = DEFAULT_MODEL,
         max_tokens: int = 4096,
-        timeout: float | None = None,
+        timeout: float | None = 60.0,
+        base_url: str | None = None,
     ):
         """Initialize the Anthropic client.
 
@@ -316,45 +318,38 @@ class AnthropicClient(BaseLLMClient):
                 environment variable.
             model: The target Claude model identifier.
             max_tokens: The maximum number of tokens to generate.
-            timeout: Per-request timeout in seconds. None uses the SDK default (600s).
+            timeout: Per-request timeout in seconds. None waits 600s, or 60s for a stream to open.
+            base_url: A server other than Anthropic's, which needs its own *api_key*.
         """
+        require_own_key(base_url, api_key)
+        self.base_url = base_url
         self.api_key = api_key or read_env("ANTHROPIC_API_KEY")
         if not self.api_key:
             raise ValueError("ANTHROPIC_API_KEY must be provided or set in the environment.")
 
-        self.client = anthropic.Anthropic(api_key=self.api_key, timeout=timeout)
+        self._http = http = AnthropicHttpClient(timeout)
+        self.client = anthropic.Anthropic(
+            api_key=self.api_key,
+            base_url=base_url,
+            timeout=timeout or http.timeout,
+            http_client=http,
+        )
         self.model = model
         self.max_tokens = max_tokens
 
-    @staticmethod
-    def _cache_message_indices(count: int) -> list[int]:
-        """Trailing message indices to mark with an ephemeral cache breakpoint.
+    def close(self) -> None:
+        """Close the underlying HTTP client and release its connections."""
+        self._http.close()
 
-        We cache the last up-to-two messages so the growing conversation prefix
-        (loaded .og skills + prior tool results) is a cache hit on subsequent
-        turns rather than being re-billed at full input price every turn.
-        """
-        if count <= 0:
-            return []
-        if count == 1:
-            return [0]
-        return [count - 2, count - 1]
+    def __del__(self) -> None:
+        """Close the connections of a forgotten client, which the SDK keeps in a cycle."""
+        if hasattr(self, "_http"):
+            self.close()
 
-    @staticmethod
-    def _with_message_cache_control(
-        content: str | list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """Copy an Anthropic message ``content`` with a cache breakpoint on its last block.
-
-        A bare string becomes a single text block. The original content is never
-        mutated.
-        """
-        if isinstance(content, str):
-            return [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]
-        blocks = list(content)
-        if blocks and isinstance(blocks[-1], dict):
-            blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
-        return blocks
+    @property
+    def supports_vision(self) -> bool:
+        """Return True when this Claude model supports vision."""
+        return _msg_adapt.model_supports_vision(self.model)
 
     def _build_kwargs(
         self,
@@ -364,39 +359,12 @@ class AnthropicClient(BaseLLMClient):
         dynamic_system: str | None,
     ) -> dict[str, Any]:
         """Build the kwargs dict shared by messages.create() and messages.stream()."""
-        anthropic_messages = [
-            {"role": m.role, "content": m.content} for m in messages if m.role != "system"
-        ]
-        # Cache the conversation prefix too. Without a breakpoint on
-        # the messages, the whole history (loaded .og skills + prior tool
-        # results) is re-billed at full input price every turn, inflating spend
-        # and losing the token savings .og skills provide. Anthropic allows up to 4
-        # cache breakpoints; we use system (1) + tools (1) + the last <=2 messages.
-        for _idx in self._cache_message_indices(len(anthropic_messages)):
-            _msg = dict(anthropic_messages[_idx])
-            _msg["content"] = self._with_message_cache_control(_msg["content"])
-            anthropic_messages[_idx] = _msg
-        kwargs: dict[str, Any] = {
+        return {
             "model": self.model,
             "max_tokens": self.max_tokens,
-            "messages": anthropic_messages,
             "extra_headers": {"anthropic-beta": "prompt-caching-2024-07-31"},
+            **claude_prompt(messages, system_prompt, tools, dynamic_system),
         }
-        if system_prompt:
-            system_blocks: list[dict[str, Any]] = [
-                {"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}
-            ]
-            if dynamic_system:
-                system_blocks.append({"type": "text", "text": dynamic_system})
-            kwargs["system"] = system_blocks
-        if tools:
-            tools_copy = list(tools)
-            if tools_copy:
-                last_tool = dict(tools_copy[-1])
-                last_tool["cache_control"] = {"type": "ephemeral"}
-                tools_copy[-1] = last_tool
-            kwargs["tools"] = tools_copy
-        return kwargs
 
     @staticmethod
     def _parse_message(msg: Any) -> LLMResponse:
@@ -411,11 +379,11 @@ class AnthropicClient(BaseLLMClient):
         # BB-113: the SDK parses streamed tool input with jiter partial_mode, so a
         # tool_use cut off by max_tokens looks like a valid (but incomplete) dict.
         # Only the LAST block can be the truncated one; earlier ones are complete.
-        if getattr(msg, "stop_reason", None) == "max_tokens" and tool_calls:
+        if getattr(msg, "stop_reason", None) in OUT_OF_ROOM and tool_calls:
             last_block = msg.content[-1]
             if last_block.type == "tool_use":
                 tool_calls[-1].parse_error = (  # BB-113
-                    "truncated: the response hit the max_tokens output limit before this "
+                    "truncated: the response hit max_tokens or the context limit before this "
                     "tool call's arguments were complete, so it was NOT executed. Retry "
                     "with smaller arguments (e.g. split a large write into several calls)."
                 )
@@ -435,6 +403,7 @@ class AnthropicClient(BaseLLMClient):
             tool_calls=tool_calls,
             usage=usage,
             stop_reason=stop_reason,
+            refusal=_provider_reply.explain_refusal(msg),
         )
 
     def generate(
@@ -445,9 +414,12 @@ class AnthropicClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         """Generate a response from Anthropic Claude using prompt caching."""
-        kwargs = self._build_kwargs(messages, system_prompt, tools, dynamic_system)
-        response = self.client.messages.create(**kwargs)
-        return self._parse_message(response)
+
+        def _send(shown: list[Message]) -> LLMResponse:
+            kwargs = self._build_kwargs(shown, system_prompt, tools, dynamic_system)
+            return self._parse_message(self.client.messages.create(**kwargs))
+
+        return self.pictures.generate(messages, _send)
 
     def generate_stream(
         self,
@@ -462,12 +434,16 @@ class AnthropicClient(BaseLLMClient):
         connection is held open across ``yield`` points; the caller drives iteration
         with ``next()`` or by using ``drain_stream()``.
         """
-        kwargs = self._build_kwargs(messages, system_prompt, tools, dynamic_system)
-        final_msg: Any = None
-        with self.client.messages.stream(**kwargs) as stream:
-            yield from stream.text_stream
-            final_msg = stream.get_final_message()
-        return self._parse_message(final_msg)
+
+        def _send(shown: list[Message]) -> Generator[str, None, LLMResponse]:
+            kwargs = self._build_kwargs(shown, system_prompt, tools, dynamic_system)
+            reported = _provider_reply.give_errors_their_status()
+            with reported, self.client.messages.stream(**kwargs) as stream:
+                yield from stream.text_stream
+                final_msg = _provider_reply.read_whole_message(stream, self.client.base_url)
+            return self._parse_message(final_msg)
+
+        return (yield from self.pictures.stream(messages, _send))
 
     def list_models(self) -> list[str]:
         """List Claude models via the Anthropic models API (sorted; [] on error)."""
@@ -504,11 +480,16 @@ class OpenAICompatibleClient(BaseLLMClient):
         # return HTTP 400 on unknown request fields; that keeps chat working at the cost of
         # losing usage metrics for that provider.
         self._stream_usage: bool = stream_usage
-        self._http = httpx.Client(timeout=timeout)
+        self._http = ModelHttpClient(httpx.Timeout(timeout, connect=CONNECT_SECONDS), timeout)
 
     def close(self) -> None:
         """Close the underlying HTTP client and release its connections."""
         self._http.close()
+
+    @property
+    def supports_vision(self) -> bool:
+        """Return True when this model supports vision in the bundled registry."""
+        return _msg_adapt.model_supports_vision(self.model)
 
     def __del__(self) -> None:
         """Safety-net finalizer: close the HTTP client if not already closed."""
@@ -550,25 +531,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                     out["tool_calls"] = tool_calls
                 adapted.append(out)
             elif msg.role == "user":
-                # tool_result blocks → individual role="tool" messages
-                other_text: list[str] = []
-                for block in content:
-                    btype = block.get("type", "")
-                    if btype == "tool_result":
-                        rc = block.get("content", "")
-                        if isinstance(rc, list):
-                            rc = "\n".join(b.get("text", "") for b in rc if b.get("type") == "text")
-                        adapted.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": block["tool_use_id"],
-                                "content": str(rc),
-                            }
-                        )
-                    elif btype == "text":
-                        other_text.append(block.get("text", ""))
-                if other_text:
-                    adapted.append({"role": "user", "content": " ".join(other_text)})
+                adapted.extend(_msg_adapt.adapt_user_blocks(content))
             else:
                 # Unexpected role: best-effort pass-through
                 adapted.append(
@@ -633,10 +596,10 @@ class OpenAICompatibleClient(BaseLLMClient):
         if adapted_tools:
             payload["tools"] = adapted_tools
             payload["tool_choice"] = "auto"
-        return headers, payload
+        return headers, follow_provider_rules(payload, self.base_url)
 
     @staticmethod
-    def _parse_tool_calls(raw_calls: list[Any]) -> list[ToolCall]:
+    def _parse_tool_calls(raw_calls: list[Any], stop_reason: str | None = None) -> list[ToolCall]:
         """Parse OpenAI-format tool_calls into ``ToolCall`` objects.
 
         BB-54: malformed/truncated argument JSON (e.g. a max_tokens cutoff
@@ -651,22 +614,9 @@ class OpenAICompatibleClient(BaseLLMClient):
         tool_calls: list[ToolCall] = []
         for raw_call in raw_calls or []:
             fn = raw_call.get("function", {})
-            args_str = fn.get("arguments", "{}")
             name = str(fn.get("name", "unknown_tool"))
-            parse_error: str | None = None
-            try:
-                args: dict[str, Any] = json.loads(args_str)
-            except Exception as exc:
-                logger.warning(
-                    "OpenAICompatibleClient: malformed tool-call argument JSON for "
-                    "tool %r (raw=%r): %s",
-                    name,
-                    args_str,
-                    exc,
-                )
-                args = {}
-                parse_error = f"malformed tool-call argument JSON: {exc}"
-            call_id = str(raw_call.get("id") or "") or _synthesize_tool_call_id()
+            args, parse_error = _tc_meta.read_arguments(name, fn.get("arguments"), stop_reason)
+            call_id = str(raw_call.get("id") or "") or new_tool_call_id()
             tool_calls.append(
                 ToolCall(
                     id=call_id,
@@ -707,27 +657,36 @@ class OpenAICompatibleClient(BaseLLMClient):
         dynamic_system: str | None = None,
     ) -> LLMResponse:
         """Single-shot completion via the OpenAI-compatible /chat/completions endpoint."""
-        headers, payload = self._build_request(messages, system_prompt, tools, dynamic_system)
-        response = self._http.post(
-            f"{self.base_url}/chat/completions", headers=headers, json=payload
-        )
-        response.raise_for_status()
+
+        def _send(shown: list[Message]) -> LLMResponse:
+            headers, payload = self._build_request(shown, system_prompt, tools, dynamic_system)
+            url = f"{self.base_url}/chat/completions"
+            return self._parse_reply(self._http.post(url, headers=headers, json=payload))
+
+        try:
+            return self.pictures.generate(messages, _send)
+        except httpx.HTTPStatusError as exc:
+            if blocked := _provider_reply.read_filter_reason(exc.response):
+                return LLMResponse(stop_reason="content_filter", refusal=blocked)
+            raise
+
+    def _parse_reply(self, response: httpx.Response) -> LLMResponse:
+        _provider_reply.raise_for_status(response)
         data = response.json()
 
         choices = data.get("choices", [])
         if not choices:
+            _provider_reply.raise_reported_failure(data, self.base_url)
             return LLMResponse(content="", tool_calls=[])
 
         message = choices[0].get("message", {})
         content = message.get("content") or ""
-        tool_calls = self._parse_tool_calls(message.get("tool_calls", []))
-        raw_usage = data.get("usage", {}) or {}
-        usage = self._usage_from_openai(raw_usage)
         stop_reason = choices[0].get("finish_reason")
+        tool_calls = self._parse_tool_calls(message.get("tool_calls", []), stop_reason)
         return LLMResponse(
             content=str(content).strip(),
             tool_calls=tool_calls,
-            usage=usage,
+            usage=self._usage_from_openai(data.get("usage", {}) or {}),
             stop_reason=stop_reason,
         )
 
@@ -745,36 +704,39 @@ class OpenAICompatibleClient(BaseLLMClient):
         span many SSE events. Usage metrics are included when the provider sends them
         in the final ``[DONE]`` chunk.
         """
-        headers, payload = self._build_request(messages, system_prompt, tools, dynamic_system)
-        payload["stream"] = True
-        # Request usage in the final SSE chunk so token accounting and the daily spend cap
-        # work correctly.  Omitted only when the operator explicitly sets stream_usage=False
-        # for a strict local server that rejects unknown fields.
-        if self._stream_usage:
-            payload["stream_options"] = {"include_usage": True}
 
+        def _send(shown: list[Message]) -> Generator[str, None, LLMResponse]:
+            return self._stream_reply(
+                *self._build_request(shown, system_prompt, tools, dynamic_system)
+            )
+
+        try:
+            return (yield from self.pictures.stream(messages, _send))
+        except httpx.HTTPStatusError as exc:
+            if blocked := _provider_reply.read_filter_reason(exc.response):
+                return LLMResponse(stop_reason="content_filter", refusal=blocked)
+            raise
+
+    def _stream_reply(
+        self, headers: dict[str, str], payload: dict[str, Any]
+    ) -> Generator[str, None, LLMResponse]:
+        """Send a request, yield its text as it arrives, and return the whole answer."""
         text_parts: list[str] = []
         # Accumulate streaming tool-call fragments: {index: {id, name, args_parts}}
         tc_acc: dict[int, dict[str, Any]] = {}
         final_usage: TokenUsage = TokenUsage()
         final_stop_reason: str | None = None
+        reply = _provider_reply.StreamedReply(self.base_url)
 
-        with self._http.stream(
-            "POST", f"{self.base_url}/chat/completions", headers=headers, json=payload
-        ) as resp:
-            resp.read() if resp.is_error else None
-            resp.raise_for_status()
-            for line in resp.iter_lines():
-                if not line or not line.startswith("data: "):
-                    continue
-                data_str = line[6:]
-                if data_str.strip() == "[DONE]":
-                    break
-                try:
-                    data: dict[str, Any] = json.loads(data_str)
-                except json.JSONDecodeError:
-                    continue
-
+        # Request usage in the final SSE chunk so token accounting and the daily spend cap
+        # work correctly.  Omitted only when the operator explicitly sets stream_usage=False
+        # for a strict local server that rejects unknown fields.
+        usage = {"stream_options": {"include_usage": True}} if self._stream_usage else {}
+        payload |= {"stream": True, **usage}
+        url = f"{self.base_url}/chat/completions"
+        with self._http.stream("POST", url, headers=headers, json=payload) as resp:
+            _provider_reply.raise_for_status(resp)
+            for data in reply.read_parts(resp.iter_lines()):
                 # Token usage sometimes arrives in the final chunk
                 if "usage" in data and data["usage"]:
                     final_usage = self._usage_from_openai(data["usage"])
@@ -785,7 +747,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                 finish_reason = choices[0].get("finish_reason")
                 if finish_reason:
                     final_stop_reason = finish_reason
-                delta = choices[0].get("delta", {})
+                delta = choices[0].get("delta") or {}
 
                 # Text delta
                 text = delta.get("content")
@@ -806,21 +768,10 @@ class OpenAICompatibleClient(BaseLLMClient):
         tool_calls: list[ToolCall] = []
         for idx in sorted(tc_acc):
             acc = tc_acc[idx]
-            args_str = "".join(acc["args"])
-            parse_error: str | None = None
-            try:
-                args = json.loads(args_str)
-            except json.JSONDecodeError as exc:
-                logger.warning(
-                    "OpenAICompatibleClient: malformed/truncated tool-call argument "
-                    "JSON for tool %r (raw=%r): %s",
-                    acc["name"],
-                    args_str,
-                    exc,
-                )
-                args = {}
-                parse_error = f"malformed/truncated tool-call argument JSON: {exc}"
-            call_id = str(acc["id"] or "") or _synthesize_tool_call_id()
+            args, parse_error = _tc_meta.read_arguments(
+                acc["name"], "".join(acc["args"]), final_stop_reason
+            )
+            call_id = str(acc["id"] or "") or new_tool_call_id()
             tool_calls.append(
                 ToolCall(
                     id=call_id,
@@ -924,71 +875,62 @@ def _openai_client(headers: Mapping[str, str] | None, **kwargs: Any) -> OpenAICo
     return client
 
 
+def close_llm_client(client: BaseLLMClient) -> None:
+    """Close *client* and its underlying SDK transport without raising."""
+    try:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+            return
+        sdk_client = getattr(client, "client", None)
+        sdk_close = getattr(sdk_client, "close", None)
+        if callable(sdk_close):
+            sdk_close()
+    except Exception:  # noqa: BLE001 - best-effort cleanup at a shutdown boundary
+        logger.debug("Failed closing LLM client", exc_info=True)
+
+
 def create_llm_client(
     provider_config: dict[str, Any], secret_store: SecretStore | None = None, max_tokens: int = 4096
 ) -> BaseLLMClient:
     """Build an LLM client from provider config plus secret references."""
     kind = str(provider_config.get("kind", "anthropic")).lower()
-    model = str(provider_config.get("model", "claude-haiku-4-5"))
-    api_key_ref = provider_config.get("api_key_ref")
-    api_key_env = provider_config.get("api_key_env")
-    base_url = provider_config.get("base_url")
+    model = choose_model(kind, provider_config.get("model"))
     # stream_usage defaults True for all OpenAI-compat providers; operators of strict
     # local servers that reject unknown fields can set it False in provider config.
     stream_usage: bool = bool(provider_config.get("stream_usage", True))
     extra_headers = provider_config.get("headers")
-
-    api_key: str | None = None
-    if api_key_ref and secret_store is not None:
-        api_key = secret_store.get(str(api_key_ref))
-    if not api_key:
-        own_url = _OPENAI_COMPAT_PRESETS.get(kind, "https://api.openai.com/v1")
-        owner = "openai-compatible" if kind == "openai" else kind
-        effective_base = base_url or (
-            read_env("OPENAI_BASE_URL") if owner == "openai-compatible" else None
-        )
-        same_server = not effective_base or str(effective_base).rstrip("/") == own_url.rstrip("/")
-        # BB-340: built-in kinds fall back to their default env var when unset.
-        effective_env = api_key_env or (
-            default_api_key_env_for(owner) if not api_key_ref and same_server else None
-        )
-        api_key = _resolve_api_key(effective_env) or read_saved_key(
-            kind, effective_env, secret_store, base_url=effective_base, default_base_url=own_url
-        )
+    timeout_s: float = float(provider_config["timeout"]) if "timeout" in provider_config else 60.0
+    credentials = resolve_provider_credentials(provider_config, secret_store)
+    api_key = credentials.api_key
 
     if kind == "anthropic":
-        # Always prefer ANTHROPIC_API_KEY for this kind so a misconfigured
-        # api_key_ref (e.g. the legacy default "OPENAI_API_KEY") doesn't shadow it.
-        env_name = "ANTHROPIC_API_KEY"
-        kind_key = _resolve_api_key(env_name) or read_saved_key(kind, env_name, secret_store)
-        return AnthropicClient(api_key=kind_key or api_key, model=model, max_tokens=max_tokens)
+        return AnthropicClient(
+            api_key, model, max_tokens, timeout_s, credentials.anthropic_base_url
+        )
 
     if kind == "ollama":
-        resolved_base = str(base_url or read_env("OLLAMA_HOST") or "http://127.0.0.1:11434/v1")
-        return _openai_client(
+        from hachi.core.llm._ollama import OllamaClient
+
+        return OllamaClient(
             extra_headers,
-            base_url=resolved_base,
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 
     if kind == "gemini":
         # Google Gemini: official OpenAI-compatible endpoint (free tier).
-        # Falls back to GEMINI_API_KEY then GOOGLE_AI_API_KEY env vars.
-        if not api_key:
-            api_key = _resolve_api_key("GEMINI_API_KEY") or _resolve_api_key("GOOGLE_AI_API_KEY")
-        resolved_base = str(base_url or _OPENAI_COMPAT_PRESETS["gemini"])
-        # Default model if caller left the generic "claude-haiku-4-5" unchanged.
-        if model == "claude-haiku-4-5":
-            model = "gemini-2.0-flash"
         return _openai_client(
             extra_headers,
-            base_url=resolved_base,
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 
@@ -1015,20 +957,20 @@ def create_llm_client(
         )
         return ChatGPTWebClient(  # type: ignore[no-any-return]
             session_token=session_token,
-            model=model if model != "claude-haiku-4-5" else "gpt-4o",
+            model=model,
             max_tokens=max_tokens,
         )
 
     if kind in _OPENAI_COMPAT_PRESETS:
         # Named OpenAI-compatible providers (OpenRouter, Groq, Together, DeepSeek):
         # same wire protocol, different base URL. A config `base_url` still overrides.
-        resolved_base = str(base_url or _OPENAI_COMPAT_PRESETS[kind])
         return _openai_client(
             extra_headers,
-            base_url=resolved_base,
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 
@@ -1037,13 +979,13 @@ def create_llm_client(
         # it speaks the same wire protocol as "openai-compatible", just defaulting to
         # the canonical OpenAI base URL. Without this, routing to gpt-4o-mini raised
         # "Unsupported provider kind: openai" and silently fell back to the primary model.
-        resolved_base = str(base_url or read_env("OPENAI_BASE_URL") or "https://api.openai.com/v1")
         return _openai_client(
             extra_headers,
-            base_url=resolved_base,
+            base_url=credentials.endpoint,
             model=model,
             api_key=api_key,
             max_tokens=max_tokens,
+            timeout=timeout_s,
             stream_usage=stream_usage,
         )
 

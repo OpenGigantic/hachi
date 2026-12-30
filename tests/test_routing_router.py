@@ -23,7 +23,7 @@ from hachi.core.llm import (
 )
 from hachi.core.llm._routing.descriptor import ModelDescriptor, Pricing
 from hachi.core.providers.base import ProviderHealth
-from hachi.core.resilience import RetryPolicy
+from hachi.core.resilience import ResilientClient, RetryPolicy
 
 # ---------------------------------------------------------------------------
 # Test doubles
@@ -71,6 +71,13 @@ class _FakeProvider:
 
     def health(self) -> ProviderHealth:
         return self._health
+
+
+class _KeylessProvider(_FakeProvider):
+    """A provider that is set up without its key, as ``create_llm_client`` treats it."""
+
+    def build_llm_client(self, model_id: str, **opts) -> _FakeClient:  # type: ignore[return-value]
+        raise ValueError("ANTHROPIC_API_KEY must be provided or set in the environment.")
 
 
 class _FakeProviderRegistry:
@@ -357,6 +364,57 @@ class TestBreakerFiltering:
 # ---------------------------------------------------------------------------
 # default_client
 # ---------------------------------------------------------------------------
+
+
+class TestModelsWithoutAClient:
+    """BB-566: no client can be built for a provider without its key."""
+
+    @staticmethod
+    def _router(listed: dict[str, type[_FakeProvider]]) -> ModelRouter:
+        models = {
+            name: _make_descriptor(name, f"provider-{name}", {Capability.REASONING})
+            for name in listed
+        }
+        registry = ModelRegistry()
+        for model in models.values():
+            registry.register(model)
+        providers = [kind(f"provider-{name}", [models[name]]) for name, kind in listed.items()]
+        return ModelRouter(
+            registry=registry,
+            policy=RoutingPolicy(
+                default_model=next(iter(listed)), capabilities={Capability.REASONING: list(listed)}
+            ),
+            providers=_FakeProviderRegistry(providers),
+            resilience=RetryPolicy(max_attempts=1),
+        )
+
+    def test_the_next_models_take_their_places(self) -> None:
+        router = self._router(
+            {
+                "a": _KeylessProvider,
+                "b": _FakeProvider,
+                "c": _KeylessProvider,
+                "d": _FakeProvider,
+                "e": _FakeProvider,
+                "f": _FakeProvider,
+            }
+        )
+
+        route = router.select(Capability.REASONING)
+
+        assert route.descriptor.id == "b"
+        assert isinstance(route.client, ResilientClient)
+        assert [client.model for client, _recorder in route.client._fallbacks] == ["d", "e"]
+
+    def test_there_is_no_route_when_no_model_has_one(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        router = self._router({"a": _KeylessProvider, "b": _KeylessProvider})
+
+        with pytest.raises(NoRouteError, match="a, b"):
+            router.select(Capability.REASONING)
+
+        assert "ANTHROPIC_API_KEY must be provided" in caplog.text
 
 
 class TestDefaultClient:

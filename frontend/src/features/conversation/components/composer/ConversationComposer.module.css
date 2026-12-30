@@ -83,12 +83,21 @@
   outline: none;
   padding: var(--space-1);
   max-height: 140px;
+  /* A long draft scrolls down, never sideways, and shows no scrollbar inside the bar (BB-359). */
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
 }
 
-/* One line, clipped on a narrow phone, so the empty bar doesn't grow to fit the placeholder. */
+.textarea::-webkit-scrollbar {
+  display: none;
+}
+
+/* One line, cut short on a narrow phone, so the empty bar doesn't grow to fit the placeholder. */
 .textarea::placeholder {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dictateStatus {
@@ -124,18 +133,6 @@
   height: var(--space-6);
   border-radius: var(--radius-pill);
   border: none;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.stopButton {
-  flex-shrink: 0;
-  width: var(--space-6);
-  height: var(--space-6);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hachi-trust);
-  color: var(--hachi-trust);
   display: grid;
   place-items: center;
   cursor: pointer;

@@ -193,10 +193,10 @@ def test_create_llm_client_gemini() -> None:
 def test_create_llm_client_gemini_default_model() -> None:
     from hachi.core.llm import OpenAICompatibleClient, create_llm_client
 
-    # When the generic default is left, should resolve to gemini-2.0-flash.
+    # When the generic default is left, should resolve to gemini-3.5-flash-lite.
     client = create_llm_client({"kind": "gemini"})
     assert isinstance(client, OpenAICompatibleClient)
-    assert client.model == "gemini-2.0-flash"
+    assert client.model == "gemini-3.5-flash-lite"
 
 
 def test_create_llm_client_chatgpt_web(monkeypatch) -> None:

@@ -21,9 +21,11 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from hachi.core.agent import without_declined
 from hachi.core.errors import RewindError
 from hachi.core.events import SESSION_REWOUND, now_iso
 from hachi.core.llm import Message
+from hachi.core.memory import separate_questions
 from hachi.core.runtime.state import RunStatus
 from hachi.core.runtime.store import RunStateStore
 from hachi.core.runtime.waits import get_wait_registry
@@ -32,7 +34,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from collections.abc import Set as AbstractSet
 
-    from hachi.core.agent import ExecutionLoop, TurnContext
     from hachi.core.memory import MemoryManager, TurnCheckpoint
     from hachi.core.sessions import SessionStore
     from hachi.gateway.turns import TurnRequest
@@ -102,7 +103,6 @@ class TurnLog:
 class TurnRewindMixin:
     """AgentSession's side of rewinding: record each turn, and cut back to one."""
 
-    loop: ExecutionLoop
     memory: MemoryManager
     _turn_log: TurnLog
     _session_store: SessionStore | None
@@ -112,6 +112,7 @@ class TurnRewindMixin:
     _prefetch_results: dict[str, Any]
     _last_prefetch_turn_id: str | None
     _resumed_transcript: list[tuple[str, str]]
+    _resumed_from: str | None
 
     if TYPE_CHECKING:
 
@@ -132,66 +133,6 @@ class TurnRewindMixin:
         """
         if first_row_id is not None:
             self._turn_log.record(TurnMark(turn_id, user_message, first_row_id, checkpoint))
-
-    def _run_turn_with_rollback(
-        self,
-        user_input: str,
-        *,
-        turn_id: str,
-        turn_context: TurnContext,
-    ) -> tuple[Message, TurnCheckpoint, str]:
-        """Add *user_input*, run the loop, and roll back memory if the turn fails.
-
-        Returns:
-            ``(user_message, checkpoint, response)`` for the completed turn.
-        """
-        checkpoint = self.memory.capture_turn_checkpoint()
-        user_message = self.loop.add_user_message(user_input)
-        try:
-            # loop.run() may return None (e.g. empty content path); normalize to str.
-            response: str = self.loop.run(turn_context=turn_context) or ""
-        except Exception:
-            self._rollback_failed_turn(turn_id, user_message, checkpoint)
-            raise
-        return user_message, checkpoint, response
-
-    def _rollback_failed_turn(
-        self,
-        turn_id: str,
-        user_message: Message | None,
-        checkpoint: TurnCheckpoint,
-    ) -> None:
-        """Undo a failed turn from memory so a retry does not send it twice.
-
-        Best effort: a rollback failure is logged and never masks the turn's error.
-        """
-        if not isinstance(user_message, Message):
-            return
-        try:
-            earlier = None
-            if not self.memory.check_rewind(user_message):
-                earlier = self._committed_turns()
-            self.memory.rewind_to(user_message, checkpoint, earlier=earlier)
-        except (RewindError, sqlite3.Error, OSError):
-            logger.warning(
-                "Couldn't roll back failed turn %s from memory", turn_id, exc_info=True
-            )
-
-    def _committed_turns(self) -> list[Message] | None:
-        """Return committed conversation turns to rebuild history after mid-turn compaction."""
-        store, store_session_id = self._session_store, self._session_id
-        if store is None or store_session_id is None:
-            return None
-        rows = store.get_session_messages(store_session_id, limit=_REBUILD_MESSAGES)
-        pairs = [
-            *self._resumed_transcript,
-            *((str(row["role"]), str(row.get("content") or "")) for row in rows),
-        ]
-        return [
-            Message(role=role, content=content)
-            for role, content in pairs
-            if role in {"user", "assistant"} and content
-        ][-_REBUILD_MESSAGES:]
 
     def _rewind_for(self, turn: TurnRequest | None) -> None:
         """Rewind to just before the turn *turn* names, if it names one.
@@ -236,6 +177,7 @@ class TurnRewindMixin:
         self._cancel_waiting_runs(store_session_id, {mark.turn_id for mark in removed})
         if remaining == 0:
             self._title_generated = False
+            store.set_session_title(store_session_id, "")
         self._emit_event(
             SESSION_REWOUND,
             {
@@ -254,14 +196,20 @@ class TurnRewindMixin:
     def _earlier_turns(
         self, store: SessionStore, store_session_id: str, target: TurnMark
     ) -> list[Message]:
-        """Return the conversation before *target*, to rebuild a compacted history from."""
+        """Return the conversation before *target*, to rebuild the history from.
+
+        An agent that carries on in the row it resumed from has the resumed messages in that
+        row, so they count once (BB-1060).
+        """
         before = store.messages_before(store_session_id, target.first_row_id, _REBUILD_MESSAGES)
-        pairs = [*self._resumed_transcript, *before]
-        return [
+        same_row = self._resumed_from == store_session_id
+        pairs = before if same_row else [*self._resumed_transcript, *before]
+        earlier = [
             Message(role=role, content=content)
             for role, content in pairs
             if role in {"user", "assistant"} and content
-        ][-_REBUILD_MESSAGES:]
+        ]
+        return separate_questions(without_declined(earlier))[-_REBUILD_MESSAGES:]
 
     def _forget_prefetch(self) -> None:
         """Drop recall prefetched from a removed turn's message, so no turn uses it."""

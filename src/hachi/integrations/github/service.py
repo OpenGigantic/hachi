@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from hachi.core.config import read_env
+from hachi.integrations.github._gh_cli import gh_cli_token
 
 if TYPE_CHECKING:
     from hachi.core.agent import ToolRegistry
@@ -68,8 +69,12 @@ class GitHubService:
         self._approver = approver
 
     def _access_token(self) -> str:
-        """Resolve a GitHub token from OAuth storage, vault PAT, or environment."""
+        """Resolve a GitHub token from the gh CLI, OAuth storage, vault PAT, or environment."""
         from hachi.integrations.oauth_flow import OAuthTokenStore
+
+        gh_token = gh_cli_token()
+        if gh_token:
+            return gh_token
 
         token_data = OAuthTokenStore().load("github")
         access_token = token_data.get("access_token") if token_data else None
@@ -86,8 +91,9 @@ class GitHubService:
                 return env_token
 
         raise ValueError(
-            "GitHub is not connected. Connect GitHub in Integrations, or store a "
-            "fine-grained personal access token via `hachi secrets --set github_personal_token`."
+            "GitHub is not connected. Run `gh auth login` on this machine, connect "
+            "GitHub in Integrations, or store a fine-grained personal access token via "
+            "`hachi secrets --set github_personal_token`."
         )
 
     @property

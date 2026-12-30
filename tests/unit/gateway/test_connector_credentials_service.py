@@ -9,10 +9,12 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.responses import JSONResponse
 
+from hachi.core.security import KeyStoreError
 from hachi.gateway.connector_credentials import (
     checked_apikey_fields,
     lookup_connector,
     probe_connector_credentials,
+    store_apikey_fields,
 )
 
 
@@ -22,10 +24,19 @@ def _body(response: JSONResponse) -> dict[str, Any]:
 
 @pytest.fixture
 def vault(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    """A keyring-free vault holding whatever the test puts in it."""
+    """A keyring-free vault holding whatever the test puts in it.
+
+    Like the real one, it raises ``ValueError`` for a credential that isn't stored.
+    """
     tokens: dict[str, str] = {}
+
+    def get_token(name: str) -> str:
+        if name not in tokens:
+            raise ValueError("Credential not found.")
+        return tokens[name]
+
     fake = MagicMock()
-    fake.get_token.side_effect = tokens.get
+    fake.get_token.side_effect = get_token
     monkeypatch.setattr(
         "hachi.core.security._credential_vault.CredentialVault", lambda *_a, **_k: fake
     )
@@ -120,18 +131,43 @@ def test_tavily_with_the_ui_saved_key_reports_the_probe(
     assert sent["api_key"] == "tvly-saved"
 
 
-def test_telegram_reports_the_bot_name(
+def test_tavily_finds_a_key_that_the_cli_saved(
     vault: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    vault["telegram_bot_token"] = "123:abc"
+    """BB-1479: the missing name of the web UI ended the search for the other one."""
+    vault["tavily_api_key"] = "tvly-saved"
+    monkeypatch.setattr("httpx.post", lambda *_a, **_k: MagicMock(status_code=200))
+
+    assert probe_connector_credentials("tavily")["ok"] is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("apikey.telegram.telegram_bot_token", id="from the web UI"),
+        pytest.param("telegram_bot_token", id="from the CLI"),
+    ],
+)
+def test_telegram_reports_the_bot_name(
+    vault: dict[str, str], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """BB-1479: the probe read only the name that the CLI saves the token under."""
+    vault[name] = "123:abc"
+    asked: list[str] = []
     reply = MagicMock(status_code=200)
     reply.json.return_value = {"ok": True, "result": {"username": "hachibot"}}
-    monkeypatch.setattr("httpx.get", lambda *_a, **_k: reply)
+
+    def get(url: str, **_options: Any) -> Any:
+        asked.append(url)
+        return reply
+
+    monkeypatch.setattr("httpx.get", get)
 
     assert probe_connector_credentials("telegram") == {
         "ok": True,
         "message": "Telegram bot @hachibot reachable.",
     }
+    assert asked == ["https://api.telegram.org/bot123:abc/getMe"]
 
 
 def test_a_failing_probe_reports_the_error_type_only(
@@ -148,3 +184,36 @@ def test_a_failing_probe_reports_the_error_type_only(
         "ok": False,
         "message": "Test failed: TimeoutError",
     }
+
+
+def test_a_token_in_the_environment_is_tested_when_the_key_store_is_locked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    locked = MagicMock()
+    locked.get_token.side_effect = KeyStoreError("The key store is locked.")
+    monkeypatch.setattr(
+        "hachi.core.security._credential_vault.CredentialVault", lambda *_a, **_k: locked
+    )
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.setattr("httpx.get", lambda *_a, **_k: MagicMock(status_code=401))
+
+    assert probe_connector_credentials("telegram")["message"] == "Telegram rejected the bot token."
+
+
+@pytest.mark.usefixtures("isolated_hachi_home")
+@pytest.mark.parametrize(
+    ("connector_id", "field"),
+    [("telegram", "telegram_bot_token"), ("tavily", "tavily_api_key")],
+)
+def test_a_probe_finds_what_the_web_ui_stored(
+    monkeypatch: pytest.MonkeyPatch, connector_id: str, field: str
+) -> None:
+    monkeypatch.setenv("HACHI_SECRET_STORE", "dotenv")
+    monkeypatch.delenv(field.upper(), raising=False)
+    refused = MagicMock(status_code=401)
+    monkeypatch.setattr("httpx.get", lambda *_a, **_k: refused)
+    monkeypatch.setattr("httpx.post", lambda *_a, **_k: refused)
+
+    store_apikey_fields(connector_id, {field: "123:abc"})
+
+    assert "rejected" in probe_connector_credentials(connector_id)["message"]

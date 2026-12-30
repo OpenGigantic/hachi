@@ -26,6 +26,7 @@ from hachi.cli.commands.diagnostics import register as register_diagnostics_comm
 from hachi.cli.commands.eval import eval_app
 from hachi.cli.commands.gateway import register as register_gateway_commands
 from hachi.cli.commands.jobs import jobs_app
+from hachi.cli.commands.maintenance import register as register_maintenance_commands
 from hachi.cli.commands.mcp import mcp_app
 from hachi.cli.commands.memoir import register as register_memoir_commands
 from hachi.cli.commands.memory import memory_app
@@ -39,6 +40,7 @@ from hachi.cli.commands.schedule import schedule_app
 from hachi.cli.commands.session import session_app
 from hachi.cli.commands.skill import skill_app
 from hachi.cli.commands.upgrade import register as register_upgrade_command
+from hachi.cli.damaged_databases import naming_damaged_databases
 from hachi.cli.launch import _launch_assistant
 from hachi.core.config import read_env
 
@@ -173,6 +175,7 @@ def _main(
     Run `hachi` with no command to start the assistant. Use a subcommand
     (run, setup, doctor, skill, ...) for everything else; `hachi -h` lists them.
     """
+    ctx.with_resource(naming_damaged_databases())  # Also covers the subcommand.
     if ctx.invoked_subcommand is not None:
         return
     _launch_assistant(repl=repl, resume=resume, continue_latest=continue_latest)
@@ -190,6 +193,7 @@ register_upgrade_command(app)
 register_memoir_commands(app)
 register_credentials_commands(app)
 register_backup_commands(app)
+register_maintenance_commands(app)
 
 
 if __name__ == "__main__":

@@ -204,7 +204,7 @@ class _AuthoringMixin(_EngineBase):
                 "lint_errors": lint_errors,
             }
 
-        self.load_file(path)  # hot-load so the skill is usable immediately
+        self.load_file(path, replace_existing=True)  # hot-load so the skill is usable immediately
 
         # Record this revision in the append-only version history sidecar.
         # history_dir sits at <skills_dir>/.og-history/, outside agent-writable paths.
@@ -316,7 +316,9 @@ class _AuthoringMixin(_EngineBase):
         imported_dir.mkdir(parents=True, exist_ok=True)
         out_path = imported_dir / f"{node.name}.og"
         out_path.write_text(serialize_og_file(og), encoding="utf-8")
-        self.load_file(out_path)  # hot-load so the skill is usable immediately
+        self.load_file(
+            out_path, replace_existing=True
+        )  # hot-load so the skill is usable immediately
 
         return {
             "status": "imported",

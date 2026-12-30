@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hachi-og"
-version = "0.4.0"
+version = "0.5.0"
 description = "Hachi - The Autonomous Agent Engine powered by ObjectGraph (.og)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -46,7 +46,8 @@ dependencies = [
     "starlette>=1.3.1",
     "python-multipart>=0.0.9",
     "uvicorn[standard]>=0.48.0",
-    "anthropic>=0.105.2",
+    # From 1.0 on, the SDK takes HTTP clients of httpx2 only, and Hachi's are of httpx (BB-405).
+    "anthropic>=0.105.2,<1",
     "httpx>=0.28.0",
     "platformdirs>=4.3.0",
     "keyring>=25.5.0",
@@ -99,11 +100,15 @@ local-models = [
 search = [
     "tavily-python>=0.3.0",
 ]
+webrouter = [
+    "webrouter>=0.19,<0.20",
+]
 browser = [
     "playwright>=1.48.0",
 ]
 files = [
-    "pypdf>=3.0.0",
+    # Older releases have known advisories: a crafted PDF can hang Hachi or exhaust memory.
+    "pypdf>=7.2.0",
     "python-docx>=1.1.0",
     "openpyxl>=3.1.0",
 ]
@@ -177,7 +182,9 @@ testpaths = ["tests"]
 pythonpath = ["src", "."]
 norecursedirs = ["tokoboros", "*.egg", ".git", ".venv", "node_modules", "build", "dist"]
 # --dist=loadfile keeps all tests from the same file on the same worker, preventing
-# module-level singleton / patch.dict conflicts. Pass -n <N> or -n auto on the CLI.
+# module-level singleton / patch.dict conflicts. Pass -n auto --maxprocesses=6 on the
+# CLI (as CI and scripts/preflight.py do) for full-suite parallel runs without slowing
+# down single-file runs (BB-368).
 # --import-mode=importlib lets test files in different folders share a name, which the
 # tests/unit layout mirroring src/hachi needs (docs/engineering/testing.md).
 addopts = "--dist=loadfile --import-mode=importlib"
@@ -483,6 +490,7 @@ python-docx = ["docx"]
 python-pptx = ["pptx"]
 python-multipart = ["multipart"]
 tavily-python = ["tavily"]
+webrouter = ["web_router"]
 opentelemetry-api = ["opentelemetry"]
 opentelemetry-sdk = ["opentelemetry"]
 opentelemetry-exporter-otlp-proto-http = ["opentelemetry"]
@@ -508,9 +516,11 @@ ignore_names = ["visit_*", "on_*", "test_*", "exc_type", "exc_val", "exc_tb"]
 #   tzdata:           IANA tz database for zoneinfo on Windows; data-only, imported by nothing.
 #   tavily-python:    loaded via importlib.import_module("tavily") in core/providers/
 #                     tavily_provider.py; a dynamic import static analysis cannot see.
+#   webrouter:        loaded via importlib.import_module("web_router") in core/providers/
+#                     webrouter_provider.py; a dynamic import static analysis cannot see.
 #   python-multipart: provides the `multipart` module Starlette imports to parse form/file
 #                     uploads; a runtime dep of the gateway, never imported by Hachi directly.
-DEP002 = ["tzdata", "tavily-python", "python-multipart"]
+DEP002 = ["tzdata", "tavily-python", "webrouter", "python-multipart"]
 # DEP003 (transitive): anyio is used directly but supplied transitively by
 # fastapi/anthropic; a top-level pin buys nothing.
 DEP003 = ["anyio"]

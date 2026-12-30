@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hachi.integrations.github.service import GitHubService
 
@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from hachi.core.agent import ToolRegistry
 
 _LIST_LIMIT = 100
+_MAX_LIST_PAGES = 10
 
 
 def _label_names(raw_labels: object) -> str:
@@ -39,28 +40,46 @@ class GitHubIssues(GitHubService):
         if state not in {"open", "closed", "all"}:
             raise ValueError("state must be open, closed, or all.")
         limit = max(1, min(int(limit), _LIST_LIMIT))
-        params: dict[str, object] = {
-            "state": state,
-            "per_page": limit,
-            "page": 1,
-            "sort": "updated",
-            "direction": "desc",
-        }
+        params: dict[str, Any] = {"state": state, "sort": "updated", "direction": "desc"}
         if labels.strip():
             params["labels"] = labels.strip()
-        payload = self._get(f"/repos/{self.repository_slug(owner, repo)}/issues", params)
-        if not isinstance(payload, list):
-            raise RuntimeError("GitHub returned an unexpected issue list.")
-        issues = [item for item in payload if isinstance(item, dict) and "pull_request" not in item]
-        if not issues:
-            return "No issues found."
-        return "\n\n".join(
+        issues, complete = self._recent_issues(self.repository_slug(owner, repo), params, limit)
+        entries = [
             f"#{issue.get('number')} {issue.get('title', 'Untitled')} [{issue.get('state')}]\n"
             f"Author: {issue.get('user', {}).get('login', 'unknown')}\n"
             f"Labels: {_label_names(issue.get('labels'))}\n"
             f"{issue.get('html_url', '')}"
             for issue in issues
-        )
+        ] or ["No issues found."]
+        if not complete:
+            checked = _MAX_LIST_PAGES * _LIST_LIMIT
+            entries.append(
+                f"Only the {checked:,} most recently updated issues and pull requests were checked."
+            )
+        return "\n\n".join(entries)
+
+    def _recent_issues(
+        self, slug: str, params: dict[str, Any], limit: int
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Read pages until they hold ``limit`` issues, since GitHub lists pull requests too.
+
+        Returns:
+            At most ``limit`` issues, and False when the page cap cut the search short.
+        """
+        issues: dict[Any, dict[str, Any]] = {}
+        for page in range(1, _MAX_LIST_PAGES + 1):
+            payload = self._get(
+                f"/repos/{slug}/issues", {**params, "per_page": _LIST_LIMIT, "page": page}
+            )
+            if not isinstance(payload, list):
+                raise RuntimeError("GitHub returned an unexpected issue list.")
+            # An issue that changes between two pages can be on both.
+            for item in payload:
+                if isinstance(item, dict) and "pull_request" not in item:
+                    issues[item.get("number")] = item
+            if len(issues) >= limit or len(payload) < _LIST_LIMIT:
+                return list(issues.values())[:limit], True
+        return list(issues.values()), False
 
     def get_issue(self, owner: str, repo: str, number: int) -> str:
         """Read one issue including metadata, labels, and body."""

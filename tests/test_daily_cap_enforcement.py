@@ -13,6 +13,7 @@ budget.exceeded event when _daily_cap_exceeded() fires.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from hachi.core.llm import today_utc_str
@@ -163,6 +164,8 @@ class TestChatImplInnerDailyCapRefusal:
         sess._session_store = store
         sess._max_daily_cost_usd = cap
         sess._session_id = "test-session"
+        sess.model_name = "a-model"
+        sess.loop = SimpleNamespace()
 
         emitted: list[tuple[str, dict]] = []
         sess._event_emitter = lambda name, payload: emitted.append((name, payload))
