@@ -32,7 +32,6 @@ if TYPE_CHECKING:
         render_consent_sheet,
         render_scope_diff,
     )
-    from hachi.core.skills._pack_governance import PackGovernancePolicy, PackPolicyDecision
     from hachi.core.skills._pack_index import DEFAULT_INDEX_URL, fetch_pack_index, load_cached_index
     from hachi.core.skills._skill_packs import install_core_skill_packs, install_skill_pack
 
@@ -58,8 +57,6 @@ _EXPORTS = {
     "remove_ogpack": "_og_pack",
     "render_consent_sheet": "_og_pack",
     "render_scope_diff": "_og_pack",
-    "PackGovernancePolicy": "_pack_governance",
-    "PackPolicyDecision": "_pack_governance",
     "DEFAULT_INDEX_URL": "_pack_index",
     "fetch_pack_index": "_pack_index",
     "load_cached_index": "_pack_index",
@@ -70,8 +67,6 @@ _EXPORTS = {
 __all__ = [
     "DEFAULT_INDEX_URL",
     "OgPackManifest",
-    "PackGovernancePolicy",
-    "PackPolicyDecision",
     "PackScope",
     "ScheduleBudget",
     "evaluate_assertions",
