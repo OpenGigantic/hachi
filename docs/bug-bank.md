@@ -11760,13 +11760,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: keep dead-letter job pruning separate from `cleanup_completed()`, keep `hachi.core.storage` free of imports from `hachi.core.runtime` so `og_engine` stays pure, never prune active `running` or `waiting` runs unless their expired session is forgotten through `forget_conversations_before`, never sweep orphan blobs when `files.db` cannot be read, always honor an orphan age grace so in-progress uploads are not deleted, honor zero retention days by disabling file and orphan sweeps, validate blob paths stay inside `blobs_dir` before unlinking, and run `PRAGMA wal_checkpoint(TRUNCATE)` after retention sweeps so WAL files stay bounded.
 - Locked by: `tests/test_sqlite_retention_and_vacuum.py` and `tests/unit/jobs/test_retention_sweep_steps.py`.
 
-### BB-1460: `doctor` and `config-validate` ignored invalid `HACHI_MAX_ACTIVE_TOKENS` values
-
-- Symptom: Setting `HACHI_MAX_ACTIVE_TOKENS` to an unusable value such as `24k`, `0`, or `-5` passed both `hachi doctor` and `hachi config-validate` in text and JSON output without warning or failing.
-- Root cause: Neither `validate_config` nor `doctor` read or checked `HACHI_MAX_ACTIVE_TOKENS`, even though `MemoryManager` parses it with `int()`.
-- Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
-- Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
-- Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 ### BB-1496: The guard for the main branch also locked branches with a similar name
 
 - Symptom: Claude Code could not send `main-desktop` to GitHub, although only `main` and `master` are locked.
@@ -11878,6 +11871,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_document_text` also reads tables and the table of contents, in reading order.
 - Avoid: When you read a format with several kinds of element, handle each kind or say what was left out.
 - Locked by: `tests/unit/integrations/google/test_docs_read_tables.py`.
+
+### BB-1509: `doctor` and `config-validate` ignored invalid `HACHI_MAX_ACTIVE_TOKENS` values
+
+- Symptom: Setting `HACHI_MAX_ACTIVE_TOKENS` to an unusable value such as `24k`, `0`, or `-5` passed both `hachi doctor` and `hachi config-validate` in text and JSON output without warning or failing.
+- Root cause: Neither `validate_config` nor `doctor` read or checked `HACHI_MAX_ACTIVE_TOKENS`, even though `MemoryManager` parses it with `int()`.
+- Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
+- Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
+- Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
