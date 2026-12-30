@@ -149,7 +149,12 @@ def _check_all(gate: PathGate, targets: list[Path], operation: str) -> str | Non
 
 
 def _check_copy_or_move(
-    gate: PathGate, args: list[str], effective_cwd: Path, *, is_move: bool
+    gate: PathGate,
+    args: list[str],
+    effective_cwd: Path,
+    *,
+    is_move: bool,
+    force: bool = False,
 ) -> str | None:
     if len(args) < 2:
         return None
@@ -157,6 +162,12 @@ def _check_copy_or_move(
     dst = _resolve_against(args[-1], effective_cwd)
     denied = _check_all(gate, [dst], "write")
     if denied is None and is_move:
+        # Allow a plain, non-overwriting move when both source and destination
+        # are inside allowed writable folders (issue #1012).
+        if not force and not os.path.lexists(dst):
+            src_denied = _check_all(gate, srcs, "write")
+            if src_denied is None:
+                return None
         return _check_removals(gate, args[:-1], effective_cwd)
     # Not "read", because the size limit is for text that Hachi shows (BB-517).
     return denied or _check_all(gate, srcs, "list")
@@ -175,20 +186,24 @@ def _check_removals(gate: PathGate, args: list[str], effective_cwd: Path) -> str
 def _check_transfers(
     gate: PathGate, stem: str, words: list[str], effective_cwd: Path
 ) -> str | None:
-    """Check the named paths of a copy or a move, and then each entry that it would create."""
+    """Check the named paths of a copy or a move, and then each entry that it would touch."""
     is_known = is_native(stem)
-    args = (
-        list(read_native_call(stem, words).operands)
-        if is_known
-        else _paths_in(words, effective_cwd)
+    if is_known:
+        call = read_native_call(stem, words)
+        args = list(call.operands)
+        force = "f" in call.options
+    else:
+        args = _paths_in(words, effective_cwd)
+        force = True  # Unknown/non-native move command: keep delete gating.
+    denied = _check_copy_or_move(
+        gate, args, effective_cwd, is_move=stem in _MOVE_STEMS, force=force
     )
-    denied = _check_copy_or_move(gate, args, effective_cwd, is_move=stem in _MOVE_STEMS)
     if denied is not None or not is_known:
         return denied
     try:
         transfers = plan_transfers(stem, words, effective_cwd)
     except NativeCommandError:
-        return None  # Nothing will be copied or moved, and the command's result says why.
+        return None  # Nothing will be copied or moved, and the command's result will say why.
     return _check_all(gate, [transfer.destination for transfer in transfers], "write")
 
 
