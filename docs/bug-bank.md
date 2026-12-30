@@ -11937,6 +11937,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 
+### BB-1517: A failed turn left its user message in memory, so retry sent it twice
+
+- Symptom: when a chat turn failed inside `ExecutionLoop.run`, the user message stayed in memory with no answer, so Retry sent the same message again and the model saw it twice in a row.
+  A failed turn that had already used a tool must stay in the history instead, so the model does not repeat an action such as sending an email.
+- Root cause: `AgentSession._chat_impl_inner` added the user message before `self.loop.run` and never rolled it back when the call raised.
+- Fix: `TurnRewindMixin` remembers a failed turn that used no tool, and the next send replaces it when it retries the same message, matched by the client's request id when both have one and by the text otherwise.
+  A new message, or a retry after a tool ran, keeps the failed turn.
+- Avoid: Roll back a failed turn only when no tool ran and the next send retries it; keep the turn otherwise.
+- Locked by: `tests/integration/test_session_rewind.py` (`test_a_failed_turn_is_replaced_when_a_retry_sends_it_again` and `test_a_failed_turn_that_used_a_tool_keeps_its_history_on_retry`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

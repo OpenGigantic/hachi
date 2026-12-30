@@ -10,6 +10,9 @@ Then it deletes the transcript rows, cuts the in-memory history, and clears what
 removed turns left behind: the memory prefetch, runs waiting on them, and the title
 when the first turn goes. Facts already saved to long-term memory, spend, and what
 tools already did stay as they are.
+
+A retry of a failed turn that used no tool replaces that turn, so the model sees the
+message once. A retry after a tool ran, or a new message, keeps the failed turn.
 """
 
 from __future__ import annotations
@@ -31,9 +34,10 @@ from hachi.core.runtime.store import RunStateStore
 from hachi.core.runtime.waits import get_wait_registry
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
     from collections.abc import Set as AbstractSet
 
+    from hachi.core.agent import ExecutionLoop
     from hachi.core.memory import MemoryManager, TurnCheckpoint
     from hachi.core.sessions import SessionStore
     from hachi.gateway.turns import TurnRequest
@@ -61,6 +65,30 @@ class TurnMark:
     user_message: Message
     first_row_id: int
     checkpoint: TurnCheckpoint
+
+
+@dataclass(frozen=True, slots=True)
+class FailedTurn:
+    """A turn that failed before it answered, so its retry can replace it.
+
+    Attributes:
+        user_message: The user message the failed turn added to memory.
+        checkpoint: Memory's state before that message.
+        request_id: The client's id for the failed send, or None.
+        text: What the user sent.
+    """
+
+    user_message: Message
+    checkpoint: TurnCheckpoint
+    request_id: str | None
+    text: str
+
+
+def _is_retry(failed: FailedTurn, user_input: str, request_id: str | None) -> bool:
+    """Return whether a send with *user_input* and *request_id* retries *failed*."""
+    if failed.request_id is not None and request_id is not None:
+        return failed.request_id == request_id
+    return failed.text == user_input
 
 
 class TurnLog:
@@ -103,6 +131,7 @@ class TurnLog:
 class TurnRewindMixin:
     """AgentSession's side of rewinding: record each turn, and cut back to one."""
 
+    loop: ExecutionLoop
     memory: MemoryManager
     _turn_log: TurnLog
     _session_store: SessionStore | None
@@ -113,6 +142,7 @@ class TurnRewindMixin:
     _last_prefetch_turn_id: str | None
     _resumed_transcript: list[tuple[str, str]]
     _resumed_from: str | None
+    _failed_turn: FailedTurn | None
 
     if TYPE_CHECKING:
 
@@ -133,6 +163,55 @@ class TurnRewindMixin:
         """
         if first_row_id is not None:
             self._turn_log.record(TurnMark(turn_id, user_message, first_row_id, checkpoint))
+
+    def _prepare_failed_turn(self, user_input: str, request_id: str | None) -> None:
+        """Replace the failed turn in memory when this send retries it.
+
+        A new message, or a retry after a tool ran, keeps the failed turn in history.
+        """
+        failed: FailedTurn | None = getattr(self, "_failed_turn", None)
+        self._failed_turn = None
+        if failed is None or not _is_retry(failed, user_input, request_id):
+            return
+        try:
+            earlier = None
+            if not self.memory.check_rewind(failed.user_message):
+                earlier = self._committed_turns()
+            self.memory.rewind_to(failed.user_message, failed.checkpoint, earlier=earlier)
+        except (RewindError, sqlite3.Error, OSError):
+            logger.warning("Couldn't replace the failed turn in memory", exc_info=True)
+
+    def _note_failed_turn(
+        self,
+        user_input: str,
+        request_id: str | None,
+        user_message: Message,
+        checkpoint: TurnCheckpoint,
+    ) -> None:
+        """Remember a failed turn so its retry can replace it, if no tool ran."""
+        if self.loop.last_tool_calls:
+            return
+        self._failed_turn = FailedTurn(
+            user_message=user_message,
+            checkpoint=checkpoint,
+            request_id=request_id,
+            text=user_input,
+        )
+
+    @contextlib.contextmanager
+    def _failed_turn_guard(
+        self,
+        user_input: str,
+        request_id: str | None,
+        user_message: Message,
+        checkpoint: TurnCheckpoint,
+    ) -> Iterator[None]:
+        """Remember a failed turn that used no tool, so its retry can replace it."""
+        try:
+            yield
+        except Exception:
+            self._note_failed_turn(user_input, request_id, user_message, checkpoint)
+            raise
 
     def _rewind_for(self, turn: TurnRequest | None) -> None:
         """Rewind to just before the turn *turn* names, if it names one.
@@ -196,12 +275,27 @@ class TurnRewindMixin:
     def _earlier_turns(
         self, store: SessionStore, store_session_id: str, target: TurnMark
     ) -> list[Message]:
-        """Return the conversation before *target*, to rebuild the history from.
+        """Return the conversation before *target*, to rebuild the history from."""
+        before = store.messages_before(store_session_id, target.first_row_id, _REBUILD_MESSAGES)
+        return self._history_from(before, store_session_id)
+
+    def _committed_turns(self) -> list[Message] | None:
+        """Return the saved conversation before a failed turn, to rebuild memory from."""
+        store, store_session_id = self._session_store, self._session_id
+        if store is None or store_session_id is None:
+            return None
+        rows = store.get_session_messages(store_session_id, limit=_REBUILD_MESSAGES)
+        before = [(str(row["role"]), str(row.get("content") or "")) for row in rows]
+        return self._history_from(before, store_session_id)
+
+    def _history_from(
+        self, before: Sequence[tuple[str, str]], store_session_id: str
+    ) -> list[Message]:
+        """Return the history rebuilt from *before*, with resumed messages counted once.
 
         An agent that carries on in the row it resumed from has the resumed messages in that
         row, so they count once (BB-1060).
         """
-        before = store.messages_before(store_session_id, target.first_row_id, _REBUILD_MESSAGES)
         same_row = self._resumed_from == store_session_id
         pairs = before if same_row else [*self._resumed_transcript, *before]
         earlier = [
