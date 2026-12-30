@@ -37,6 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
+DESKTOP = ("--manifest-path", "desktop/Cargo.toml")
 
 # Windows consoles default to cp1252 and choke on non-ASCII output; force UTF-8 so the
 # gate never crashes on a glyph. Best-effort.
@@ -71,6 +72,7 @@ class Step:
     blocking: bool = True
     in_quick: bool = True
     needs_frontend: bool = False
+    needs_cargo: bool = False
 
 
 # The gate. Ordered fast-to-slow so cheap failures surface first.
@@ -208,6 +210,22 @@ STEPS: list[Step] = [
         [["uv", "run", "pytest", "-q", "-n", "auto", "--maxprocesses=6", "--cov"]],
         in_quick=False,
     ),
+    # The desktop app, as in .github/workflows/desktop.yml.
+    Step(
+        "desktop format and lint",
+        [
+            ["cargo", "fmt", *DESKTOP, "--check"],
+            ["cargo", "clippy", *DESKTOP, "--locked", "--all-targets", "--", "-D", "warnings"],
+        ],
+        in_quick=False,
+        needs_cargo=True,
+    ),
+    Step(
+        "desktop tests",
+        [["cargo", "test", *DESKTOP, "--locked"]],
+        in_quick=False,
+        needs_cargo=True,
+    ),
     Step(
         "frontend build",
         [["npm", "run", "--prefix", "frontend", "build"]],
@@ -284,6 +302,13 @@ def main() -> int:
                 if args.no_frontend
                 else "frontend/node_modules absent (npm ci --prefix frontend)"
             )
+            results.append(Result(step, "skip", detail=why))
+            print(f"  {YELLOW('skip')}  {step.name} {DIM('(' + why + ')')}")
+            continue
+
+        # The app builds on macOS only so far (ADR-0013).
+        if step.needs_cargo and (sys.platform != "darwin" or shutil.which("cargo") is None):
+            why = "needs macOS and cargo"
             results.append(Result(step, "skip", detail=why))
             print(f"  {YELLOW('skip')}  {step.name} {DIM('(' + why + ')')}")
             continue

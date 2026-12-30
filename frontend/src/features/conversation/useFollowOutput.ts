@@ -52,7 +52,11 @@ export function useFollowOutput(isEmpty: boolean) {
     if (!scroller) return;
     // Content that shrinks moves the view up too, for example when a request is answered.
     const isSameContent = scroller.scrollHeight === last.current.height;
-    if (isSameContent && scroller.scrollTop < last.current.top) isFollowing.current = false;
+    const movedUp = last.current.top - scroller.scrollTop;
+    // Fonts that arrive move the view by a fraction of a pixel (BB-1470). Steps of a slow scroll
+    // are as small, so they add up from the last position.
+    if (isSameContent && movedUp > 0 && movedUp <= 1) return;
+    if (isSameContent && movedUp > 1) isFollowing.current = false;
     else if (distanceToEnd(scroller) < NEAR_END) isFollowing.current = true;
     last.current = { top: scroller.scrollTop, height: scroller.scrollHeight };
     setIsAway(!isFollowing.current && distanceToEnd(scroller) >= NEAR_END);

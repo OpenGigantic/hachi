@@ -35,7 +35,7 @@ import logging
 import time
 from typing import Any
 
-from hachi.core.config import read_env
+from hachi.core.config import how_to_add, read_env
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +173,8 @@ def setup_from_config(exporter_kind: str | None, endpoint: str | None = None) ->
         except ImportError:
             logger.warning(
                 "OTLP metric exporter requested but 'opentelemetry-exporter-otlp' is "
-                "not installed.  Install with: pip install 'hachi-og[observability]'"
+                "not installed. %s",
+                how_to_add("observability", "Install with: {command}"),
             )
             return False
 

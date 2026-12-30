@@ -114,4 +114,18 @@ describe('useFollowOutput (BB-464)', () => {
 
     expect(below()).toBe(0);
   });
+
+  it('does not take a move of less than a pixel for the reader scrolling up (BB-1470)', () => {
+    scrollTo(1499.4); // Fonts that arrive change the heights by fractions.
+    grow(25);
+
+    expect(below()).toBe(0);
+  });
+
+  it('lets go of a slow scroll up, of one pixel at a time', () => {
+    for (const top of [1499, 1498, 1497]) scrollTo(top);
+    grow(400);
+
+    expect(screen.getByRole('log').scrollTop).toBe(1497);
+  });
 });

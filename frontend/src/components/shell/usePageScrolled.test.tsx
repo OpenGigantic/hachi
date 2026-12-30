@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { Profiler } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { usePageScrolled } from './usePageScrolled';
 
@@ -55,6 +56,24 @@ describe('usePageScrolled', () => {
     scroll(screen.getByTestId('tabs'), 0, { tall: false });
 
     expect(screen.getByRole('status').textContent).toBe('scrolled');
+  });
+
+  it('renders again only when the page leaves its top or comes back to it', () => {
+    const onRender = vi.fn();
+    render(
+      <Profiler id="shell" onRender={onRender}>
+        <Shell path="/" />
+      </Profiler>,
+    );
+    scroll(screen.getByTestId('feed'), 40);
+    scroll(screen.getByTestId('feed'), 60); // React looks once more after a change.
+    onRender.mockClear();
+
+    for (const top of [80, 120, 160]) scroll(screen.getByTestId('feed'), top);
+    expect(onRender).not.toHaveBeenCalled();
+
+    scroll(screen.getByTestId('feed'), 0);
+    expect(onRender).toHaveBeenCalledOnce();
   });
 
   it('starts a new page at its top', () => {

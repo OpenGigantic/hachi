@@ -1,7 +1,7 @@
 // T14: Tier radiogroup must commit only on activation (Space/Enter/click), not on arrow navigation.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { useStore } from '../../../../lib/store/store';
 
 vi.mock('../../../../components/icons/Icon', () => ({ Icon: () => null }));
@@ -47,6 +47,7 @@ afterEach(() => {
       channel: false,
       mode: 'onboard',
       keyAlreadySet: false,
+      isNeeded: false,
       tier: 'lightning',
       completed: false,
     },
@@ -66,6 +67,37 @@ describe('General settings switches', () => {
   });
 });
 
+describe('Dark mode switch', () => {
+  it('follows the system while the settings are open (BB-1475)', async () => {
+    const usual = window.matchMedia;
+    let isDark = false;
+    type Listener = (event: { matches: boolean }) => void;
+    const listeners = new Set<Listener>();
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: () => ({
+        get matches() {
+          return isDark;
+        },
+        addEventListener: (_type: string, listener: Listener) => listeners.add(listener),
+        removeEventListener: (_type: string, listener: Listener) => listeners.delete(listener),
+      }),
+    });
+    const { default: GeneralSection } = await import('./GeneralSection');
+    render(<GeneralSection />);
+    const control = screen.getByRole('switch', { name: 'Dark mode' });
+    expect(control).toHaveProperty('checked', false);
+
+    act(() => {
+      isDark = true;
+      for (const listener of listeners) listener({ matches: true });
+    });
+
+    expect(control).toHaveProperty('checked', true);
+    window.matchMedia = usual;
+  });
+});
+
 describe('GeneralSection tier radiogroup: WAI-ARIA commit on activation', () => {
   async function setup() {
     useStore.setState({
@@ -79,6 +111,7 @@ describe('GeneralSection tier radiogroup: WAI-ARIA commit on activation', () => 
         channel: false,
         mode: 'onboard',
         keyAlreadySet: false,
+        isNeeded: false,
         tier: 'lightning',
         completed: false,
       },

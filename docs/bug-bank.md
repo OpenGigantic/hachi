@@ -198,7 +198,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the backend reports `pending_restart` (registered, not connected this session), but `adaptMcpServer.statusMap` and `mcpMeta` had no entry for it and fell back to `starting`.
 - Avoid: keep the frontend status vocabulary in sync with the backend.
   `pending_restart` and `stopped` map to a distinct `pending` ("needs restart") state, not the `starting` fallback.
-- Locked by: `frontend/src/lib/data/domains/integrations.test.ts` (the `adaptMcpServer` real-mapping tests, BB-16).
+- Locked by: `frontend/src/features/integrations/adapters.test.ts` (the `adaptMcpServer` real-mapping tests, BB-16).
 
 ### BB-17: MCP servers table columns misaligned with their headers
 
@@ -214,7 +214,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 - Root cause: the backend (correctly) refuses raw secret-looking env/header values and wants them stored via `/runtime/secrets` then referenced as `secret:<name>`, but the dialog had no support for that two-step flow.
 - Avoid: when a backend requires store-then-reference for secrets, drive it transparently: detect secret-looking env/header keys, `POST /runtime/secrets` first, then send `secret:<name>` in the register payload.
   The raw value never reaches `settings.toml`.
-- Locked by: `frontend/src/lib/data/domains/integrations.test.ts` (the `extractMcpSecrets` transparent secret handling tests).
+- Locked by: `frontend/src/features/integrations/mcpData.test.ts` (the `extractMcpSecrets` transparent secret handling tests).
 
 ### BB-19: Re-registering an MCP server clobbered its persisted `enabled` flag
 
@@ -4604,6 +4604,14 @@ for (const logo of logos) {
 - Fix: Search returns `stem:name` for ambiguous hits, and peek and load suggest only visible matches.
 - Avoid: Return qualified IDs for ambiguous names and suggest only visible skills.
 - Locked by: `tests/unit/og_engine/test_engine_passes.py::test_duplicate_skill_names_round_trip`.
+
+### BB-1475: The dark mode switch stayed off when the system turned dark
+
+- Symptom: With the settings open and no theme chosen, the page turned dark with macOS, but the "Dark mode" switch stayed off until you opened the settings again.
+- Root cause: `GeneralSection` read `prefers-color-scheme` once per render, and nothing made it render again when the answer changed.
+- Fix: It reads it with `useMediaQuery`, which follows the changes.
+- Avoid: Read a media query in a component with `useMediaQuery`, never with `matchMedia(...).matches`.
+- Locked by: `frontend/src/features/settings/components/sections/GeneralSection.test.tsx`, and `test_the_dark_mode_switch_follows_the_system` in `tests/e2e/web_ui/test_shell.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
@@ -11486,6 +11494,224 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Give parallel delegation the same scope, lease, schema, and status wiring as single delegation, and never save a fact for a stopped sub-agent.
 - Locked by: `tests/test_cancellation_and_subagent_isolation.py` (including `test_delegate_parallel_tasks_propagates_skill_engine_and_lease_manager`, which asserts `shared_info` is visible and `orch_only` is hidden), `tests/test_parallel_delegation.py::test_schema_structure`, and `tests/test_og_rbac.py::test_register_delegation_tools_passes_engine`.
 
+### BB-1491: Jarvis setup could not name the permission that was missing
+
+- Symptom: Setup showed Screen Recording and Accessibility as granted, and still never counted Jarvis as ready.
+  Nothing on the page said that Input Monitoring was missing, and nothing opened its settings.
+- Root cause: The helper requires `input_monitoring` before it sets `all_required_granted`, but `JarvisPermissionsStatus` had no such field, so Pydantic dropped it, and `open_settings` refused the value.
+- Fix: `JarvisPermissionsStatus` and `JarvisPermissionsRequest` include `input_monitoring`.
+- Avoid: When a schema copies the output of another program, compare its fields with what that program prints, because Pydantic drops unknown fields without an error.
+- Locked by: `tests/unit/gateway/test_jarvis_bridge.py`.
+
+### BB-1492: Reinstalling the desktop helper could install an older release
+
+- Symptom: With archives of 1.9.1 and 1.47.2 in the releases folder, the install stream used 1.9.1.
+- Root cause: `_find_local_archive` sorted the file names as text, and "9" sorts after "4".
+- Fix: It compares the version in each name as a tuple of integers.
+- Avoid: Compare versions as numbers, never as text.
+- Locked by: `test_install_uses_the_newest_local_release` in `tests/unit/gateway/test_jarvis_bridge.py`.
+
+### BB-1493: Jarvis setup had no padding, gaps, or rounded corners
+
+- Symptom: Text and buttons touched the edges of the dialog and each other, content was wider than its box, and in a short window the buttons scrolled out of view.
+- Root cause: The stylesheets in `frontend/src/features/jarvis` used names such as `--sp-3` and `--r-md`, which no token file declares.
+  A `var()` of an unknown name without a fallback makes its whole declaration invalid, and nothing reports it.
+  The buttons were also inside the part that scrolls.
+- Fix: The dialog uses the real tokens and the shared `Modal`, `Button`, and `StatusPill`, and only the step's content scrolls.
+- Avoid: Take token names from `frontend/src/styles/tokens`, and keep a dialog's buttons outside the part that scrolls.
+- Locked by: `frontend/tests/css-tokens.test.ts` for every stylesheet in `frontend/src`, and the Jarvis rule in `frontend/tests/layout-rules.test.ts`.
+
+### BB-1494: Jarvis model downloads stopped when you closed the dialog
+
+- Symptom: Closing the setup dialog during an install or a download of about 6 GB ended it, and opening the dialog again showed no trace of it.
+- Root cause: `close` in `SummonJarvisModal.tsx` aborted the running stream.
+- Fix: Only Stop aborts a run.
+  The component stays mounted while the dialog is closed, and opens again on the step that is running.
+- Avoid: Don't tie the life of a long job to the dialog that shows it.
+- Locked by: `frontend/src/features/jarvis/components/SummonJarvisModal.test.tsx`.
+
+### BB-1495: Jarvis setup jumped between steps and piled up status checks
+
+- Symptom: The dialog opened on Install and then jumped to another step, a finished install pulled you off the step you had gone to, and a slow gateway got a new status request every 2.5 seconds, also while the page was hidden.
+- Root cause: The first step waited for a new status even when one was stored, the end of an install always set the step, and `setInterval` started checks without waiting for the last one.
+- Fix: The first step comes from the stored status, an install moves on only from Install, and `usePermissionChecks` schedules a check after the last one finished and pauses while the page is hidden.
+- Avoid: Schedule the next poll when the last one finishes, and don't change a step that the user picked.
+- Locked by: `frontend/src/features/jarvis/components/SummonJarvisModal.test.tsx`.
+### BB-1463: Installing the service again left the old one running
+
+- Symptom: `hachi daemon install --port 9000` over an installed service reported success on Linux and Windows, and the gateway stayed on the old port until the next login.
+- Root cause: `systemctl --user enable --now` starts a unit only when it doesn't run, and `schtasks /create /f` replaces a task without ending the program that it started.
+- Fix: `DaemonInstaller` restarts the unit on Linux, and on Windows ends and runs a task that was already there.
+- Avoid: After you replace the file of a service, restart the service.
+- Locked by: `tests/integration/test_service_updates.py`.
+### BB-1460: The gateway kept loading all trusted certificates, and its memory grew with each turn
+
+- Symptom: The gateway's memory grew by 40 to 50 MB over 150 turns.
+- Root cause: Each turn builds about three model clients, and httpx loads every trusted certificate authority into a new TLS context for each one.
+  A client sits in a reference cycle, so its context stays until Python's cyclic garbage collector runs.
+- Fix: `choose_verification` in `src/hachi/core/llm/_shared_tls.py` gives the clients one context for each version of the certificate file.
+  The context ignores httpcore's `set_alpn_protocols` before each connection, because OpenSSL frees the old list while another thread can be copying it.
+- Avoid: Don't build a TLS context for each client, and don't share one that a library still changes.
+- Locked by: `tests/integration/test_encrypted_model_calls.py` and `tests/unit/core/llm/test_shared_tls.py`.
+
+### BB-1461: A session on Anthropic left its connections open when it ended
+
+- Symptom: The model's server still had one open connection for each turn of a session that had ended, until Python's cyclic garbage collector ran.
+- Root cause: `AnthropicClient` had no `close()`, and `AgentSession.shutdown` skips a client without one.
+  It also never closed the clients that `ModelRouter` builds for each turn.
+  The SDK's client sits in a reference cycle, so dropping it doesn't close its connection either.
+- Fix: `AnthropicClient` closes its HTTP client in `close()` and when nothing refers to it any more, and `AgentSession.shutdown` closes the router's clients too.
+- Avoid: Give every model client a `close()`, and check on the server's side that a session leaves no connection open.
+- Locked by: `tests/integration/test_connections_at_the_end.py`.
+
+### BB-1462: The end of a session broke an answer that another thread was still reading
+
+- Symptom: A streamed answer failed with `[Errno 9] Bad file descriptor` when its client was closed.
+- Root cause: `httpx.Client.close` closes connections that another thread reads, and the workers of all sessions can use a session's client for a job, such as its title.
+- Fix: `ModelHttpClient.close` waits for no one: when answers are still arriving, the last one closes the connections as it ends.
+- Avoid: Don't close a model client's connections under a thread that reads from them.
+- Locked by: `test_an_answer_that_still_arrives_is_read_to_its_end` in `tests/integration/test_connections_at_the_end.py`.
+
+### BB-1464: A page opened while Hachi started again stayed broken
+
+- Symptom: The web UI showed "Something went wrong!" and "Unable to preload CSS" over the whole window, and kept showing it after the gateway was back.
+- Root cause: Each page is a file of its own that is fetched when you first open it.
+  The router had no error component, so a failed fetch replaced the whole UI, with the code that notices when the gateway returns.
+  In the desktop app, a reload didn't help either: WebKit remembers that a script failed until something fetches it with `cache: 'reload'`.
+- Fix: `PageError` in `frontend/src/components/shell/PageError.tsx` shows inside the page area, asks for the gateway, and once it answers, fetches the page's scripts anew and loads the page again.
+- Avoid: Give every fetch that can fail while the gateway is away a way back, also the ones that the router makes.
+- Locked by: `frontend/src/components/shell/PageError.test.tsx`.
+### BB-1465: Chat text reached the browser in lumps of about a second
+
+- Symptom: With a model that writes 5 or 10 tokens a second, the web chat showed new text about once a second.
+  With a model that thought for 0.8 s first, the first words came another 0.3 s later at any speed.
+- Root cause: `session_event_stream` waits on `RunningTurns.bell()` while the log has nothing new, and the bell rang only when a turn started, so an event recorded during the wait stayed unread for up to `poll_interval` (1 s).
+- Fix: The runtime calls `RunningTurns.note_event` after an agent has put an event in its log, which wakes the streams of that session, and `_BUSY_PAUSE_SECONDS` is 0.033, for 30 updates a second.
+  A wake-up that finds nothing new is followed by the same pause, and doesn't count as an idle poll.
+- Avoid: Wake a waiting reader when there is something to read, after it can be read, and clear the wake-up before you look, not after.
+- Locked by: `test_the_end_of_a_quiet_turn_reaches_every_stream_at_once` and `test_a_stream_under_the_saved_id_gets_a_resumed_turn_at_once` in `tests/integration/test_turn_events.py`, and `tests/unit/gateway/test_session_stream.py`.
+### BB-1467: The page kept the images of sent messages in memory
+
+- Symptom: Each image that you sent stayed in the browser's memory until you closed the tab.
+- Root cause: `startTask` in `store.ts` emptied the list of attachments without revoking their preview URLs, and only the Remove button revoked them.
+- Fix: `startTask` revokes the previews, which nothing but the composer shows.
+- Avoid: Revoke a blob URL in each path that drops the last reference to it.
+- Locked by: `frontend/src/features/conversation/components/composer/ConversationComposer.attachments.test.tsx`.
+
+### BB-1468: Continuous voice cut sentences short on a fast screen
+
+- Symptom: On a 120 Hz screen, a pause of about 0.2 seconds ended your turn, and at 60 Hz it took 0.4 seconds.
+- Root cause: `pollSilence` in `ContinuousVoice.tsx` counted silent animation frames, and their length depends on the screen.
+- Fix: It adds up the time between frames, and counts at most 100 ms of a gap, because a hidden page gets no frames.
+- Avoid: Don't measure time in animation frames.
+- Locked by: `frontend/src/features/conversation/components/ContinuousVoice.silence.test.tsx`.
+
+### BB-1469: Hachi used the processor all the time because of the mascot
+
+- Symptom: An open window with nothing going on used about 10% of a processor core.
+- Root cause: The mascot in the sidebar breathed and blinked in CSS animations without an end, and the browser draws each frame of one.
+- Fix: The mascot breathes four times after each change of state, blinks on a timer, and stops both while the window is not in use.
+- Avoid: Give a decorative animation an end, and leave endless ones to spinners that go away.
+- Locked by: `frontend/src/components/brand/HachiMascot.test.tsx` and the mascot rule in `frontend/tests/layout-rules.test.ts`.
+
+### BB-1470: A chat sometimes opened 25 px above its end
+
+- Symptom: About 1 in 4 times, a chat opened a line above its end in Chromium, and it could then stop following the next reply.
+- Root cause: Fonts that arrive change the heights by fractions of a pixel, and `useFollowOutput` took any move up at the same height, however small, for you scrolling up.
+- Fix: A move up counts once it adds up to more than a pixel.
+- Avoid: Don't compare scroll positions without a tolerance.
+- Locked by: `frontend/src/features/conversation/useFollowOutput.test.tsx`.
+
+### BB-1476: Stored facts were missing until the first conversation after a start
+
+- Symptom: After each start of the gateway, the Memory page said "Nothing remembered yet." although facts were stored, "Ask memory anything" found nothing, and "Add a fact" failed with "no active session".
+- Root cause: `get_memory`, `get_memory_recall`, and `add_memory_fact` of the in-process runtime used the memory of an open conversation, and answered as if there were no memory when none was open.
+- Fix: `RestingMemory` in `src/hachi/cli/gateway_runtime/_resting_memory.py` opens the memory files once, over the same index, until a conversation starts.
+- Avoid: Don't answer with an empty list when what holds the data isn't there yet; open the data itself.
+- Locked by: `tests/integration/test_memory_without_a_conversation.py`, and `test_facts_are_still_there_after_a_restart` in `tests/e2e/web_ui/test_memory.py`.
+
+### BB-1477: A reload after a change showed what was there before it
+
+- Symptom: "Undo" right after deleting a fact saved it again, but the page didn't show it.
+  A safety level saved while the settings were still loading jumped back to the old one, with "Saved, but a stricter safety level still applies."
+- Root cause: `dedupe` in `frontend/src/lib/data/dedupe.ts`, and the copy of it in `loadMemory`, gave a reload the request that was already running, which the gateway had answered before the change.
+- Fix: `client.ts` tells `dedupe` about each request that can change something.
+  A load that comes after a change waits for the running one to end, and then asks again.
+- Avoid: Share a running request only with callers that come before the next change, and use `dedupe` instead of a promise of your own.
+- Locked by: `frontend/src/lib/data/dedupe.test.ts`, and `test_a_quick_undo_shows_the_fact_again` in `tests/e2e/web_ui/test_memory.py`.
+
+### BB-1479: "Test connection" for Telegram never found the token
+
+- Symptom: With a bot token saved in Integrations, "Test connection" said "No Telegram bot token stored."
+  A Tavily key saved with `hachi set tavily_api_key=...` got the same answer.
+- Root cause: The web UI saves the token as `apikey.telegram.telegram_bot_token`, and the probe read only `telegram_bot_token` (as in BB-14).
+  The Tavily probe knew both names, but the vault raises `ValueError` for a missing one, which ended the search at the first name.
+- Fix: `_resolve_secret` in `src/hachi/gateway/connector_credentials.py` builds both names from the connector and the field, and goes on after a missing one.
+- Avoid: Let a fake vault raise `ValueError` for a missing credential, as `CredentialVault.get_token` does, and test a reader with what the real writer stored.
+- Locked by: `tests/unit/gateway/test_connector_credentials_service.py`.
+
+### BB-1480: An approval request could stay hidden in the web chat
+
+- Symptom: On macOS 26, a request for approval, or the last words of a reply, could be missing in the web chat until the next event came.
+  A page that was opened while a request waited could miss it too.
+- Root cause: When several HTTP chunks of a `fetch` arrive together, WebKit 26 can give the page only the first one until more data comes.
+  `session_event_stream` sent each event as a chunk of its own, and the first events a few milliseconds after `: connected`.
+- Fix: It sends all events that it found at once as one chunk, and lets at least `_BUSY_PAUSE_SECONDS` pass between two chunks.
+- Avoid: Send what belongs together in one chunk, and don't send a chunk right after another one.
+- Locked by: `test_events_that_are_there_together_are_one_chunk_and_the_cursor_follows_them` and `test_no_chunk_follows_right_after_another` in `tests/unit/gateway/test_session_stream.py`, and `tests/e2e/web_ui/test_approvals.py`, which runs in that WebKit.
+
+### BB-1478: A change made after five quiet seconds was sometimes lost
+
+- Symptom: Now and then, saving something in the desktop app or Safari failed with "Load failed", although the gateway was running.
+  In Playwright's WebKit, 25 of 360 writes failed that left about 5 seconds after the last answer.
+- Root cause: uvicorn closes a connection after 5 idle seconds.
+  WebKit sent the write on it at the same moment, and doesn't send a write again.
+- Fix: `_KEEP_ALIVE_SECONDS` in `src/hachi/gateway/_startup.py` is 600, so the browser closes an idle connection first.
+- Avoid: Let the client close idle connections: keep the server's limit above the longest one of any browser.
+- Locked by: `tests/unit/gateway/test_idle_connections.py`.
+
+### BB-1481: The desktop app's window was blank while Hachi started
+
+- Symptom: The window stayed empty for about 3 seconds, instead of saying that Hachi is waking up.
+- Root cause: The start page is written into `about:blank` by a script.
+  Tauri skips loading that address when it creates a window, so the script never ran.
+- Fix: `MainWindow::open` in `desktop/src/window/main_window.rs` loads the address once the window exists.
+  The web UI then replaces the start page in the history, so that going back doesn't lead to it.
+- Avoid: Don't expect Tauri to load `about:blank` for a new window: navigate to it.
+  Look at a page on the screen after you change how it is loaded.
+- Locked by: `the_window_says_that_hachi_starts` in `desktop/tests/native/hands.rs` and `going_back_from_the_first_page_stays_in_the_web_ui` in `desktop/tests/native/navigation.rs`.
+
+### BB-1482: After an update, a page got index.html in place of a script
+
+- Symptom: A script or stylesheet that an update had removed was answered with 200 and the HTML of `index.html`.
+  Chromium could also go on opening the old version after an update, from a kept `index.html`.
+- Root cause: `_SPAStaticFiles` in `src/hachi/gateway/fastapi_app.py` answered every missing file outside the API with `index.html`.
+  `/` and the paths that fall back to `index.html` had no `Cache-Control` header, so a browser could keep the page for a time of its own choice.
+- Fix: A missing file under `assets/` is a 404, after which `PageError` loads the page again.
+  `index.html` is sent with `Cache-Control: no-cache`, also from `get_root` in `src/hachi/gateway/routes/system.py`.
+- Avoid: Fall back to `index.html` only for addresses of pages, and let a browser ask each time for the document that names the scripts.
+- Locked by: `tests/test_serve_frontend_routing.py`, and `test_an_update_reaches_open_and_new_pages` in `tests/e2e/web_ui/test_shell.py`.
+
+### BB-1483: The desktop app suggested pip for parts that can't be added to it
+
+- Symptom: Without a part such as presentations, the browser, or semantic memory, Hachi in the desktop app said to run `pip install 'hachi-og[...]'`, which doesn't change the app.
+- Root cause: `install_command` took the Python inside the app for a pip installation.
+  The hints for semantic memory, Tavily, WebRouter, and OTLP metrics didn't use that function, so an installation with `uv tool` or `pipx` got the wrong command too.
+- Fix: `bundle_runtime.py` leaves `hachi-desktop-app.txt` in the runtime.
+  `how_to_add` in `src/hachi/core/config/_installation.py` looks for that file in `sys.prefix`, and says there how to install Hachi for the command line instead.
+- Avoid: Get the text for a missing extra from `how_to_add`, and don't write an install command into a message.
+- Locked by: `tests/unit/core/config/test_extras_in_the_desktop_app.py`.
+
+### BB-1484: A deleted routine came back for up to 6 seconds
+
+- Symptom: After you deleted a routine on the Work page, it could show up again until the next poll.
+  A paused one could look as if it ran.
+- Root cause: The page shows such a change before the gateway has answered it.
+  An answer to a poll from before the change then replaced the lists, and the reload after a deletion was sent at the same time as the deletion, so it could be answered first.
+- Fix: In `frontend/src/lib/data/domains/work.ts`, `sendShownChange` loads the lists again once the gateway has answered, and `loadWork` drops an answer to a load that overlapped such a change.
+  `loadWork` also goes through `dedupe` (BB-1477), so after any other change, such as canceling a run, an older answer can't replace a newer one.
+- Avoid: When the page shows a change before the gateway has it, don't show an answer to a load that overlapped it, and load again after the change, not next to it.
+- Locked by: `frontend/src/lib/data/domains/work.overtakenLoads.test.ts`, and `test_a_routine_is_paused_resumed_and_deleted` in `tests/e2e/web_ui/test_work.py`.
 ### BB-1455: The limit on the size of the prompt left out five core tools
 
 - Symptom: The fixed part of each request had grown past the old live baseline ceiling, and `test_offline_total_within_tolerance_of_live_baseline` failed on CI while omitting five core tools.
@@ -11541,6 +11767,117 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
+### BB-1496: The guard for the main branch also locked branches with a similar name
+
+- Symptom: Claude Code could not send `main-desktop` to GitHub, although only `main` and `master` are locked.
+- Root cause: `_MAIN` in `.claude/hooks/bash_guard.py` looked for the word, and a hyphen or a slash ends a word.
+- Fix: The pattern matches only the whole name of a branch, also behind `origin/`, `heads/`, or `refs/heads/`.
+- Avoid: Compare whole branch names: `\b` in a pattern also matches inside a name with hyphens or slashes.
+- Locked by: `tests/unit/hooks/test_push_guard.py`.
+### BB-1485: Hands-free voice could stop hearing you, most of all in the desktop app
+
+- Symptom: "Continuous" in the voice menu stayed at "Listening…" and never sent what you said.
+  In Playwright's WebKit it happened in every run, and Chromium was fast enough.
+- Root cause: The loop in `ContinuousVoice.tsx` that waits for silence ends when the phase isn't "listening", and reads the phase from a ref that an effect sets.
+  WebKit drew the first frame before React had run the effect, so the loop ended at once.
+- Fix: `startGatewayListening` sets the ref itself, before it asks for the first frame.
+- Avoid: Don't let a callback read a ref that only a later render brings up to date.
+- Locked by: `frontend/src/features/conversation/components/ContinuousVoice.silence.test.tsx`, and `test_a_hands_free_conversation_hears_answers_and_ends` in `tests/e2e/web_ui/test_voice.py`.
+
+### BB-1486: A recording from the browser reached the speech server as a .wav file
+
+- Symptom: The speech server got a WebM recording under the name `….wav` and the type `audio/x-wav`.
+  A server that goes by the name can refuse it.
+- Root cause: Both engines record `audio/webm;codecs=opus`.
+  `_media_type_to_ext` in `src/hachi/core/providers/speech.py` knew only `audio/webm`, and took any other type for WAV.
+- Fix: It compares the type without its parameters.
+- Avoid: Cut off the parameters of a media type before you compare it.
+- Locked by: `test_a_recording_keeps_the_name_of_its_format` in `tests/integration/test_speech_provider.py`, and `test_what_you_say_while_you_hold_the_button_is_sent` in `tests/e2e/web_ui/test_voice.py`.
+
+### BB-1487: The card of a working Ollama said that the connection failed
+
+- Symptom: For an Ollama whose address ends in `/v1`, "Test connection" in the dialog said "Connected" and chats worked.
+  "Test" on the card of the same provider said "HTTP 404".
+- Root cause: `probe_provider` in `src/hachi/gateway/provider_admin.py` cut off the `/v1` before it asked for `/api/tags`, and `test_connection` didn't.
+- Fix: Both get the address from `normalized_probe_base_url`.
+- Avoid: Let every check of a server find its address through the same function.
+- Locked by: `test_the_connection_test_knows_each_address_of_ollama` in `tests/integration/test_provider_address.py`, and `test_a_local_ollama_is_tested_in_the_dialog_and_on_the_card` in `tests/e2e/web_ui/test_providers.py`.
+
+### BB-1488: No MCP server over sse could connect
+
+- Symptom: Adding a server with the transport `sse` took 5 seconds or more, and then it had no tools.
+  The log said "SSE reader error".
+- Root cause: `open_pinned_sse_stream` in `src/hachi/core/mcp/_remote_guard.py` returned the context manager of `httpx`, which has no `iter_lines`, instead of the response.
+  The stand-in in the unit test returned itself, so it hid this.
+  For an address that ends in `/sse`, as the form suggests, it also took the 404 at `/sse/sse` for the stream.
+- Fix: It returns the response too, and goes on to the next address after any status but 200.
+  Because Hachi now follows the address that the stream names for requests, `SseLineParser` ignores one on another server, which would get the headers with the key.
+- Avoid: Test a client of a protocol at least once against a server that listens on a port, not only against a fake of the HTTP library.
+- Locked by: `test_a_server_that_answers_on_a_stream_of_events_works` and `test_a_stream_cannot_send_the_key_to_another_server` in `tests/integration/test_mcp_servers_from_the_web_ui.py`, and `test_a_tool_of_a_remote_server_runs_in_a_conversation` in `tests/e2e/web_ui/test_remote_mcp.py`.
+
+### BB-1497: "Retry" on a failed routine started nothing
+
+- Symptom: "Retry" under "Needs attention" said that Hachi was working on it and showed a task at work, until the next poll took it away.
+  The gateway was never asked, so nothing ran.
+- Root cause: `retryFailed` in `frontend/src/lib/store/store.ts` only changes the page, which is right for the sample data, and the Work page called it with a gateway too.
+- Fix: `retryFailedLive` in `frontend/src/features/work/data.ts` runs the routine through `POST /schedules/{schedule_id}/run-now`, and says that Hachi works on it only once the gateway has agreed.
+  Otherwise it says why the routine did not start.
+  The gateway can't repeat other failed jobs, or a routine that was deleted, so their details say that instead of offering "Retry".
+- Avoid: Don't say that something happens before the gateway has agreed to it, and don't offer an action that has no route.
+- Locked by: `frontend/src/features/work/Work.retry.test.tsx`, and `test_a_failed_routine_is_tried_again` in `tests/e2e/web_ui/test_background_work.py`.
+
+### BB-1498: "Watch live" on a woken task showed the last task of the chat
+
+- Symptom: While a woken task ran, "Watch live" showed the chat's last message, with "Hachi is resting".
+- Root cause: With a gateway, `openRun` in `frontend/src/lib/store/store.ts` ignored which task was chosen, and the run screen kept the last task that was sent from the page.
+  A woken task goes on in a turn that no message asked for, and nothing followed its conversation.
+- Fix: `watchDurableRun` in `frontend/src/features/run/data.ts` puts the chosen run on the screen and follows its conversation, which it opens if another one is open.
+  The events of a turn without a message then belong to that run.
+  It also asks the gateway for the run, because one that has ended since the list was loaded sends no more events.
+- Avoid: Don't ignore an id that a caller passes: show what it names, or say that you can't.
+- Locked by: `frontend/src/features/run/watchTask.test.tsx`, and `test_a_woken_task_can_be_watched` in `tests/e2e/web_ui/test_background_work.py`.
+
+### BB-1499: "Run now" said that a routine was running although it wasn't
+
+- Symptom: After "Run now", the page closed the routine and said "Running now", also when the gateway had refused or was away.
+- Root cause: `runRoutineNowLive` showed the result before it asked the gateway, and dropped the answer.
+  A test from BB-36 even required that.
+- Fix: `runRoutineNowLive` in `frontend/src/lib/data/domains/work.ts` asks first, and shows the reason when the gateway doesn't start the routine.
+- Avoid: Say that something is running only after the gateway has said so.
+- Locked by: "keeps the panel open and says why" in `frontend/src/lib/data/domains/work.test.ts`.
+
+### BB-1500: The routine in the setup wizard was never set up
+
+- Symptom: The last step of setup offered to set up a morning briefing, and nothing came of it.
+- Root cause: `applySetup` has no use for the switch, and the gateway has no route that creates a routine.
+- Fix: `draftFirstRoutine` puts the request in the message box, and you send it.
+  Hachi then creates the routine as it does for any other request.
+- Avoid: Don't show a switch before something acts on it.
+- Locked by: "the first routine" in `frontend/src/components/overlays/SetupWizard.test.tsx`.
+
+### BB-1501: A skill that you removed came back
+
+- Symptom: "Remove" on a skill that wasn't used for 90 days said "Removed", and the skill was there again after a reload.
+- Root cause: `removeSkill` only changes the page, and the gateway has no route that removes a skill.
+- Fix: With a gateway, `SkillCard` says that the skill wasn't used, and offers no removal.
+- Avoid: Offer an action only where the gateway can do it.
+- Locked by: `frontend/src/features/skills/components/SkillCard.test.tsx`.
+
+### BB-1502: On Windows, the desktop app didn't find a token in `.env`
+
+- Symptom: With `HACHI_GATEWAY_API_TOKEN` in Hachi's `.env` file, the desktop app asked for the token on Windows.
+- Root cause: `find_token` in `desktop/src/app.rs` looked in `AppData\Roaming`, and Hachi keeps its settings in `AppData\Local`.
+- Fix: On Windows, `find_token` looks in the local folder.
+- Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
+- Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
+
+### BB-1504: Text inside a table was missing from a Google document
+
+- Symptom: `google_read_doc` returned a document without its tables, and didn't say so.
+- Root cause: `read_doc` read only elements of the kind `paragraph`, and a table is an element of its own.
+- Fix: `_document_text` also reads tables and the table of contents, in reading order.
+- Avoid: When you read a format with several kinds of element, handle each kind or say what was left out.
+- Locked by: `tests/unit/integrations/google/test_docs_read_tables.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

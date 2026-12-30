@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import urlsplit
 
 from hachi.core.config import get_hachi_paths
 
@@ -65,6 +66,8 @@ class ModelServer(ThreadingHTTPServer):
         self.raw: Raw | None = None
         # Returns the same for one request, or None to answer it as usual.
         self.scripted: Callable[[dict[str, Any]], Raw | None] = lambda request: None
+        # What it answers to a GET, by path. Then there is nothing at any other path.
+        self.pages: dict[str, Any] = {}
         self.title = "A short text"
         self.facts = NODES
         # The tool calls it makes, one in each of its next replies to a chat.
@@ -172,6 +175,9 @@ class ModelHandler(BaseHTTPRequestHandler):
         )
         if self.server.raw:
             self._send_raw(*self.server.raw)
+        elif self.server.pages:
+            page = self.server.pages.get(urlsplit(self.path).path)
+            self._send(404 if page is None else 200, json.dumps(page))
         else:
             self._send(200, json.dumps({"data": []}))
 

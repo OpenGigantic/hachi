@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from hachi.core.config import get_hachi_paths
+from hachi.core.config import get_hachi_paths, how_to_add
 from hachi.core.memory._embeddings import MINILM_NAME, MiniLMEmbedder
 from hachi.core.memory._file_providers import FTS5MemoryProvider, SqliteMemoryProvider
 from hachi.core.memory._in_memory_provider import InMemoryProvider
@@ -29,10 +29,6 @@ if TYPE_CHECKING:
     from hachi.core.memory._provider import MemoryProvider
 
 logger = logging.getLogger(__name__)
-
-
-# How to get semantic memory when its packages aren't installed (ADR-0009).
-SEMANTIC_MEMORY_INSTALL = "pip install 'hachi-og[memory]'"
 
 
 def _requested_backend(memory_settings: MemorySettings) -> str:
@@ -69,7 +65,7 @@ def _fallback_note(requested: str) -> str:
             "this Python's sqlite3 module can't load extensions, which sqlite-vec needs;"
             " a Python installed by uv can"
         )
-    return f"for semantic memory run: {SEMANTIC_MEMORY_INSTALL}"
+    return how_to_add("memory", "for semantic memory run: {command}")
 
 
 def describe_backend(memory_settings: MemorySettings) -> str:

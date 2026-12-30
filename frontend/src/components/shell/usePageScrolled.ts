@@ -22,7 +22,11 @@ export function usePageScrolled(pageId: string, path: string): boolean {
       if (!(el instanceof HTMLElement) || !el.closest(`#${pageId}`)) return;
       // Only a container that scrolls up and down slides content under the bar.
       if (el.scrollHeight <= el.clientHeight) return;
-      setScrolled({ path: pathRef.current, isScrolled: el.scrollTop > 0 });
+      const next = { path: pathRef.current, isScrolled: el.scrollTop > 0 };
+      // The same object means no render. The chat scrolls many times a second as it follows a reply.
+      setScrolled((now) =>
+        now.path === next.path && now.isScrolled === next.isScrolled ? now : next,
+      );
     }
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => document.removeEventListener('scroll', onScroll, { capture: true });

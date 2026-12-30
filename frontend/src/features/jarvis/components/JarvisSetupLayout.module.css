@@ -1,0 +1,135 @@
+/* The rows keep their places in every state; only the body scrolls. The height leaves
+   room for the border inside the dialog's 88vh cap. */
+.layout {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: min(35rem, calc(88vh - var(--space-1)));
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-5);
+}
+
+.title {
+  margin: 0;
+  font: var(--text-heading);
+  text-wrap: pretty;
+}
+
+.steps {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0 var(--space-5) var(--space-3);
+  border-bottom: var(--border);
+  list-style: none;
+}
+
+.steps li {
+  flex: 1 1 auto;
+}
+
+.step {
+  width: 100%;
+  min-height: var(--space-6);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font: var(--text-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.step:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.step[aria-current="step"] {
+  background: var(--hachi-trust-tint);
+  color: var(--hachi-trust);
+  font-weight: var(--weight-medium);
+}
+
+.step:hover:not(:disabled, [aria-current="step"]) {
+  background: var(--hachi-cream);
+  color: var(--text-default);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+}
+
+.body:focus-visible {
+  outline-offset: calc(var(--space-1) * -1);
+}
+
+.body > * {
+  flex-shrink: 0;
+}
+
+.body > p {
+  margin: 0;
+  font: var(--weight-regular) 0.875rem / 1.375rem var(--font-body);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  padding: var(--space-3) var(--space-5);
+  border-top: var(--border);
+}
+
+@media (height < 30rem) {
+  .body {
+    padding-block: var(--space-3);
+  }
+}
+
+@media (width < 48rem), (pointer: coarse) {
+  .step,
+  .footer > button {
+    min-height: calc(var(--space-7) - var(--space-1));
+  }
+}
+
+@media (width < 30rem) {
+  .header {
+    padding-left: var(--space-4);
+  }
+
+  .title {
+    font-size: 1.25rem;
+    line-height: 1.625rem;
+  }
+
+  .steps,
+  .body,
+  .footer {
+    padding-inline: var(--space-4);
+  }
+
+  .step {
+    padding-inline: var(--space-1);
+  }
+
+  .footer {
+    flex-direction: column;
+  }
+}

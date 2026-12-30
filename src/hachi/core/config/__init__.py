@@ -28,7 +28,11 @@ if TYPE_CHECKING:
         load_usable_config,
         write_first_permissions,
     )
-    from hachi.core.config._installation import ONLY_THE_USER_INSTALLS, install_command
+    from hachi.core.config._installation import (
+        ONLY_THE_USER_INSTALLS,
+        how_to_add,
+        install_command,
+    )
     from hachi.core.config._loader import (
         load_effective_config,
         read_env,
@@ -125,6 +129,7 @@ _EXPORTS = {
     "load_usable_config": "_first_start",
     "write_first_permissions": "_first_start",
     "ONLY_THE_USER_INSTALLS": "_installation",
+    "how_to_add": "_installation",
     "install_command": "_installation",
     "load_effective_config": "_loader",
     "read_env": "_loader",
@@ -240,6 +245,7 @@ __all__ = [
     "find_unknown_keys",
     "forget_provider_api_key",
     "get_hachi_paths",
+    "how_to_add",
     "install_command",
     "is_own_server",
     "is_same_address",

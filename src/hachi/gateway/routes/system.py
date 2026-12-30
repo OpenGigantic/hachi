@@ -74,7 +74,8 @@ def _add_status_routes(
         if frontend_dist is not None:
             _index = Path(frontend_dist) / "index.html"
             if _index.is_file():
-                return FileResponse(str(_index))
+                # A kept page would ask for scripts that an update removed (BB-1482).
+                return FileResponse(str(_index), headers={"Cache-Control": "no-cache"})
         return _service_descriptor()
 
     @system.get("/health", response_model=HealthResponse)

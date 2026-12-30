@@ -1,0 +1,101 @@
+name: Desktop installers
+
+# Builds the desktop app for Windows and Linux, installs it, and starts it.
+# `desktop/README.md` says how to build it for macOS.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feat/desktop-**"
+      - "release/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu that has WebKitGTK 4.1, so that the app also runs on older systems.
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install what Tauri needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev \
+            patchelf file xvfb openbox wmctrl imagemagick
+
+      - name: Lint
+        working-directory: desktop
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        working-directory: desktop
+        run: cargo test --locked --lib
+
+      - name: Build the runtime
+        run: uv run desktop/scripts/bundle_runtime.py build
+
+      - name: Build the installers
+        working-directory: desktop
+        run: npx -y @tauri-apps/cli@2.13.1 build --config tauri.bundle.conf.json
+
+      - name: Install and start it on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem desktop/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup -ArgumentList '/S' -Wait
+          & "$env:LOCALAPPDATA\Hachi\python\python.exe" -I -X utf8 -m hachi --version
+          uv run desktop/scripts/check_installed_app.py "$env:LOCALAPPDATA\Hachi\hachi-desktop.exe" windows.png
+
+      - name: Install and start it on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./desktop/target/release/bundle/deb/*.deb
+          xvfb-run --server-args="-screen 0 1400x900x24" \
+            sh -c 'openbox & uv run desktop/scripts/check_installed_app.py /usr/bin/hachi-desktop linux.png'
+
+      - name: Start the AppImage
+        if: runner.os == 'Linux'
+        env:
+          # The machine has no FUSE, which mounts an AppImage.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x desktop/target/release/bundle/appimage/*.AppImage
+          xvfb-run --server-args="-screen 0 1400x900x24" \
+            sh -c 'openbox & uv run desktop/scripts/check_installed_app.py \
+              desktop/target/release/bundle/appimage/*.AppImage appimage.png'
+
+      - name: Keep the installers and the picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hachi-desktop-${{ runner.os }}
+          path: |
+            desktop/target/release/bundle/nsis/*-setup.exe
+            desktop/target/release/bundle/deb/*.deb
+            desktop/target/release/bundle/appimage/*.AppImage
+            *.png

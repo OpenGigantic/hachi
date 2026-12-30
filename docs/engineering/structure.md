@@ -14,11 +14,12 @@ Tool configuration goes in `pyproject.toml` when the tool supports it.
 | `src/hachi/` | The Python package. |
 | `tests/` | The Python test suite. |
 | `frontend/` | The web UI (React and TypeScript). |
+| `desktop/` | The desktop app: a window around the web UI (Rust and Tauri, ADR-0013). |
 | `docs/` | Everything people read, except the files GitHub expects at the root. |
 | `scripts/` | Repo tooling: the preflight gate, the prose and docstring checks, and pull request checks. |
 | `openapi/` | The generated OpenAPI file, the contract between the gateway and the frontend. |
 | `spec/` | The normative `.og` spec and its conformance fixtures. |
-| `benchmarks/` | The `.og` token benchmark, the memory recall benchmark, and the cost baseline. |
+| `benchmarks/` | The `.og` token benchmark, the memory recall benchmark, the desktop app's memory benchmark, and the cost baseline. |
 | `qa/` | The pytest metrics plugin and the isolated runtime fixtures. |
 | `design-system/` | The design bundle that design tools read. |
 | `.claude/` | Claude Code hooks and role subagents. |

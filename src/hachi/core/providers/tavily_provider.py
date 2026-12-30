@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from hachi.core.config import read_env
+from hachi.core.config import how_to_add, read_env
 from hachi.core.llm import Capability
 from hachi.core.providers.search import ExtractResult, SearchResult
 from hachi.core.resilience import HealthRecorder, RetryPolicy, resilient_call
@@ -111,8 +111,9 @@ class TavilySearchProvider:
         """
         tavily_mod = _try_import_tavily()
         if tavily_mod is None:
+            steps = how_to_add("search", "Run `{command}` and restart Hachi")
             raise RuntimeError(
-                "Search is not available: install 'hachi-og[search]' to enable Tavily search."
+                f"Search is not available: 'hachi-og[search]' isn't installed. {steps}."
             )
 
         api_key = _resolve_api_key(self._secret_store)

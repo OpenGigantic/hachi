@@ -29,7 +29,7 @@ frontend/src/
 - `components/ui` holds primitives with no knowledge of Hachi's domain.
 - A file has at most 600 lines, and a component file should stay under 250.
 
-Today the features live in route files (`frontend/src/routes/integrations.tsx` has 2,188 lines) and in `frontend/src/components`.
+Today the features live in route files (`frontend/src/routes/work.tsx` has over 2,000 lines) and in `frontend/src/components`.
 The frontend cleanup issues under #238 move them into feature folders one feature at a time.
 
 ## Components

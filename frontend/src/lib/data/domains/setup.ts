@@ -204,6 +204,7 @@ async function _loadSetupImpl(): Promise<void> {
       setup: {
         ...currentSetup,
         keyAlreadySet,
+        isNeeded: raw.needs_setup,
         savedProvider: saved && {
           kind: saved.kind,
           model: saved.model,

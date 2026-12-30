@@ -49,10 +49,11 @@ interface ContinuousVoiceProps {
 
 // RMS below this (0–255 Uint8 analyser scale) counts as silence.
 const SILENCE_THRESHOLD = 12;
-// Consecutive silent frames before an utterance is considered finished (~625ms at 60fps).
-// Reduced from 40 → 25 (FIX P3: cut ~250ms tail on VAD hangover).
+// Silence before an utterance is considered finished: 25 frames at 60 Hz (BB-1468).
 // Exported so the VAD regression test can assert the value without rendering the component.
-export const SILENCE_HANGOVER_FRAMES = 25;
+export const SILENCE_HANGOVER_MS = 410;
+// A hidden page gets no frames, so a longer gap between two says nothing about the sound.
+const MAX_FRAME_GAP_MS = 100;
 // Hard cap on a single utterance so a silent mic can never trap the loop.
 const MAX_UTTERANCE_MS = 15_000;
 
@@ -85,7 +86,8 @@ export default function ContinuousVoice({
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
-  const silenceCountRef = useRef(0);
+  const silenceMsRef = useRef(0);
+  const lastFrameRef = useRef(0);
   const heardSpeechRef = useRef(false);
   const rafRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -227,7 +229,7 @@ export default function ContinuousVoice({
     }
   }, [handleText]);
 
-  const pollSilence = useCallback(() => {
+  const pollSilence = useCallback((now: number) => {
     if (!analyserRef.current || phaseRef.current !== 'listening') return;
     const data = new Uint8Array(analyserRef.current.frequencyBinCount);
     analyserRef.current.getByteTimeDomainData(data);
@@ -237,10 +239,12 @@ export default function ContinuousVoice({
       sum += d * d;
     }
     const rms = Math.sqrt(sum / data.length);
+    const sinceLastFrame = Math.min(now - lastFrameRef.current, MAX_FRAME_GAP_MS);
+    lastFrameRef.current = now;
     if (rms < SILENCE_THRESHOLD) {
-      silenceCountRef.current++;
+      silenceMsRef.current += sinceLastFrame;
     } else {
-      silenceCountRef.current = 0;
+      silenceMsRef.current = 0;
       if (!heardSpeechRef.current) {
         // First speech detected: arm the max-utterance timer now
         // (not before, so leading silence never counts toward the timeout and
@@ -256,7 +260,7 @@ export default function ContinuousVoice({
         }
       }
     }
-    if (silenceCountRef.current >= SILENCE_HANGOVER_FRAMES && heardSpeechRef.current) {
+    if (silenceMsRef.current >= SILENCE_HANGOVER_MS && heardSpeechRef.current) {
       if (maxUtteranceTimerRef.current !== null) {
         clearTimeout(maxUtteranceTimerRef.current);
         maxUtteranceTimerRef.current = null;
@@ -274,7 +278,7 @@ export default function ContinuousVoice({
     const acquisition = Symbol();
     acquisitionRef.current = acquisition;
     chunksRef.current = [];
-    silenceCountRef.current = 0;
+    silenceMsRef.current = 0;
     heardSpeechRef.current = false;
 
     // FIX P2: Reuse the existing MediaStream + AudioContext across utterances.
@@ -327,6 +331,7 @@ export default function ContinuousVoice({
     };
     recorder.start(200);
 
+    phaseRef.current = 'listening'; // The first frame can come before React renders the phase.
     setPhase('listening');
     setErrorText(null);
     setStatusText('Listening…');
