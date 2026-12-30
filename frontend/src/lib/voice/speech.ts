@@ -177,13 +177,22 @@ export interface RecordController {
   done: Promise<string>;
 }
 
+/** Return whether this browser can record sound with MediaRecorder. */
+export function canRecordSound(): boolean {
+  return typeof MediaRecorder !== 'undefined';
+}
+
 /**
  * Capture a single audio clip via MediaRecorder and transcribe it through the
  * gateway. Caller controls clip length via `stop()`.
  *
- * @throws if microphone access is denied (getUserMedia rejects).
+ * @throws if the browser cannot record sound, or microphone access is denied
+ * (getUserMedia rejects).
  */
 export async function recordAndTranscribe(): Promise<RecordController> {
+  if (!canRecordSound()) {
+    throw new DOMException("This browser can't record sound", 'NotSupportedError');
+  }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const mimeType = pickAudioMime();
   const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);

@@ -51,6 +51,18 @@ Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async 
   throw new DOMException('denied', 'NotAllowedError');
 } } });
 """
+# WebKit on Linux has no MediaRecorder. Count whether a microphone is asked for.
+NO_RECORDER = """
+delete window.MediaRecorder;
+if (typeof MediaRecorder !== 'undefined') {
+  Object.defineProperty(window, 'MediaRecorder', { value: undefined });
+}
+window.askedForMicrophone = 0;
+Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => {
+  window.askedForMicrophone += 1;
+  throw new DOMException('denied', 'NotAllowedError');
+} } });
+"""
 # The gateway transcribes only where the browser has no speech recognition of its own.
 NO_RECOGNITION = """
 for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) {
@@ -129,6 +141,12 @@ def expect_to_play(page: Page, name: str) -> None:
 def pick_voice(page: Page, name: str) -> None:
     button(page, "Talk to Hachi").click()
     page.get_by_role("menuitem", name=re.compile(name)).click()
+
+
+def skip_without_recorder(page: Page) -> None:
+    """Skip when the engine has no MediaRecorder, as WebKit on Linux does not."""
+    if not page.evaluate("typeof MediaRecorder !== 'undefined'"):
+        pytest.skip("this engine has no MediaRecorder")
 
 
 def hold(control: Locator, page: Page, milliseconds: int = 700) -> None:
@@ -217,6 +235,7 @@ def test_a_key_in_place_of_its_variable_is_refused(page: Page, web_ui: ServedWeb
 def test_what_you_say_while_you_hold_the_button_is_sent(
     page: Page, web_ui: ServedWebUi, speech: SpeechServer
 ) -> None:
+    skip_without_recorder(page)
     page.add_init_script(TONE + NO_RECOGNITION)
     start_chat(page, web_ui)
     web_ui.answers[:] = [Answer("Oat milk.")]
@@ -237,6 +256,7 @@ def test_what_you_say_while_you_hold_the_button_is_sent(
 def test_dictation_ends_up_in_the_message_and_waits_there(
     page: Page, web_ui: ServedWebUi, speech: SpeechServer
 ) -> None:
+    skip_without_recorder(page)
     page.add_init_script(TONE + NO_RECOGNITION)
     start_chat(page, web_ui)
     message_box(page).fill("Tell me:")
@@ -294,10 +314,40 @@ def test_a_microphone_that_is_not_allowed_says_so(page: Page, web_ui: ServedWebU
     expect(button(page, "Talk to Hachi")).to_be_visible()
 
 
+def test_a_browser_that_cannot_record_says_so_before_asking(
+    page: Page, web_ui: ServedWebUi
+) -> None:
+    """BB-1519: voice input says the browser can't record instead of blaming the microphone."""
+    page.add_init_script(NO_RECORDER + NO_RECOGNITION)
+    start_chat(page, web_ui)
+
+    pick_voice(page, "Dictate")
+    expect_toast(page, "This browser can't record sound")
+    expect(page.get_by_text("Microphone access denied")).to_have_count(0)
+    assert page.evaluate("window.askedForMicrophone") == 0
+
+    pick_voice(page, "Push to talk")
+    control = button(page, "Hold to talk")
+    control.hover()
+    page.mouse.down()
+    expect(page.get_by_role("button", name="Release to send")).to_have_count(0)
+    page.mouse.up()
+    assert page.evaluate("window.askedForMicrophone") == 0
+    button(page, "Leave voice").click()
+
+    pick_voice(page, "Continuous")
+    talk = page.get_by_role("dialog", name="Continuous voice")
+    expect(talk.get_by_text("This browser can't record sound")).to_be_visible()
+    assert page.evaluate("window.askedForMicrophone") == 0
+    button(talk, "End voice").click()
+    expect(talk).to_have_count(0)
+
+
 def test_a_hands_free_conversation_hears_answers_and_ends(
     page: Page, web_ui: ServedWebUi, speech: SpeechServer
 ) -> None:
     """BB-1485: in WebKit it never sent what it heard."""
+    skip_without_recorder(page)
     page.add_init_script(TONE + NO_RECOGNITION)
     start_chat(page, web_ui)
     end = threading.Event()

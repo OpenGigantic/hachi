@@ -134,6 +134,18 @@ describe('Continuous voice while the microphone resumes', () => {
     }
   });
 
+  it('says the browser cannot record sound when it has no MediaRecorder', async () => {
+    const devices = audioDevices();
+    try {
+      vi.stubGlobal('MediaRecorder', undefined);
+      render(voice(true));
+      expect(await screen.findByText("This browser can't record sound")).toBeTruthy();
+      expect(devices.getUserMedia).not.toHaveBeenCalled();
+    } finally {
+      devices.restore();
+    }
+  });
+
   it('does not start recording while muted, and starts after unmuting', async () => {
     const devices = audioDevices();
     try {
