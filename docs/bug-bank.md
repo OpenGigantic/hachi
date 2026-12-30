@@ -11880,6 +11880,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A short or empty page isn't the last page.
   Only an empty cursor is.
 - Locked by: `tests/unit/integrations/slack/test_slack_channels.py`.
+### BB-1506: Long Notion pages lost their end, and Hachi reported success
+
+- Symptom: A page with more than 100 blocks was cut, a heading, list item, or quote was cut after about 2,000 characters, and a page in a database failed unless its title column was called "Name".
+- Root cause: The code cut the content down to what one request can hold.
+  It also took the name of the title column for granted.
+- Fix: Content goes out in batches, and the title goes out under the property ID `title`.
+- Avoid: When an API limits the size of a request, send more requests.
+  Never cut what the user wrote without saying so.
+- Locked by: `tests/unit/integrations/notion/test_notion_writes.py`.
 ### BB-1504: Text inside a table was missing from a Google document
 
 - Symptom: `google_read_doc` returned a document without its tables, and didn't say so.
