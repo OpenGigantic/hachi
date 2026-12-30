@@ -101,7 +101,9 @@ async def session_event_stream(
 
     While there is nothing new, the stream waits for up to ``poll_interval``. The session's
     bell wakes it when an event is recorded, and then it pauses for a moment after each look
-    at the log, so that quick text arrives in batches. Each batch is one chunk.
+    at the log, so that quick text arrives in batches. Each batch is one chunk. When a turn
+    goes quiet after a batch, one comment follows, because WebKit on Linux can hold back the
+    last chunk until another one arrives, and an approval request is often the last (BB-1513).
 
     With a *view*, each poll finds the session anew, because a client opens the stream of a
     saved conversation before the message that resumes it, under another id.
@@ -109,6 +111,7 @@ async def session_event_stream(
     source = _Source(control_plane, session_id, view)
     turns = control_plane.running_turns
     cursor, idle, was_woken = window.after, 0, False
+    is_batch_last = False
     live_id: str | None = session_id
     yield ": connected\n\n"
     await asyncio.sleep(_BUSY_PAUSE_SECONDS)
@@ -133,11 +136,16 @@ async def session_event_stream(
             if events:
                 cursor, idle = events[-1]["sequence"], 0
                 yield "".join(map(_format, events))
+                is_batch_last = True
             if events or was_woken:
                 was_woken = False
                 await asyncio.sleep(_BUSY_PAUSE_SECONDS)
                 continue
             if is_running:
+                if is_batch_last:
+                    is_batch_last = False
+                    yield ": keepalive\n\n"
+                    await asyncio.sleep(_BUSY_PAUSE_SECONDS)
                 was_woken = await _wait(bell, window.poll_interval)
                 continue
             is_idle = not _waits_for_approval(live_id)

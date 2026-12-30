@@ -11946,6 +11946,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Set the background of every button class at rest, even when hover changes only the color.
 - Locked by: `frontend/tests/interactive-css.test.ts`.
 
+### BB-1513: On Linux, an approval request didn't appear in the web chat
+
+- Symptom: In WebKit on Linux, the chat showed that Hachi was working, but not the request that it waited for.
+- Root cause: That engine can hold back the last chunk of a `fetch` until another one arrives, even when the chunks come 33 ms apart, which was the fix of BB-1480.
+  While a turn ran, `session_event_stream` sent nothing after the last event, and a turn that waits for an approval has no next event.
+- Fix: When a turn goes quiet after a batch of events, one keepalive comment follows.
+- Avoid: Don't let an event be the last thing on a quiet stream.
+- Locked by: `test_a_comment_follows_the_last_events_of_a_turn_that_goes_quiet` in `tests/unit/gateway/test_session_stream.py`, and `tests/e2e/web_ui/test_approvals.py` in WebKit on Linux.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
