@@ -145,6 +145,20 @@ def test_graph_recall_filters_stopwords_and_skips_unrelated_queries(tmp_path: Pa
     assert "PostgreSQL 16" in matched
 
 
+def test_graph_recall_matches_words_in_any_script(tmp_path: Path) -> None:
+    """A non-Latin query still matches a graph node, as it did before token filtering."""
+    memory_dir = tmp_path / "memory"
+    _write_og(
+        memory_dir / "core_memory.og",
+        "::node[home-city]\n::role fact\n::keywords पुणे\n"
+        "::dense\nपुणे में रहता है।\n",
+    )
+
+    matched = build_graph_recall_section("मुझे पुणे में रहने की जगह बताओ", memory_dir)
+
+    assert "पुणे" in matched
+
+
 def test_storage_maintenance_runs_memory_gardener(tmp_path: Path) -> None:
     """run_storage_maintenance invokes MemoryGardener and writes pending_diffs.json."""
     paths = HachiPaths(

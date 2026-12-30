@@ -21,8 +21,8 @@ the maximum ``st_mtime_ns`` across all ``*.og`` files under ``memory_dir``.
 from __future__ import annotations
 
 import logging
-import re
 import threading
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -131,7 +131,6 @@ def _dedup_graph_pack(graph_pack: str, existing_block: str) -> str:
 # ---------------------------------------------------------------------------
 
 _GRAPH_TOKEN_BUDGET = 400  # ≈1600 chars injected per turn
-_WORD_RE = re.compile(r"[a-z0-9_]+")
 _STOPWORDS: frozenset[str] = frozenset(
     {
         "about",
@@ -197,19 +196,34 @@ _STOPWORDS: frozenset[str] = frozenset(
 )
 
 
+def _tokens(text: str) -> list[str]:
+    """Return casefolded word tokens from *text*, keeping combining marks in their word."""
+    normalized = unicodedata.normalize("NFC", text).casefold()
+    tokens: list[str] = []
+    current: list[str] = []
+    for char in normalized:
+        category = unicodedata.category(char)
+        if category[0] in {"L", "M", "N"} or char == "_":
+            current.append(char)
+        elif current:
+            tokens.append("".join(current))
+            current = []
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
 def _meaningful_tokens(text: str) -> set[str]:
-    """Return lowercase alphanumeric tokens >= 3 chars with English stopwords removed."""
-    return {
-        tok for tok in _WORD_RE.findall(text.lower()) if len(tok) >= 3 and tok not in _STOPWORDS
-    }
+    """Return word tokens of 3 or more characters, with English stopwords removed."""
+    return {tok for tok in _tokens(text) if len(tok) >= 3 and tok not in _STOPWORDS}
 
 
 def _node_tokens(name: str, node: GraphNode) -> set[str]:
-    """Extract searchable lowercase tokens from a GraphNode's name, dense text, and keywords."""
+    """Extract searchable tokens from a GraphNode's name, dense text, and keywords."""
     parts = [name, node.dense, *node.keywords]
     tokens: set[str] = set()
     for part in parts:
-        tokens.update(_WORD_RE.findall(part.lower()))
+        tokens.update(_tokens(part))
     return tokens
 
 
