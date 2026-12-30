@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from hachi.core.memory._incremental import (
     DiskFile,
     FileStamp,
+    RefreshBatch,
     apply_refresh,
     ensure_mem_files_table,
     load_stored_stamps,
@@ -217,14 +218,16 @@ class MemoryIndex:
                 failed.add(disk.rel_path)
                 continue
             self._report(og_file, problem)
-            has_expiry = any(bool(written.get("valid_until")) for written in edges.values())
+            needs_recheck = bool(problem) or any(
+                bool(written.get("valid_until")) for written in edges.values()
+            )
             stamps.append(
                 FileStamp(
                     rel_path=disk.rel_path,
                     file_key=disk.file_key,
                     mtime_ns=disk.mtime_ns,
                     size=disk.size,
-                    has_expiry=has_expiry,
+                    has_expiry=needs_recheck,
                 )
             )
             for node in parsed.nodes:
@@ -264,10 +267,15 @@ class MemoryIndex:
             stored = load_stored_stamps(conn)
             count_row = conn.execute("SELECT COUNT(*) FROM mem_nodes").fetchone()
             existing_count = int(count_row[0]) if count_row else 0
+            # BB-577: an older 0.4.0 write populates mem_fts.text and leaves pieces NULL.
+            legacy_row = conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM mem_fts WHERE pieces IS NULL)"
+            ).fetchone()
+            needs_full = force or bool(legacy_row and legacy_row[0])
             plan = plan_refresh(
                 disk_files,
                 stored,
-                force=force,
+                force=needs_full,
                 existing_node_count=existing_count,
             )
             if not plan.has_changes:
@@ -286,16 +294,14 @@ class MemoryIndex:
                 plan.dirty, parse_og_text
             )
 
-        refreshed_at = datetime.now(UTC).isoformat()
+        batch = RefreshBatch(
+            parsed_nodes=parsed_nodes,
+            updated_stamps=updated_stamps,
+            failed_rel_paths=failed_paths,
+            refreshed_at=datetime.now(UTC).isoformat(),
+        )
         with self._conn() as conn:
-            total = apply_refresh(
-                conn,
-                plan=plan,
-                parsed_nodes=parsed_nodes,
-                updated_stamps=updated_stamps,
-                failed_rel_paths=failed_paths,
-                refreshed_at=refreshed_at,
-            )
+            total = apply_refresh(conn, plan=plan, batch=batch)
 
         logger.debug(
             "MemoryIndex: %d total nodes (%d dirty, %d removed, full=%s)",

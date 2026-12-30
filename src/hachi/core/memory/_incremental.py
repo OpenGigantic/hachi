@@ -61,6 +61,16 @@ class RefreshPlan:
         return self.full_rebuild or bool(self.removed) or bool(self.dirty)
 
 
+@dataclass(frozen=True, slots=True)
+class RefreshBatch:
+    """Parsed rows and stamps produced for a :class:`RefreshPlan`."""
+
+    parsed_nodes: list[dict[str, str | int]]
+    updated_stamps: list[FileStamp]
+    failed_rel_paths: set[str]
+    refreshed_at: str
+
+
 def ensure_mem_files_table(conn: sqlite3.Connection) -> None:
     """Create the ``mem_files`` tracking table if absent."""
     conn.executescript(_MEM_FILES_DDL)
@@ -150,10 +160,7 @@ def apply_refresh(
     conn: sqlite3.Connection,
     *,
     plan: RefreshPlan,
-    parsed_nodes: list[dict[str, str | int]],
-    updated_stamps: list[FileStamp],
-    failed_rel_paths: set[str],
-    refreshed_at: str,
+    batch: RefreshBatch,
 ) -> int:
     """Apply an incremental or full refresh inside an open transaction.
 
@@ -170,38 +177,38 @@ def apply_refresh(
             conn.execute("DELETE FROM mem_files WHERE rel_path = ?", (stamp.rel_path,))
         for disk in plan.dirty:
             _delete_file_rows(conn, disk.file_key)
-            if disk.rel_path in failed_rel_paths:
+            if disk.rel_path in batch.failed_rel_paths:
                 conn.execute("DELETE FROM mem_files WHERE rel_path = ?", (disk.rel_path,))
 
-    if parsed_nodes:
+    if batch.parsed_nodes:
         conn.executemany(
             "INSERT OR REPLACE INTO mem_nodes"
             " (node_id, file_stem, node_type, name, keywords, dense, updated_at,"
             " from_chat, always)"
             " VALUES (:node_id, :file_stem, :node_type,"
             " :name, :keywords, :dense, :updated_at, :from_chat, :always)",
-            parsed_nodes,
+            batch.parsed_nodes,
         )
         conn.executemany(
             "INSERT INTO mem_fts (node_id, pieces) VALUES (:node_id, :searchable)",
-            parsed_nodes,
+            batch.parsed_nodes,
         )
 
-    if updated_stamps:
+    if batch.updated_stamps:
         conn.executemany(
             "INSERT OR REPLACE INTO mem_files"
             " (rel_path, file_key, mtime_ns, size, has_expiry)"
             " VALUES (?, ?, ?, ?, ?)",
             [
                 (s.rel_path, s.file_key, s.mtime_ns, s.size, int(s.has_expiry))
-                for s in updated_stamps
+                for s in batch.updated_stamps
             ],
         )
 
     if plan.has_changes:
         conn.execute(
             "INSERT OR REPLACE INTO mem_meta (key, value) VALUES ('refreshed_at', ?)",
-            (refreshed_at,),
+            (batch.refreshed_at,),
         )
 
     row: Any = conn.execute("SELECT COUNT(*) FROM mem_nodes").fetchone()
