@@ -172,7 +172,7 @@ describe('deleting a fact', () => {
   });
 
   it('offers neither undo nor an edit for a fact with a hidden secret', async () => {
-    // Both would save the placeholder in place of the secret (BB-1503).
+    // Both would save the placeholder in place of the secret (BB-1512).
     facts = [{ ...PUNE, redacted: true }, DOG];
     const dialog = await openDeleteDialog();
     expect(screen.getAllByRole('button', { name: 'Edit fact', hidden: true })).toHaveLength(1);

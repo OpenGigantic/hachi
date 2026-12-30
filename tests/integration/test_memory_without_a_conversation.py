@@ -80,7 +80,7 @@ def test_recall_redacts_secrets_as_in_a_conversation() -> None:
 
 
 def test_the_list_redacts_secrets_and_says_so() -> None:
-    """BB-1503: the page showed a key that it redacted in a search."""
+    """BB-1512: the page showed a key that it redacted in a search."""
     with run_gateway() as gateway:
         add(gateway, TEA)
         add(gateway, f"The key is {KEY}.", "core_memory")

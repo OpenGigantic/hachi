@@ -145,7 +145,7 @@ class TestSaveToken:
 
 @pytest.mark.usefixtures("isolated_hachi_home")
 class TestTokenSharedWithIntegrations:
-    """BB-1504: the web UI and the channel saved the token under different names."""
+    """BB-1513: the web UI and the channel saved the token under different names."""
 
     @pytest.fixture(autouse=True)
     def _own_store(self, monkeypatch: pytest.MonkeyPatch) -> None:

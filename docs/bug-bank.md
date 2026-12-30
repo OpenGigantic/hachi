@@ -11864,23 +11864,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
 - Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
 
-### BB-1503: The page of stored facts showed secrets
-
-- Symptom: A key in a fact, or in a write that the memory guard refused, was readable on the Memory page and in `GET /memory`, although a search hid it.
-- Root cause: `list_memory` in `src/hachi/gateway/memory_listing.py` passed the stored text on, and only the searches redacted it.
-- Fix: `list_memory` hides secrets as `GET /memory/recall` does, and marks such a fact as `redacted`.
-  The page then offers no edit and no undo, because both save the shown text and would lose the secret.
-- Avoid: Redact stored text in every answer that has it, and never save a redacted text over the original.
-- Locked by: `test_the_list_redacts_secrets_and_says_so` in `tests/integration/test_memory_without_a_conversation.py`, and "offers neither undo nor an edit" in `frontend/src/features/memory/Memory.test.tsx`.
-
-### BB-1504: The Telegram channel didn't find the token from the web UI
-
-- Symptom: With a bot token saved in Integrations, `hachi channel telegram` said "No bot token".
-- Root cause: The web UI saves the token as `apikey.telegram.telegram_bot_token`, and `resolve_token` read only `telegram_bot_token` (as in BB-1479).
-- Fix: `find_apikey_credential` in `src/hachi/integrations/oauth_flow/_apikey.py` knows both names, and the channel and "Test connection" use it.
-  The setup also replaces the web UI's copy, so an old token can't win over a new one.
-- Avoid: Read a connector's credential only through `find_apikey_credential`.
-- Locked by: `TestTokenSharedWithIntegrations` in `tests/test_telegram_setup.py`.
 ### BB-1503: The calendar's day was a day in UTC
 
 - Symptom: `google_get_events_for_date` and `google_plan_my_day` left out events in the first or last hours of the user's day, and listed some of the day before or after.
@@ -11953,6 +11936,24 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
+
+### BB-1512: The page of stored facts showed secrets
+
+- Symptom: A key in a fact, or in a write that the memory guard refused, was readable on the Memory page and in `GET /memory`, although a search hid it.
+- Root cause: `list_memory` in `src/hachi/gateway/memory_listing.py` passed the stored text on, and only the searches redacted it.
+- Fix: `list_memory` hides secrets as `GET /memory/recall` does, and marks such a fact as `redacted`.
+  The page then offers no edit and no undo, because both save the shown text and would lose the secret.
+- Avoid: Redact stored text in every answer that has it, and never save a redacted text over the original.
+- Locked by: `test_the_list_redacts_secrets_and_says_so` in `tests/integration/test_memory_without_a_conversation.py`, and "offers neither undo nor an edit" in `frontend/src/features/memory/Memory.test.tsx`.
+
+### BB-1513: The Telegram channel didn't find the token from the web UI
+
+- Symptom: With a bot token saved in Integrations, `hachi channel telegram` said "No bot token".
+- Root cause: The web UI saves the token as `apikey.telegram.telegram_bot_token`, and `resolve_token` read only `telegram_bot_token` (as in BB-1479).
+- Fix: `find_apikey_credential` in `src/hachi/integrations/oauth_flow/_apikey.py` knows both names, and the channel and "Test connection" use it.
+  The setup also replaces the web UI's copy, so an old token can't win over a new one.
+- Avoid: Read a connector's credential only through `find_apikey_credential`.
+- Locked by: `TestTokenSharedWithIntegrations` in `tests/test_telegram_setup.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
