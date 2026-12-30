@@ -37,6 +37,30 @@ _QUEUE_DEPTH_LIMIT = 1000
 _registered_queue_ids: set[int] = set()
 
 
+_STATUS_KINDS: dict[int, str] = {
+    401: "auth",
+    403: "auth",
+    429: "rate_limit",
+    529: "overloaded",
+}
+
+_NAME_KINDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("timeout",), "timeout"),
+    (("ratelimit",), "rate_limit"),
+    (("connection", "network"), "connection"),
+    (("cancel",), "cancelled"),
+)
+
+
+def _classify_status_code(status: int) -> str:
+    """Map an HTTP status code to a bounded provider-error metric label."""
+    if status in _STATUS_KINDS:
+        return _STATUS_KINDS[status]
+    if status >= 500:
+        return "server_error"
+    return "client_error" if status >= 400 else "unknown"
+
+
 def classify_provider_error(exc: BaseException) -> str:
     """Classify an LLM provider exception into a bounded metric label.
 
@@ -48,26 +72,13 @@ def classify_provider_error(exc: BaseException) -> str:
     """
     status = getattr(exc, "status_code", None)
     if isinstance(status, int):
-        if status == 429:
-            return "rate_limit"
-        if status in (401, 403):
-            return "auth"
-        if status == 529:
-            return "overloaded"
-        if status >= 500:
-            return "server_error"
-        if status >= 400:
-            return "client_error"
-
-    name = type(exc).__name__.lower()
-    if "timeout" in name or isinstance(exc, TimeoutError):
+        return _classify_status_code(status)
+    if isinstance(exc, TimeoutError):
         return "timeout"
-    if "ratelimit" in name:
-        return "rate_limit"
-    if "connection" in name or "network" in name:
-        return "connection"
-    if "cancel" in name:
-        return "cancelled"
+    name = type(exc).__name__.lower()
+    for needles, label in _NAME_KINDS:
+        if any(needle in name for needle in needles):
+            return label
     return "unknown"
 
 
@@ -106,7 +117,7 @@ def observed_llm_call(model: str, *, provider: str = "") -> Iterator[None]:
 
 def stamp_llm_usage(
     model: str,
-    usage: Any,
+    usage: object,
     *,
     request_model: str = "",
 ) -> None:
@@ -150,7 +161,7 @@ def stamp_llm_usage(
 
 def record_usage_metrics(
     model: str,
-    usage: Any,
+    usage: object,
     *,
     provider: str = "",
     feature: str = "unattributed",
@@ -274,7 +285,7 @@ def observed_memory_recall(*, backend: str = "") -> Iterator[None]:
             metrics.record_memory_recall(latency_ms=(time.monotonic() - start) * 1000.0)
 
 
-def register_queue_depth_gauge(job_queue: Any, *, enabled: bool = True) -> None:
+def register_queue_depth_gauge(job_queue: object, *, enabled: bool = True) -> None:
     """Register the ``hachi.jobs.queue_depth`` observable gauge for *job_queue*.
 
     Uses duck-typing so ``core/obs`` never imports ``hachi.jobs``. Safe to call
