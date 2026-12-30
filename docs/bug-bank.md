@@ -11760,13 +11760,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: keep dead-letter job pruning separate from `cleanup_completed()`, keep `hachi.core.storage` free of imports from `hachi.core.runtime` so `og_engine` stays pure, never prune active `running` or `waiting` runs unless their expired session is forgotten through `forget_conversations_before`, never sweep orphan blobs when `files.db` cannot be read, always honor an orphan age grace so in-progress uploads are not deleted, honor zero retention days by disabling file and orphan sweeps, validate blob paths stay inside `blobs_dir` before unlinking, and run `PRAGMA wal_checkpoint(TRUNCATE)` after retention sweeps so WAL files stay bounded.
 - Locked by: `tests/test_sqlite_retention_and_vacuum.py` and `tests/unit/jobs/test_retention_sweep_steps.py`.
 
-### BB-1460: History navigation timed out while loading the home route
-
-- Symptom: The history link test sometimes failed before the past conversation appeared.
-- Root cause: The assertion used Testing Library's one-second default while the home route loads as a separate chunk.
-- Fix: Use the existing five-second home load timeout for every assertion that waits for the route to load a past conversation.
-- Avoid: Allow the home route to load in tests that open a conversation.
-- Locked by: `frontend/tests/navigation.test.tsx` and `frontend/src/features/memory/Memory.test.tsx`.
 ### BB-1496: The guard for the main branch also locked branches with a similar name
 
 - Symptom: Claude Code could not send `main-desktop` to GitHub, although only `main` and `master` are locked.
@@ -11878,6 +11871,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: `_document_text` also reads tables and the table of contents, in reading order.
 - Avoid: When you read a format with several kinds of element, handle each kind or say what was left out.
 - Locked by: `tests/unit/integrations/google/test_docs_read_tables.py`.
+
+### BB-1508: History navigation timed out while loading the home route
+
+- Symptom: The history link test sometimes failed before the past conversation appeared.
+- Root cause: The assertion used Testing Library's one-second default while the home route loads as a separate chunk.
+- Fix: Use the existing five-second home load timeout for every assertion that waits for the route to load a past conversation.
+- Avoid: Allow the home route to load in tests that open a conversation.
+- Locked by: `frontend/tests/navigation.test.tsx` and `frontend/src/features/memory/Memory.test.tsx`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
