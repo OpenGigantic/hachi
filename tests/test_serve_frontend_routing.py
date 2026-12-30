@@ -128,6 +128,52 @@ def test_unknown_api_prefix_does_not_get_html(client) -> None:
     assert not _is_spa(resp)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/approvals/nonexistent/action",
+        "/authoring/nonexistent",
+        "/channels/nonexistent",
+        "/files/nonexistent/content",
+        "/integrations/nonexistent/status",
+        "/interactions/nonexistent",
+        "/jarvis/nonexistent",
+        "/models/nonexistent",
+        "/og/nonexistent",
+        "/permissions/nonexistent",
+        "/runs/nonexistent/events",
+        "/runtime/nonexistent",
+        "/schedules/nonexistent",
+        "/skills/nonexistent",
+        "/spend/nonexistent",
+        "/subagents/nonexistent",
+        "/voice/nonexistent",
+    ],
+)
+def test_unknown_gateway_api_subpaths_return_404_not_spa(client, path: str) -> None:
+    """Missing endpoints under any gateway API prefix return 404 rather than index.html."""
+    resp = client.get(path)
+    assert resp.status_code == 404, f"{path} returned {resp.status_code}"
+    assert not _is_spa(resp), f"{path} fell back to index.html"
+
+
+def test_every_gateway_api_prefix_is_excluded_from_spa_fallback(client) -> None:
+    """Every multi-segment gateway API namespace is listed in _SPAStaticFiles._NON_SPA_PREFIXES."""
+    from fastapi.routing import APIRoute
+
+    from hachi.gateway.fastapi_app import _SPAStaticFiles
+
+    api_prefixes = {
+        f"{parts[0]}/"
+        for route in client.app.routes
+        if isinstance(route, APIRoute)
+        for parts in [route.path.strip("/").split("/")]
+        if len(parts) > 1 and parts[0]
+    }
+    missing = api_prefixes - set(_SPAStaticFiles._NON_SPA_PREFIXES)
+    assert not missing, f"API prefixes missing from _NON_SPA_PREFIXES: {sorted(missing)}"
+
+
 def test_service_descriptor_remains_reachable_at_status(client) -> None:
     """The descriptor moved off "/" but must stay reachable."""
     resp = client.get("/status")

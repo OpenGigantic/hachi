@@ -57,26 +57,30 @@ const _entries = new Map<string, CacheEntry>();
 
 // ---- Public API ----
 
+/** Loader accepted by {@link loadCached}; returning `false` suppresses cache stamping. */
+export type CacheLoader = (() => Promise<void>) | (() => Promise<boolean | undefined>);
+
 /**
  * Load a domain (via its loader) using stale-while-revalidate semantics.
  *
- * - **Fresh** (now − loadedAt < ttlMs, no `force`): no-op. The store already
+ * - **Fresh** (now - loadedAt < ttlMs, no `force`): no-op. The store already
  *   holds up-to-date data.
  * - **Stale or never loaded**: run the loader (concurrent calls for the same
- *   key share one in-flight Promise via `dedupe`). On success, stamp
- *   `loadedAt`. On rejection, do NOT stamp (next call will retry).
+ *   key share one in-flight Promise via `dedupe`). Stamp `loadedAt` only when
+ *   the loader succeeds: if the loader rejects or returns `false`, skip
+ *   stamping so the next call retries immediately.
  *
  * The store keeps showing whatever data it currently holds while the
  * refetch runs. This is the "stale-while-revalidate" part.
  *
  * @param key    Stable identifier for the domain (e.g. `"memory"`).
- * @param loader The `load<Domain>()` function to call. Must not throw
- *               (domain loaders already swallow errors internally).
+ * @param loader The `load<Domain>()` function to call. May return `false` to
+ *               signal a failed or degraded load without throwing.
  * @param opts   Optional TTL and force-refresh knobs.
  */
 export async function loadCached(
   key: string,
-  loader: () => Promise<void>,
+  loader: CacheLoader,
   opts?: LoadCachedOptions,
 ): Promise<void> {
   const ttlMs = opts?.ttlMs ?? DEFAULT_TTL_MS;
@@ -85,19 +89,20 @@ export async function loadCached(
   const entry = _entries.get(key);
   const now = _now();
 
-  // Already fresh and no explicit force → no-op.
+  // Already fresh and no explicit force -> no-op.
   if (!force && entry !== undefined && now - entry.loadedAt < entry.ttlMs) {
     return;
   }
 
-  // Stale, never loaded, or forced.  Run the loader (deduped).
+  // Stale, never loaded, or forced. Run the loader (deduped).
   await dedupe(`cache:${key}`, async () => {
-    await loader();
-    // Stamp fresh only on success.  Loaders swallow errors internally so
-    // they always resolve, but be defensive: the stamp runs unconditionally
-    // here because a resolved Promise means the loader completed without
-    // throwing (it may have degraded to fixtures, but that's its contract).
-    _entries.set(key, { loadedAt: _now(), ttlMs });
+    const result = await loader();
+    // Stamp fresh only when the loader succeeded. Non-throwing loaders that
+    // swallow errors can return `false` to suppress stamping so the next visit
+    // retries instead of staying stale for the full TTL (BB-1503).
+    if (result !== false) {
+      _entries.set(key, { loadedAt: _now(), ttlMs });
+    }
   });
 }
 
