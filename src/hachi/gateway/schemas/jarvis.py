@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 # The System Settings panes that the helper can open.
-JarvisSettingsPane = Literal["screen", "accessibility", "microphone"]
+JarvisSettingsPane = Literal["screen", "accessibility", "input_monitoring", "microphone"]
 
 
 class JarvisPermissionsStatus(BaseModel):
@@ -16,6 +16,7 @@ class JarvisPermissionsStatus(BaseModel):
     platform: str
     screen_recording: bool = False
     accessibility: bool = False
+    input_monitoring: bool = False
     microphone_available: bool = False
     all_required_granted: bool = False
 

@@ -129,7 +129,7 @@ function SidebarContents({
         }}
       >
         <Icon name="search" size={15} />
-        <span style={{ flex: 1, textAlign: 'left' }}>Search or jump…</span>
+        <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap' }}>Search or jump…</span>
         {!onNavClick && (
           <span
             style={{
@@ -138,6 +138,7 @@ function SidebarContents({
               border: '0.5px solid var(--hachi-line)',
               borderRadius: '5px',
               padding: '1px 5px',
+              whiteSpace: 'nowrap',
             }}
           >
             {isMac() ? '⌘K' : 'Ctrl K'}

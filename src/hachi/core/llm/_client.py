@@ -337,6 +337,15 @@ class AnthropicClient(BaseLLMClient):
         self.model = model
         self.max_tokens = max_tokens
 
+    def close(self) -> None:
+        """Close the underlying HTTP client and release its connections."""
+        self._http.close()
+
+    def __del__(self) -> None:
+        """Close the connections of a forgotten client, which the SDK keeps in a cycle."""
+        if hasattr(self, "_http"):
+            self.close()
+
     @property
     def supports_vision(self) -> bool:
         """Return True when this Claude model supports vision."""

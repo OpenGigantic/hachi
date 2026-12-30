@@ -56,8 +56,12 @@ def open_pinned_sse_stream(
     client: httpx.Client,
     base_url: str,
     base_headers: Mapping[str, str] | None = None,
-) -> AbstractContextManager[httpx.Response]:
-    """Validate and open a pinned-IP SSE stream for *base_url* (trying ``/sse`` first)."""
+) -> tuple[AbstractContextManager[httpx.Response], httpx.Response]:
+    """Validate and open a pinned-IP SSE stream for *base_url* (trying ``/sse`` first).
+
+    Returns:
+        The open stream, which the caller exits to close it, and the response to read.
+    """
     for candidate_url in (f"{base_url}/sse", base_url):
         net_result = validate_mcp_url(candidate_url)
         if not net_result.ok:
@@ -71,8 +75,10 @@ def open_pinned_sse_stream(
                     headers=headers,
                     extensions=extensions,
                 )
-                stream.__enter__()
-                return stream
+                response = stream.__enter__()
+                if response.status_code == 200:
+                    return stream, response
+                stream.__exit__(None, None, None)
             except Exception as exc:
                 logger.debug("[mcp/sse] candidate %s failed: %s", connect_url, exc)
     raise MCPError(f"Failed to open SSE stream for {base_url}")

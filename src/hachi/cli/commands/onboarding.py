@@ -16,6 +16,7 @@ from hachi.cli.commands.gateway import (
     _SERVE_DEFAULT_HOST,
     _SERVE_DEFAULT_NO_FRONTEND,
     _SERVE_DEFAULT_PORT,
+    _SERVE_DEFAULT_REQUIRE_KEY,
     serve,
 )
 from hachi.cli.first_run import _load_usable_settings
@@ -130,6 +131,7 @@ def _run_quickstart_wizard(
             port=_SERVE_DEFAULT_PORT,
             no_frontend=_SERVE_DEFAULT_NO_FRONTEND,
             open_browser=True,
+            require_key=_SERVE_DEFAULT_REQUIRE_KEY,
         )
 
 

@@ -14,6 +14,7 @@ import { memo, useMemo, useState, useRef, useCallback } from 'react';
 import type { ReactNode, CSSProperties } from 'react';
 import { copyText } from '../../lib/ui/clipboard';
 import { isInsideWord } from './emphasis';
+import { hasSameContent } from './sameContent';
 
 // ---- URL sanitizer --------------------------------------------------
 // Allows only safe URL schemes. Returns null for anything disallowed
@@ -681,43 +682,38 @@ function tokenizeLine(line: string, lang: string): SyntaxToken[] {
   return tokens;
 }
 
-function renderHighlighted(code: string, lang: string): ReactNode {
-  const normalizedLang = lang.toLowerCase().trim();
-  const highlightable = new Set([
-    'python',
-    'py',
-    'js',
-    'javascript',
-    'ts',
-    'typescript',
-    'jsx',
-    'tsx',
-    'yaml',
-    'yml',
-    'bash',
-    'sh',
-    'shell',
-    'zsh',
-    'toml',
-  ]);
-  if (!highlightable.has(normalizedLang)) return code;
-  const lang_ = normalizedLang;
+const HIGHLIGHTED = new Set(
+  'python py js javascript ts typescript jsx tsx yaml yml bash sh shell zsh toml'.split(' '),
+);
 
-  const lines = code.split('\n');
-  return lines.map((line, li) => (
-    <span key={li}>
-      {tokenizeLine(line, lang_).map((tok, ti) => {
-        const color = SYNTAX_COLORS[tok.t];
-        return color ? (
-          <span key={ti} style={{ color }}>
-            {tok.v}
-          </span>
-        ) : (
-          <span key={ti}>{tok.v}</span>
-        );
-      })}
-      {li < lines.length - 1 && '\n'}
+/** A line is a block of its own, so a line that is added doesn't lay the others out again. */
+const CodeLine = memo(function CodeLine({
+  line,
+  lang,
+  end,
+}: Record<'line' | 'lang' | 'end', string>) {
+  return (
+    <span style={{ display: 'block' }}>
+      {HIGHLIGHTED.has(lang) ? tokenizeLine(line, lang).map(renderToken) : line}
+      {end}
     </span>
+  );
+});
+
+function renderToken({ t, v }: SyntaxToken, index: number): ReactNode {
+  const color = SYNTAX_COLORS[t];
+  return (
+    <span key={index} style={color ? { color } : undefined}>
+      {v}
+    </span>
+  );
+}
+
+function renderCode(code: string, lang: string): ReactNode {
+  const lines = code.split('\n');
+  return lines.map((line, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: a line's position is its identity
+    <CodeLine key={i} line={line} lang={lang} end={i < lines.length - 1 ? '\n' : ''} />
   ));
 }
 
@@ -789,8 +785,7 @@ function CheckIcon(): JSX.Element {
 }
 
 // F1: memo prevents settled code blocks from re-rendering on every streaming token
-// in the active bubble. useMemo inside caches the highlight result so a fence
-// close (code unchanged, only block-open→closed) skips the tokenizer entirely.
+// in the active bubble. In the block that grows, each line is memoized (CodeLine).
 const CodeBlock = memo(function CodeBlock({
   lang,
   code,
@@ -801,11 +796,6 @@ const CodeBlock = memo(function CodeBlock({
   const [copied, setCopied] = useState(false);
   const copyBtnRef = useRef<HTMLButtonElement>(null);
   const normalizedLang = lang.toLowerCase().trim();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: cache on (code, normalizedLang)
-  const highlighted = useMemo(
-    () => renderHighlighted(code, normalizedLang),
-    [code, normalizedLang],
-  );
 
   const handleCopy = useCallback(() => {
     const write = async () => {
@@ -914,11 +904,13 @@ const CodeBlock = memo(function CodeBlock({
           overflowX: 'auto',
           fontFamily: 'var(--font-mono, monospace)',
           fontSize: '0.87em',
-          lineHeight: '1.65',
+          lineHeight: '1.65em', // A length, so a line has the height of this font, not of code.
           color: 'var(--hachi-code-text)',
         }}
       >
-        <code>{highlighted}</code>
+        <code style={{ display: 'block', minWidth: 'max-content' }}>
+          {renderCode(code, normalizedLang)}
+        </code>
       </pre>
     </div>
   );
@@ -948,41 +940,62 @@ function buildListTree(items: ListItem[]): ListTreeNode[] {
   return root;
 }
 
-function renderTreeNodes(
-  nodes: ListTreeNode[],
-  kind: 'ul' | 'ol',
-  depth: number,
-  kp: string,
-): ReactNode {
-  const Tag = kind === 'ul' ? ('ul' as const) : ('ol' as const);
+function renderList(nodes: ListTreeNode[], kind: 'ul' | 'ol', depth: number): ReactNode {
+  const Tag = kind;
   const listStyle = kind === 'ul' ? (depth === 0 ? 'disc' : 'circle') : 'decimal';
   return (
     <Tag
-      key={kp}
       style={{
         margin: depth === 0 ? '0.25em 0' : '0.1em 0',
         paddingLeft: '1.5em',
         listStyleType: listStyle,
       }}
     >
-      {nodes.map((n, ni) => (
-        <li key={`${kp}-${ni}`} style={{ lineHeight: 'inherit', margin: '0.1em 0' }}>
-          {n.text ? renderInline(n.text, `${kp}-${ni}-t`) : null}
-          {n.children.length > 0 && renderTreeNodes(n.children, kind, depth + 1, `${kp}-${ni}-c`)}
-        </li>
+      {nodes.map((node, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: an item's position is its identity
+        <ListEntry key={i} node={node} kind={kind} depth={depth} />
       ))}
     </Tag>
   );
 }
 
-function renderNestedList(items: ListItem[], kind: 'ul' | 'ol', key: string): ReactNode {
-  return renderTreeNodes(buildListTree(items), kind, 0, key);
-}
+const ListEntry = memo(function ListEntry({
+  node,
+  kind,
+  depth,
+}: {
+  node: ListTreeNode;
+  kind: 'ul' | 'ol';
+  depth: number;
+}) {
+  return (
+    <li style={{ lineHeight: 'inherit', margin: '0.1em 0' }}>
+      {node.text ? renderInline(node.text, 't') : null}
+      {node.children.length > 0 && renderList(node.children, kind, depth + 1)}
+    </li>
+  );
+}, hasSameContent);
 
 // ---- Render blocks --------------------------------------------------
 
-function renderBlock(block: BlockNode, blockIdx: number): ReactNode {
-  const key = `b${blockIdx}`;
+const TableRow = memo(function TableRow({ cells }: { cells: string[] }) {
+  return (
+    <tr>
+      {cells.map((cell, ci) => (
+        <td key={ci} style={{ padding: '5px 10px', borderBottom: '0.5px solid var(--hachi-line)' }}>
+          {renderInline(cell, `td${ci}`)}
+        </td>
+      ))}
+    </tr>
+  );
+}, hasSameContent);
+
+const Block = memo(function Block({ block }: { block: BlockNode }) {
+  return <>{renderBlock(block)}</>;
+}, hasSameContent);
+
+function renderBlock(block: BlockNode): ReactNode {
+  const key = 'b';
   switch (block.kind) {
     case 'blank':
       // Blank lines add visual spacing via paragraph gap
@@ -1003,10 +1016,8 @@ function renderBlock(block: BlockNode, blockIdx: number): ReactNode {
     }
 
     case 'ul':
-      return renderNestedList(block.items, 'ul', key);
-
     case 'ol':
-      return renderNestedList(block.items, 'ol', key);
+      return renderList(buildListTree(block.items), block.kind, 0);
 
     case 'code':
       return <CodeBlock key={key} lang={block.lang} code={block.code} />;
@@ -1068,16 +1079,7 @@ function renderBlock(block: BlockNode, blockIdx: number): ReactNode {
             </thead>
             <tbody>
               {block.rows.map((row, ri) => (
-                <tr key={ri}>
-                  {row.map((cell, ci) => (
-                    <td
-                      key={ci}
-                      style={{ padding: '5px 10px', borderBottom: '0.5px solid var(--hachi-line)' }}
-                    >
-                      {renderInline(cell, `${key}-td${ri}-${ci}`)}
-                    </td>
-                  ))}
-                </tr>
+                <TableRow key={ri} cells={row} />
               ))}
             </tbody>
           </table>
@@ -1130,7 +1132,9 @@ export const Markdown = memo(function Markdown({
         minHeight: '1.6em',
       }}
     >
-      {blocks.map((block, i) => renderBlock(block, i))}
+      {blocks.map((block, i) => (
+        <Block key={i} block={block} />
+      ))}
     </div>
   );
 });

@@ -5,13 +5,10 @@ export type OrbSceneMode = 'assembling' | 'bonding' | 'charging' | 'permissions'
 
 export interface JarvisMeshOrbProps {
   mode: OrbSceneMode;
-  /** Progress from 0 to 100 (controls vertex assembly & core charge). */
-  progress?: number;
-  /** Number of granted macOS permissions (0..3) for orbital trust rings. */
-  grantedCount?: number;
+  /** Spins the orb. It stays still while it is out of view or you prefer reduced motion. */
+  isAnimated?: boolean;
   /** Square logical size in CSS pixels. */
   size?: number;
-  label?: string;
 }
 
 interface Vec3 {
@@ -22,7 +19,6 @@ interface Vec3 {
 
 interface MeshGeometry {
   vertices: Vec3[];
-  scatterOffsets: Vec3[];
   edges: Array<[number, number]>;
 }
 
@@ -116,17 +112,7 @@ function buildGeodesicMesh(): MeshGeometry {
     }
   }
 
-  // Deterministic radial scatter offsets for the Scene 1 assembly choreography.
-  const scatterOffsets = verts.map((v, i) => {
-    const spread = 0.65 + ((i * 37) % 19) * 0.04;
-    return {
-      x: v.x * spread + Math.sin(i * 1.9) * 0.32,
-      y: v.y * spread + Math.cos(i * 2.3) * 0.32,
-      z: v.z * spread + Math.sin(i * 0.7) * 0.25,
-    };
-  });
-
-  return { vertices: verts, scatterOffsets, edges };
+  return { vertices: verts, edges };
 }
 
 const MESH = buildGeodesicMesh();
@@ -198,14 +184,10 @@ function paletteForMode(mode: OrbSceneMode): Palette {
   }
 }
 
-export function JarvisMeshOrb({
-  mode,
-  progress = 100,
-  grantedCount = 0,
-  size = 168,
-  label = 'Jarvis mesh orb',
-}: JarvisMeshOrbProps) {
+export function JarvisMeshOrb({ mode, isAnimated = false, size = 64 }: JarvisMeshOrbProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Outlives a redraw, so the orb stops and starts where it is.
+  const phaseRef = useRef(0.6);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -228,16 +210,15 @@ export function JarvisMeshOrb({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let rafId = 0;
-    let phase = 0.6;
+    let isSpinning = false;
     let lastTs = performance.now();
 
     const drawFrame = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
       lastTs = now;
       const spin = mode === 'charging' ? 1.15 : mode === 'assembling' ? 0.95 : 0.65;
-      if (!reducedMotion) {
-        phase += dt * spin;
-      }
+      if (isSpinning) phaseRef.current += dt * spin;
+      const phase = phaseRef.current;
 
       context.save();
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -246,13 +227,13 @@ export function JarvisMeshOrb({
       const cx = size * 0.5;
       const cy = size * 0.5;
       const baseR = size * 0.31;
-      const clampedProgress = Math.max(0, Math.min(100, progress)) / 100;
-      const scatter = mode === 'assembling' ? (1 - clampedProgress) * 0.9 : 0;
+      // The line and dot sizes below were chosen for an orb of this size.
+      const scale = size / 146;
       const pal = paletteForMode(mode);
 
       // 1. Liquid glass refraction aura
       const aura = context.createRadialGradient(cx, cy, baseR * 0.1, cx, cy, baseR * 1.48);
-      aura.addColorStop(0, `rgba(${pal.core}, ${0.22 + clampedProgress * 0.2})`);
+      aura.addColorStop(0, `rgba(${pal.core}, 0.42)`);
       aura.addColorStop(0.55, `rgba(${pal.primary}, 0.12)`);
       aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
       context.fillStyle = aura;
@@ -272,17 +253,16 @@ export function JarvisMeshOrb({
         baseR * 1.05,
       );
       coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
-      coreGrad.addColorStop(0.32, `rgba(${pal.primary}, ${0.22 + clampedProgress * 0.24})`);
+      coreGrad.addColorStop(0.32, `rgba(${pal.primary}, 0.46)`);
       coreGrad.addColorStop(0.72, `rgba(${pal.secondary}, 0.2)`);
       coreGrad.addColorStop(1, 'rgba(22, 21, 26, 0.58)');
       context.fillStyle = coreGrad;
       context.beginPath();
-      context.arc(cx, cy, baseR * (1 - scatter * 0.18), 0, Math.PI * 2);
+      context.arc(cx, cy, baseR, 0, Math.PI * 2);
       context.fill();
 
-      // 3. Concentric orbital trust rings (permissions & ready states)
-      const ringCount =
-        mode === 'permissions' ? Math.max(1, grantedCount) : mode === 'ready' ? 2 : 1;
+      // 3. Concentric orbital rings
+      const ringCount = mode === 'ready' ? 2 : 1;
       for (let i = 0; i < ringCount; i++) {
         context.save();
         context.translate(cx, cy);
@@ -290,11 +270,8 @@ export function JarvisMeshOrb({
         context.scale(1, 0.36 + i * 0.12);
         context.beginPath();
         context.arc(0, 0, baseR * (1.22 + i * 0.12), 0, Math.PI * 2);
-        context.strokeStyle =
-          i < grantedCount
-            ? 'rgba(63, 157, 107, 0.65)'
-            : `rgba(${pal.primary}, ${0.26 + i * 0.08})`;
-        context.lineWidth = 1.1;
+        context.strokeStyle = `rgba(${pal.primary}, ${0.26 + i * 0.08})`;
+        context.lineWidth = 1.1 * scale;
         context.stroke();
         context.restore();
       }
@@ -305,13 +282,8 @@ export function JarvisMeshOrb({
       const rz = Math.sin(phase * 0.35) * 0.24;
       const cam = 3.1;
       const projected = MESH.vertices.map((v, idx) => {
-        const off = MESH.scatterOffsets[idx] ?? { x: 0, y: 0, z: 0 };
         const pulse = 1 + 0.035 * Math.sin(phase * 2.1 + idx * 0.6);
-        const pos = {
-          x: v.x * pulse + off.x * scatter,
-          y: v.y * pulse + off.y * scatter,
-          z: v.z * pulse + off.z * scatter,
-        };
+        const pos = { x: v.x * pulse, y: v.y * pulse, z: v.z * pulse };
         const r = rotate3D(pos, rx, ry, rz);
         const persp = cam / (cam - r.z);
         return {
@@ -329,9 +301,9 @@ export function JarvisMeshOrb({
         if (!pa || !pb) continue;
         const depthT = Math.max(0, Math.min(1, ((pa.z + pb.z) * 0.5 + 1) * 0.5));
         const rgb = depthT > 0.58 ? pal.secondary : pal.primary;
-        const alpha = (0.1 + depthT * 0.72) * (1 - scatter * 0.45);
+        const alpha = 0.1 + depthT * 0.72;
         context.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
-        context.lineWidth = 0.55 + depthT * 0.95;
+        context.lineWidth = (0.55 + depthT * 0.95) * scale;
         context.beginPath();
         context.moveTo(pa.x, pa.y);
         context.lineTo(pb.x, pb.y);
@@ -342,7 +314,7 @@ export function JarvisMeshOrb({
       for (const pt of projected) {
         if (pt.z < -0.15) continue;
         const depthT = Math.max(0, Math.min(1, (pt.z + 0.15) / 1.15));
-        const nodeR = 1.0 + depthT * 1.65;
+        const nodeR = (1.0 + depthT * 1.65) * scale;
         context.fillStyle = `rgba(255, 255, 255, ${(0.32 + depthT * 0.65).toFixed(3)})`;
         context.beginPath();
         context.arc(pt.x, pt.y, nodeR, 0, Math.PI * 2);
@@ -351,27 +323,35 @@ export function JarvisMeshOrb({
 
       // 7. Outer Liquid Glass Fresnel rim highlight
       context.strokeStyle = 'rgba(255, 255, 255, 0.52)';
-      context.lineWidth = 1.25;
+      context.lineWidth = 1.25 * scale;
       context.beginPath();
-      context.arc(cx, cy, baseR * (1 - scatter * 0.18), 0, Math.PI * 2);
+      context.arc(cx, cy, baseR, 0, Math.PI * 2);
       context.stroke();
 
       context.restore();
 
-      if (!reducedMotion) {
-        rafId = window.requestAnimationFrame(drawFrame);
-      }
+      if (isSpinning) rafId = window.requestAnimationFrame(drawFrame);
     };
 
     rafId = window.requestAnimationFrame(drawFrame);
+    if (!isAnimated || reducedMotion) return () => window.cancelAnimationFrame(rafId);
+
+    // Frame callbacks go on running for an element that isn't displayed.
+    const observer = new IntersectionObserver((entries) => {
+      isSpinning = entries.some((entry) => entry.isIntersecting);
+      window.cancelAnimationFrame(rafId);
+      if (isSpinning) rafId = window.requestAnimationFrame(drawFrame);
+    });
+    observer.observe(canvas);
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+      window.cancelAnimationFrame(rafId);
     };
-  }, [mode, progress, grantedCount, size]);
+  }, [mode, isAnimated, size]);
 
   return (
     <div className={styles.wrap} style={{ width: `${size}px`, height: `${size}px` }}>
-      <canvas ref={canvasRef} className={styles.canvas} role="img" aria-label={label} />
+      <canvas ref={canvasRef} className={styles.canvas} />
     </div>
   );
 }

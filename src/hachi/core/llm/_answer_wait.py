@@ -7,6 +7,7 @@ answer, a model may think for minutes before the next word, so the wait is long 
 
 from __future__ import annotations
 
+import threading
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
@@ -30,6 +31,7 @@ from hachi.core.llm._request_credentials import (
     without_secrets,
 )
 from hachi.core.llm._request_log import log_request
+from hachi.core.llm._shared_tls import choose_verification
 from hachi.core.llm._stop_signal import ModelCallStoppedError, make_stoppable
 
 if TYPE_CHECKING:
@@ -85,6 +87,7 @@ class _WatchedStream(httpx.SyncByteStream):
         silence: ProviderReplyError,
         logged: LoggedRequest,
         secrets: tuple[bytes, ...],
+        on_close: Callable[[], None],
     ) -> None:
         """Take over the body of *response*, which isn't compressed any more after this.
 
@@ -93,12 +96,14 @@ class _WatchedStream(httpx.SyncByteStream):
             silence: The error to raise when the server says nothing for too long.
             logged: Keeps the body.
             secrets: The credentials that the request had.
+            on_close: Called when nobody reads the answer any more.
         """
         self._body = httpx.Response(200, headers=response.headers, stream=response.stream)
         response.headers.pop("content-encoding", None)
         self._silence = silence
         self._logged = logged
         self._secrets = secrets
+        self._on_close = on_close
 
     def __iter__(self) -> Iterator[bytes]:
         try:
@@ -115,7 +120,10 @@ class _WatchedStream(httpx.SyncByteStream):
 
     def close(self) -> None:
         """Close the connection's side of the body."""
-        self._body.close()
+        try:
+            self._body.close()
+        finally:
+            self._on_close()
 
 
 class ModelHttpClient(httpx.Client):
@@ -140,9 +148,29 @@ class ModelHttpClient(httpx.Client):
             first_answer_seconds: The attribute of the same name.
         """
         # The Anthropic SDK's client follows redirects, unless it is told not to (BB-656).
-        super().__init__(timeout=limits, follow_redirects=False)
+        super().__init__(timeout=limits, follow_redirects=False, verify=choose_verification())
         make_stoppable(self)
         self.first_answer_seconds = first_answer_seconds
+        self._lock = threading.RLock()
+        self._answers_in_use = 0
+        self._is_ending = False
+
+    def close(self) -> None:
+        """Close the connections, or let the last answer that still arrives do it.
+
+        Another thread can be reading that answer, such as for the title of a session that
+        ends, and httpcore takes no lock when it closes a connection (BB-1462).
+        """
+        with self._lock:
+            self._is_ending = True
+            if self._answers_in_use == 0:
+                super().close()
+
+    def _end_answer(self) -> None:
+        with self._lock:
+            self._answers_in_use -= 1
+            if self._is_ending:
+                self.close()
 
     def send(
         self,
@@ -166,9 +194,29 @@ class ModelHttpClient(httpx.Client):
             ProviderReplyError: The server stayed silent, sent a web page, or named another
                 address.
         """
+        with self._lock:
+            self._answers_in_use += 1
+        is_open = False
+        try:
+            response = self._ask(request, is_streamed=stream, auth=auth, follows=follow_redirects)
+            is_open = isinstance(response.stream, _WatchedStream)
+        finally:
+            if not is_open:
+                self._end_answer()
+        return response
+
+    def _ask(
+        self,
+        request: httpx.Request,
+        *,
+        is_streamed: bool,
+        auth: _Auth,
+        follows: bool | UseClientDefault,
+    ) -> httpx.Response:
+        """Send *request*, and return its answer whole or with a ``_WatchedStream`` to read."""
         limits = request.extensions.get("timeout", {})
         wait = limits.get("read")
-        if stream:
+        if is_streamed:
             limits["read"] = wait = self.first_answer_seconds
         elif wait is not None:
             limits["read"] = wait = max(wait, self.first_answer_seconds)
@@ -176,14 +224,12 @@ class ModelHttpClient(httpx.Client):
         secrets = read_secrets(request.headers)
         logged = log_request(request)
         try:
-            response = super().send(
-                request, stream=True, auth=auth, follow_redirects=follow_redirects
-            )
-            self._refuse_other_formats(response, server, is_streamed=stream)
+            response = super().send(request, stream=True, auth=auth, follow_redirects=follows)
+            self._refuse_other_formats(response, server, is_streamed=is_streamed)
             logged.is_answered = response.is_success
             if response.is_error:
                 response = without_secrets(response, secrets)
-            if not stream:
+            if not is_streamed:
                 with closing(response):
                     logged.body += response.read()
                 if holds_failure(response.content):
@@ -194,12 +240,17 @@ class ModelHttpClient(httpx.Client):
         except (ModelCallStoppedError, KeyboardInterrupt):
             logged.was_stopped = True
             raise
-        if stream and response.is_success and isinstance(response.stream, httpx.SyncByteStream):
+        has_stream = isinstance(response.stream, httpx.SyncByteStream)
+        if is_streamed and response.is_success and has_stream:
             # The transport reads this limit once, when the caller starts to read the body.
             limits["read"] = SILENCE_SECONDS
             logged.headers = response.headers
             response.stream = _WatchedStream(
-                response, self.error_type(_stopped_message(server)), logged, secrets
+                response,
+                self.error_type(_stopped_message(server)),
+                logged,
+                secrets,
+                self._end_answer,
             )
         return response
 

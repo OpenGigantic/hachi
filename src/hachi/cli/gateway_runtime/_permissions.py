@@ -73,7 +73,7 @@ class _PermissionsMixin(_RuntimeBase):
         """Add a fact to a memory group (POST /memory/facts).
 
         A ``core_memory`` fact goes to the workspace facts, and a ``user_profile`` or
-        ``agent_profile`` fact to that profile, through the session's memory provider.
+        ``agent_profile`` fact to that profile, also before the first conversation.
 
         Args:
             group: One of core_memory, user_profile, agent_profile.
@@ -91,9 +91,10 @@ class _PermissionsMixin(_RuntimeBase):
             )
         with self._agents_lock:
             agent = next(iter(self._agents.values()), None)
-        if agent is None:
-            return {"id": "", "error": "no active session"}
-        return save_fact(agent.memory_provider, text.strip(), category=group)
+        memory = self._resting_memory.open() if agent is None else agent.memory_provider
+        if agent is None and memory is None:
+            return {"id": "", "error": "this memory needs an open conversation. Start one first."}
+        return save_fact(memory, text.strip(), category=group)
 
     def update_limits(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Persist per-task and daily spend caps to global config (PUT /config/limits).

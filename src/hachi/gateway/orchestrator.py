@@ -143,6 +143,7 @@ from hachi.gateway._turn_totals import read_totals
 from hachi.gateway._waiting_runs import note_turn
 from hachi.gateway.job_registry import build_job_registry
 from hachi.gateway.mcp_boot import ServerStart, reconcile_mcp_servers, start_side_by_side
+from hachi.gateway.memory_listing import list_memory
 from hachi.gateway.run_wakes import save_wait
 from hachi.gateway.schedule_runs import run_in_chat
 from hachi.gateway.shared_services import (
@@ -1040,29 +1041,8 @@ class AgentSession(TurnRewindMixin):
         return self._read_models.read_events_since(after, limit=limit)
 
     def snapshot_memory_facts(self) -> dict:
-        """Return grouped memory facts, blocked items, and proposed changes for the web UI.
-
-        The session's memory provider lists the facts about the user, about Hachi,
-        and about the workspace, and the writes the memory guard blocked.
-
-        Returns:
-            Dict with keys ``groups`` (list of fact groups), ``blocked`` (list of quarantined
-            items), and ``proposed`` (always None; there is no moderation pipeline yet).
-        """
-        if self._memory_provider is None:
-            return {"groups": [], "blocked": [], "proposed": None}
-        listing = self._memory_provider.read_listing()
-        groups = [
-            {
-                "id": group.id,
-                "title": group.title,
-                "facts": [{"id": f.id, "text": f.text, "source": f.source} for f in group.facts],
-            }
-            for group in listing.groups
-        ]
-        blocked = [{"id": b.id, "text": b.text, "reason": b.reason} for b in listing.blocked]
-        # proposed: no moderation pipeline yet, so always null.
-        return {"groups": groups, "blocked": blocked, "proposed": None}
+        """Return what the session's memory holds, for the web UI."""
+        return list_memory(self._memory_provider)
 
     def snapshot_og_graph(self) -> dict:
         """Return ObjectGraph node graph for the OG Explorer web screen.
@@ -1744,9 +1724,9 @@ class AgentSession(TurnRewindMixin):
             # Log tool-pool shutdown failures instead of swallowing them.
             logger.warning("shutdown: failed to shut down loop tool pool", exc_info=True)
 
-        # Close LLM HTTP clients (OpenAICompatibleClient/ollama hold an httpx.Client;
-        # AnthropicClient has no close(); the getattr guard makes both safe).
+        # Close the connections to the models. A client that holds none has no close().
         for client in (
+            getattr(self.loop, "router", None),
             getattr(self.loop, "llm_client", None),
             getattr(self, "_sub_agent_client", None),
             getattr(self, "_title_client", None),

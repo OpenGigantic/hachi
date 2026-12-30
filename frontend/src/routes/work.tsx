@@ -31,6 +31,7 @@ import { Button } from '../components/ui/Button';
 import { PendingCard } from '../components/ui/PendingCard';
 import { NothingHere } from '../features/work/components/NothingHere';
 import { WorkTaskActions } from '../features/work/components/WorkTaskActions';
+import { retryFailedLive } from '../features/work/data';
 import styles from '../features/work/Work.module.css';
 import { statusMeta } from '../lib/ui/status';
 import { revealTab } from '../lib/ui/revealTab';
@@ -73,6 +74,7 @@ interface WorkItem {
   // failed
   error?: string;
   waitingOn?: string;
+  noRetry?: string;
 }
 
 // ---- StatusPill inline (matches contract shape, avoids import cycle) ----
@@ -599,6 +601,7 @@ function WorkDetail({
             kind={item.kind}
             meta={item.meta}
             isDurableRun={canCancelRun}
+            noRetry={item.noRetry}
             onRetry={onRetry}
             onWakeRun={onWakeRun}
             onCancelRun={onCancelRun}
@@ -1736,6 +1739,7 @@ export function Work() {
         steps: f.steps,
         error: f.error,
         waitingOn: f.waitingOn,
+        noRetry: f.noRetry,
       }),
     );
   };
@@ -1757,9 +1761,8 @@ export function Work() {
   };
 
   const handleDelete = (id: number) => {
-    void deleteRoutineLive(id); // optimistic removal + DELETE /schedules/{id}
+    void deleteRoutineLive(id); // optimistic removal + DELETE /schedules/{id}, then a reload
     closeWork();
-    void loadWork(); // refresh the list after deletion
   };
 
   const handleWatchLive = (id: number) => {
@@ -1769,8 +1772,8 @@ export function Work() {
   };
 
   const handleRetry = (id: number) => {
-    if (dataMode === 'live' && isDurableRun(id)) return;
-    retryFailed(id);
+    if (dataMode === 'live') void retryFailedLive(id);
+    else retryFailed(id);
   };
 
   const handleWakeRun = (id: number) => {
@@ -1807,9 +1810,6 @@ export function Work() {
   };
 
   const handleRunNow = (id: number) => {
-    // runRoutineNowLive always applies the optimistic store update (closes the
-    // panel + toast) itself; here we only need to react to whether the
-    // gateway actually dispatched the run in live mode.
     void (async () => {
       const dispatched = await runRoutineNowLive(id);
       if (dataMode === 'live' && dispatched) {

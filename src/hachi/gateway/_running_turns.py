@@ -77,14 +77,40 @@ def report_failure(
         raise
 
 
+@dataclass(frozen=True, slots=True)
+class _Bell:
+    """What wakes a stream that waits, from any thread.
+
+    Attributes:
+        session_ids: The ids of the session that the stream follows.
+        loop: The event loop that the stream runs on.
+        event: Set to wake the stream, which clears it before it looks for events.
+    """
+
+    session_ids: frozenset[str]
+    loop: asyncio.AbstractEventLoop
+    event: asyncio.Event
+
+    def ring(self) -> None:
+        """Wake the stream, unless it has yet to answer an earlier ring.
+
+        It clears the event before it looks at the turns and the log, so a stream whose event
+        is still set finds what is there now. That spares most calls to the loop in quick text.
+        """
+        if self.event.is_set():
+            return
+        with contextlib.suppress(RuntimeError):  # The loop was closed.
+            self.loop.call_soon_threadsafe(self.event.set)
+
+
 class RunningTurns:
-    """Which sessions answer a message now, so that their streams don't wait for events."""
+    """Which sessions answer a message now, and the bells that wake their streams."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._running: Counter[str] = Counter()
         self._held: dict[tuple[str, str], tuple[threading.Lock, int]] = {}
-        self._bells: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
+        self._bells: set[_Bell] = set()
 
     @contextlib.contextmanager
     def answer(self, session_ids: set[str], request_id: str | None) -> Iterator[TurnRequest]:
@@ -98,9 +124,8 @@ class RunningTurns:
         token = _request.set(request)
         with self._lock:
             self._running.update(session_ids)
-            for loop, bell in self._bells:
-                with contextlib.suppress(RuntimeError):  # The loop was closed.
-                    loop.call_soon_threadsafe(bell.set)
+            for bell in self._bells:
+                bell.ring()
         try:
             yield request
         finally:
@@ -138,13 +163,31 @@ class RunningTurns:
             return session_id in self._running
 
     @contextlib.contextmanager
-    def bell(self) -> Iterator[asyncio.Event]:
-        """Yield an event that is set whenever a session starts to answer a message."""
-        entry = (asyncio.get_running_loop(), asyncio.Event())
+    def bell(self, session_ids: set[str]) -> Iterator[asyncio.Event]:
+        """Yield an event that wakes the stream of a session.
+
+        It is set for each event that the session records, and whenever any session starts to
+        answer a message.
+
+        Args:
+            session_ids: The ids that the session may record its events under.
+        """
+        bell = _Bell(frozenset(session_ids), asyncio.get_running_loop(), asyncio.Event())
         with self._lock:
-            self._bells.add(entry)
+            self._bells.add(bell)
         try:
-            yield entry[1]
+            yield bell.event
         finally:
             with self._lock:
-                self._bells.discard(entry)
+                self._bells.discard(bell)
+
+    def note_event(self, session_id: str) -> None:
+        """Wake the streams of a session, because its log has a new event.
+
+        This runs for every piece of text, in the thread that recorded it. Call it after the
+        event is in the log, so that a stream that wakes finds it.
+        """
+        with self._lock:
+            for bell in self._bells:
+                if session_id in bell.session_ids:
+                    bell.ring()

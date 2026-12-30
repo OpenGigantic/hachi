@@ -7,6 +7,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
 import { Switch } from '../../../../components/ui/Switch';
+import { useMediaQuery } from '../../../../lib/hooks/useMediaQuery';
 import { setTierLive, type WizardTier } from '../../../../lib/data/domains/setup';
 import { PanelHeader } from '../panel';
 import styles from './GeneralSection.module.css';
@@ -60,8 +61,7 @@ export default function GeneralSection() {
     void setTierLive(t);
   }
 
-  const systemIsDark =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const systemIsDark = useMediaQuery('(prefers-color-scheme: dark)');
   const isDark = theme === 'dark' || (theme === 'auto' && systemIsDark);
   const themeIcon = isDark ? 'moon' : 'sun';
 

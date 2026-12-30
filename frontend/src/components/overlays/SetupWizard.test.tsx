@@ -365,3 +365,33 @@ describe('SetupWizard: what was checked and saved (BB-636)', () => {
     await waitFor(() => expect(useStore.getState().setup.open).toBe(false));
   });
 });
+
+describe('the first routine (BB-1500)', () => {
+  async function finish(routine: boolean, composer = '') {
+    vi.mocked(applySetup).mockResolvedValueOnce(true);
+    useStore.setState({ composer, toasts: [] });
+    setupAt({ step: 4, routine });
+    render(<SetupWizard />);
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await waitFor(() => expect(useStore.getState().setup.open).toBe(false));
+  }
+
+  it('is ready to send in the message box after setup', async () => {
+    await finish(true);
+
+    expect(useStore.getState().composer).toMatch(/^Every weekday at 8:00/);
+  });
+
+  it('is left out when you switch it off', async () => {
+    await finish(false);
+
+    expect(useStore.getState().composer).toBe('');
+  });
+
+  it('does not replace what you were writing, and says so', async () => {
+    await finish(true, 'My own message');
+
+    expect(useStore.getState().composer).toBe('My own message');
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('Your message box has a draft');
+  });
+});

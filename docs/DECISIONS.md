@@ -3036,3 +3036,20 @@ The Linux memory test reads `/proc/self/status` `VmHWM` instead of `ru_maxrss` (
 Why.
 Bounded parallelism cuts the local full suite from about 4 minutes to 53s-65s and CI from about 4m29s-6m09s to 2m04s-3m02s, with coverage unchanged at 83.1%.
 Keeping the cap at 6 preserves headroom for the timing tests while making the gate fast enough to run on every change.
+
+## A desktop app, built with Tauri around the web UI (2026-12-29) (ADR)
+
+Found.
+You could only use the web UI by starting `hachi serve` in a terminal and keeping a browser tab open.
+With no terminal and no provider key, `hachi serve` ended before the web UI could ask for one.
+
+Decided.
+[ADR-0013](architecture/adr/0013-build-the-desktop-app-with-tauri.md) adds a desktop app in `desktop/`, built with version 2 of Tauri.
+It shows the web UI from the gateway, so it has no features of its own, and it starts, watches, and stops the gateway for you.
+It runs on macOS first.
+`hachi serve --no-require-key` starts without a provider key, and the web UI's setup asks for it.
+This lifts the desktop app from the list of things that are out of scope; mobile apps stay on it.
+
+Why.
+By median, a shell with Electron used more memory in both stages that could be compared, and it is about 250 MB larger.
+Keeping one web UI means that a feature is built once.
