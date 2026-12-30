@@ -193,8 +193,8 @@ it('keeps server switches available even when the MCP table is narrow', () => {
   expect(selectorBody(phone, '.hachi-mcp-server-row > span:nth-child(n + 2)') ?? '').not.toMatch(
     /display\s*:\s*none/,
   );
-  const css = stylesheet('../src/features/integrations/Integrations.module.css');
-  expect(ruleBody(css, 'servers')).toMatch(/container-type\s*:\s*inline-size/);
+  const css = stylesheet('../src/features/integrations/components/McpServerList.module.css');
+  expect(ruleBody(css, 'table')).toMatch(/container-type\s*:\s*inline-size/);
   expect(ruleBody(css, 'serverName')).toMatch(/overflow-wrap\s*:\s*anywhere/);
 });
 

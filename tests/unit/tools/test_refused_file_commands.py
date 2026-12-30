@@ -72,10 +72,8 @@ def test_a_refused_loop_over_files_names_the_command_for_one(desk: Path, command
 
 
 @pytest.mark.parametrize("can_delete", [True, False])
-def test_the_command_for_one_file_can_need_approval_where_nobody_can_be_asked(
-    desk: Path, *, can_delete: bool
-) -> None:
-    """In ``hachi run``, ``mv`` is refused like the script, unless the user allows deleting."""
+def test_a_plain_move_runs_where_nobody_can_be_asked(desk: Path, *, can_delete: bool) -> None:
+    """In ``hachi run``, a plain non-overwriting move within allowed folders runs."""
     script = "python3 -c \"import os; os.rename('a.txt', 'z.txt')\""
 
     refused = _run(desk, script, can_ask=False, can_delete=can_delete)
@@ -83,7 +81,7 @@ def test_the_command_for_one_file_can_need_approval_where_nobody_can_be_asked(
 
     assert "once for each file, such as mv a.jpg b.jpg" in refused
     assert "If that is refused too, it needs the user's approval" in refused
-    assert moved.startswith("Permission Denied") is not can_delete
+    assert not moved.startswith("Permission Denied")
 
 
 @pytest.mark.parametrize(

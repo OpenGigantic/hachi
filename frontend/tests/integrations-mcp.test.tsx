@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadIntegrations } from '../src/lib/data/domains/integrations';
-import type { IntegrationExtended } from '../src/lib/data/domains/integrations';
+import type { IntegrationExtended } from '../src/features/integrations/adapters';
+import { loadIntegrations } from '../src/features/integrations/data';
 import { integrations, mcpServers } from '../src/lib/data/fixtures';
 import type { Integration } from '../src/lib/data/types';
 import { useStore } from '../src/lib/store/store';
@@ -12,8 +12,8 @@ import { Route } from '../src/routes/integrations';
 // a test file in `src/routes` would be picked up as a route. The route's component
 // is code-split, so each test waits for it to load.
 
-vi.mock('../src/lib/data/domains/integrations', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/lib/data/domains/integrations')>();
+vi.mock('../src/features/integrations/data', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/features/integrations/data')>();
   return { ...actual, loadIntegrations: vi.fn(() => Promise.resolve()) };
 });
 
