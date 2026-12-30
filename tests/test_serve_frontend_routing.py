@@ -138,7 +138,6 @@ def test_unknown_api_prefix_does_not_get_html(client) -> None:
         "/integrations/nonexistent/status",
         "/interactions/nonexistent",
         "/jarvis/nonexistent",
-        "/models/nonexistent",
         "/og/nonexistent",
         "/permissions/nonexistent",
         "/runs/nonexistent/events",
@@ -158,10 +157,16 @@ def test_unknown_gateway_api_subpaths_return_404_not_spa(client, path: str) -> N
 
 
 def test_every_gateway_api_prefix_is_excluded_from_spa_fallback(client) -> None:
-    """Every multi-segment gateway API namespace is listed in _SPAStaticFiles._NON_SPA_PREFIXES."""
+    """The SPA fallback lists exactly the gateway's multi-segment API namespaces.
+
+    The namespaces come from the routes the gateway registers, so a namespace without an
+    entry fails, and an entry with no multi-segment route fails too. ``/api/`` is the
+    UI-facing prefix the middleware strips, so it has no route of its own.
+    """
     from fastapi.routing import APIRoute
 
     from hachi.gateway.fastapi_app import _SPAStaticFiles
+    from hachi.gateway.middleware.api_prefix import API_PREFIX
 
     api_prefixes = {
         f"{parts[0]}/"
@@ -170,8 +175,12 @@ def test_every_gateway_api_prefix_is_excluded_from_spa_fallback(client) -> None:
         for parts in [route.path.strip("/").split("/")]
         if len(parts) > 1 and parts[0]
     }
-    missing = api_prefixes - set(_SPAStaticFiles._NON_SPA_PREFIXES)
+    expected = api_prefixes | {f"{API_PREFIX.strip('/')}/"}
+    listed = set(_SPAStaticFiles._NON_SPA_PREFIXES)
+    missing = expected - listed
+    extra = listed - expected
     assert not missing, f"API prefixes missing from _NON_SPA_PREFIXES: {sorted(missing)}"
+    assert not extra, f"Entries in _NON_SPA_PREFIXES with no API route: {sorted(extra)}"
 
 
 def test_service_descriptor_remains_reachable_at_status(client) -> None:

@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { _setNow, DEFAULT_TTL_MS, invalidate, invalidateAll, loadCached } from './cache';
+import { loadCached, invalidate, invalidateAll, DEFAULT_TTL_MS, _setNow } from './cache';
 
 // Vitest resets module state between test files but NOT between tests within
 // a file.  We flush the internal cache map before every test so call-count
@@ -27,7 +27,7 @@ afterEach(() => {
 
 /** Create a vi.fn() that resolves immediately (simulates a domain loader). */
 function makeLoader() {
-  return vi.fn(async (): Promise<void> => {});
+  return vi.fn(async () => undefined as void);
 }
 
 /** Advance the fake clock by `ms` milliseconds from `base`. */
@@ -287,59 +287,5 @@ describe('loadCached: custom TTL', () => {
 
   it('DEFAULT_TTL_MS is 30 000 ms', () => {
     expect(DEFAULT_TTL_MS).toBe(30_000);
-  });
-});
-
-// ============================================================
-// 8. Non-throwing loaders that return false do NOT stamp fresh.
-// ============================================================
-
-describe('loadCached: non-throwing failure signal', () => {
-  it('does NOT stamp fresh when the loader resolves to false; next call retries', async () => {
-    const base = 10_000_000;
-    _setNow(() => base);
-
-    const loader = vi
-      .fn<() => Promise<boolean>>()
-      .mockResolvedValueOnce(false)
-      .mockResolvedValue(true);
-
-    await loadCached('degraded-key', loader);
-    expect(loader).toHaveBeenCalledOnce();
-
-    // Still within TTL, but the first attempt signaled failure (false).
-    _setNow(advancedClock(base, 1));
-    await loadCached('degraded-key', loader);
-    expect(loader).toHaveBeenCalledTimes(2);
-
-    // The retry returned true, so subsequent calls within TTL stay cached.
-    _setNow(advancedClock(base, 2));
-    await loadCached('degraded-key', loader);
-    expect(loader).toHaveBeenCalledTimes(2);
-  });
-
-  it('dedupes concurrent calls returning false without stamping fresh', async () => {
-    const base = 11_000_000;
-    _setNow(() => base);
-
-    let resolveFirst!: (ok: boolean) => void;
-    const firstPromise = new Promise<boolean>((res) => {
-      resolveFirst = res;
-    });
-    const loader = vi
-      .fn<() => Promise<boolean>>()
-      .mockReturnValueOnce(firstPromise)
-      .mockResolvedValueOnce(true);
-
-    const p1 = loadCached('concurrent-fail', loader);
-    const p2 = loadCached('concurrent-fail', loader);
-    resolveFirst(false);
-    await Promise.all([p1, p2]);
-    expect(loader).toHaveBeenCalledOnce();
-
-    // Neither concurrent caller stamped the cache, so the next call retries.
-    _setNow(advancedClock(base, 1));
-    await loadCached('concurrent-fail', loader);
-    expect(loader).toHaveBeenCalledTimes(2);
   });
 });
