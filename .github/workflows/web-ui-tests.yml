@@ -50,5 +50,5 @@ jobs:
       # Each file has a gateway of its own, so files can run at the same time.
       - name: Run the tests
         run: >
-          uv run --extra dev --extra browser pytest -q -rs -n 3 --dist loadfile
+          uv run --extra dev --extra browser pytest -q -rfEs -n 3 --dist loadfile
           tests/e2e/web_ui
