@@ -24,8 +24,7 @@ from hachi.core.security import (
     command_words,
     run_contained,
 )
-from hachi.core.storage import CheckpointManager
-from hachi.core.storage._atomic_io import DamagedFileError, atomic_write_document
+from hachi.core.storage import CheckpointManager, WriteRestoreError, atomic_write_document
 from hachi.tools import _terminal_path_guard as _tpg
 from hachi.tools._file_editing import (
     EDIT_FILE_SCHEMA,
@@ -307,7 +306,7 @@ def _make_edit_file(
                 atomic_write_document(target, data)
         except (UnusableNameError, EditError) as exc:
             return f"Error: {exc}"
-        except (DamagedFileError, OSError) as exc:
+        except (WriteRestoreError, OSError) as exc:
             return f"Error editing file: {exc}"
         return failure or f"{describe_edit(old_text, new_text, places)} in '{target}'."
 

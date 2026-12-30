@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from hachi.core.storage._atomic_io import DamagedFileError
+from hachi.core.storage import WriteRestoreError
 from hachi.tools.os_tools import _make_edit_file, _raw_write_file
 
 if sys.platform == "win32":
@@ -93,7 +93,7 @@ def test_edit_file_reports_text_it_could_not_put_back(
     edit_file = _make_edit_file(None, None)
 
     def damaged(path: Path, data: bytes, *, mode: int | None = None) -> None:
-        raise DamagedFileError("disk full, and the old text could not be put back")
+        raise WriteRestoreError("disk full, and the old text could not be put back")
 
     monkeypatch.setattr("hachi.tools.os_tools.atomic_write_document", damaged)
 

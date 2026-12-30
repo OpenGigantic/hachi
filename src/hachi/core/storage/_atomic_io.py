@@ -226,8 +226,8 @@ def atomic_write_document(path: Path, data: bytes, *, mode: int | None = None) -
     atomic_write_chunks(path, [data], sha256=hashlib.sha256(data).hexdigest(), mode=mode)
 
 
-class DamagedFileError(HachiError):
-    """A write failed and the old text could not be put back."""
+class WriteRestoreError(HachiError):
+    """A write failed and the old bytes could not be put back."""
 
 
 def _has_several_names(path: Path) -> bool:
@@ -260,7 +260,7 @@ def _write_in_place(path: Path, data: bytes) -> None:
             with path.open("wb") as fh:
                 fh.write(previous)
         except OSError as restore_exc:
-            raise DamagedFileError(
+            raise WriteRestoreError(
                 f"{exc}; the old text could not be put back either ({restore_exc}), so "
                 f"'{path}' may be damaged. rollback_changes can restore it from its checkpoint."
             ) from exc

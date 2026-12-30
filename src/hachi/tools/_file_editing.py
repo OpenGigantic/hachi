@@ -9,7 +9,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from hachi.core.errors import HachiError
-from hachi.core.storage._atomic_io import DamagedFileError, atomic_write_document
+from hachi.core.storage import WriteRestoreError, atomic_write_document
 from hachi.tools._file_reading import is_utf_8
 from hachi.tools._paths import _normalize_user_path
 from hachi.tools._text_formats import find_format_problem
@@ -254,7 +254,7 @@ def _raw_write_file(path: str, content: str) -> str:
         count = content.count("\n") + (content[-1:] not in {"", "\n"})
         size = f"{len(content)} characters in {count} {'line' if count == 1 else 'lines'}"
         return f"Successfully wrote {size} to '{target}'.{note}"
-    except DamagedFileError as e:
+    except WriteRestoreError as e:
         return f"Error writing file: {e}"
     except Exception as e:
         return f"Error writing file: {str(e)} The file was left as it was."
