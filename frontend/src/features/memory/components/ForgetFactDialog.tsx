@@ -80,11 +80,15 @@ function describeOutcome(sources: Loaded<FactSource[]>, erases: boolean): string
     : `${forgets} Those messages stay readable in their conversations.`;
 }
 
-/** Say what was forgotten. Undo saves the fact again, which can't bring back erased text. */
+/** Say what was forgotten. Undo saves the shown text again, so it can't bring back what that lacks. */
 function reportForgotten(fact: Fact, groupId: string, erased: boolean): void {
   const { showToast } = useStore.getState();
   if (erased) {
     showToast('Fact forgotten, and its messages erased', 'success');
+    return;
+  }
+  if (fact.redacted) {
+    showToast('Fact forgotten', 'success');
     return;
   }
   showToast('Fact forgotten', 'success', {

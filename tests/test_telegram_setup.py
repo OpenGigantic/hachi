@@ -17,6 +17,9 @@ from typer.testing import CliRunner
 
 from hachi.channels import telegram_setup as ts
 from hachi.cli.main import app
+from hachi.core.security import CredentialVault, KeyStoreError
+from hachi.gateway.connector_credentials import store_apikey_fields
+from hachi.integrations.oauth_flow import get_apikey_credential
 
 runner = CliRunner()
 
@@ -138,6 +141,42 @@ class TestSaveToken:
 
         with pytest.raises(ValueError):
             ts.save_token("   ", vault=_FakeVault())
+
+
+@pytest.mark.usefixtures("isolated_hachi_home")
+class TestTokenSharedWithIntegrations:
+    """BB-1504: the web UI and the channel saved the token under different names."""
+
+    @pytest.fixture(autouse=True)
+    def _own_store(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HACHI_SECRET_STORE", "dotenv")
+        monkeypatch.delenv(ts.TELEGRAM_TOKEN_ENV, raising=False)
+
+    def test_the_channel_uses_the_token_from_the_web_ui(self) -> None:
+        store_apikey_fields("telegram", {"telegram_bot_token": "123:web"})
+
+        assert ts.resolve_token(None) == "123:web"
+
+    def test_a_token_from_hachi_set_replaces_the_one_from_the_setup(self) -> None:
+        ts.save_token("123:setup")
+        CredentialVault().set_token("telegram_bot_token", "123:set")
+
+        assert ts.resolve_token(None) == "123:set"
+
+    def test_the_newer_token_wins(self) -> None:
+        store_apikey_fields("telegram", {"telegram_bot_token": "123:web"})
+        ts.save_token("123:setup")
+        assert ts.resolve_token(None) == "123:setup"
+        assert get_apikey_credential("telegram", "telegram_bot_token") == "123:setup"
+
+        store_apikey_fields("telegram", {"telegram_bot_token": "123:web-again"})
+        assert ts.resolve_token(None) == "123:web-again"
+
+    def test_a_locked_key_store_means_no_token(self) -> None:
+        locked = MagicMock()
+        locked.get_token.side_effect = KeyStoreError("The key store is locked.")
+
+        assert ts.resolve_token(None, vault=locked, env={}) is None
 
 
 # --------------------------------------------------------------------------- #

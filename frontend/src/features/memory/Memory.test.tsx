@@ -28,7 +28,7 @@ const SAID = {
 };
 const SOURCES = '/memory/facts/profile%3Apref-1/sources';
 
-let facts: (typeof PUNE)[];
+let facts: (typeof PUNE & { redacted?: boolean })[];
 let sources: () => Promise<{ items: object[] }>;
 
 beforeEach(() => {
@@ -164,6 +164,16 @@ describe('deleting a fact', () => {
     expect(send.mock.calls).toEqual([
       ['DELETE', '/memory/facts/profile%3Apref-1?erase_messages=true'],
     ]);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('offers neither undo nor an edit for a fact with a hidden secret', async () => {
+    // Both would save the placeholder in place of the secret (BB-1503).
+    facts = [{ ...PUNE, redacted: true }, DOG];
+    const dialog = await openDeleteDialog();
+    expect(screen.getAllByRole('button', { name: 'Edit fact', hidden: true })).toHaveLength(1);
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Fact forgotten')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 

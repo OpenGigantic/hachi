@@ -82,6 +82,32 @@ def get_apikey_credential(connector_id: str, field_key: str) -> str | None:
         return None
 
 
+def find_apikey_credential(
+    vault: CredentialVault, connector_id: str, field_key: str
+) -> tuple[str, str] | None:
+    """Find a credential field under the name of the web UI, or else that of the CLI.
+
+    Args:
+        vault: The vault to look in.
+        connector_id: Connector slug.
+        field_key: Credential field key, which is also the name that ``hachi set`` uses.
+
+    Returns:
+        The name it is stored under and its value, or ``None`` if neither name has one.
+
+    Raises:
+        KeyStoreError: The key store can't be read.
+    """
+    for name in (_apikey_vault_key(connector_id, field_key), field_key):
+        try:
+            value = vault.get_token(name)
+        except ValueError:  # Nothing is stored under this name.
+            continue
+        if value:
+            return name, str(value)
+    return None
+
+
 def clear_apikey_credentials(connector_id: str) -> None:
     """Remove all stored apikey credentials for a connector.
 

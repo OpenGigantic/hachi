@@ -22,6 +22,7 @@ from hachi.core.config import (
     read_env,
 )
 from hachi.core.security import CredentialVault
+from hachi.integrations.oauth_flow import find_apikey_credential
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -66,7 +67,8 @@ def resolve_token(
 ) -> str | None:
     """Resolve the bot token from the highest-priority available source.
 
-    Priority: explicit ``--token`` flag → ``TELEGRAM_BOT_TOKEN`` env → vault.
+    Priority: explicit ``--token`` flag → ``TELEGRAM_BOT_TOKEN`` env → vault, where a token
+    from the web UI comes before one from the setup or ``hachi set``.
     Returns ``None`` when no token is configured anywhere.
     """
     if explicit and explicit.strip():
@@ -78,19 +80,23 @@ def resolve_token(
 
     vault = vault or CredentialVault()
     try:
-        stored: str | None = vault.get_token(TELEGRAM_TOKEN_KEY)
-        return stored
-    except Exception:  # noqa: BLE001 - an absent token or an unreadable vault means no token
-        # get_token raises when the credential is absent; treat as "not set".
+        found = find_apikey_credential(vault, "telegram", TELEGRAM_TOKEN_KEY)
+    except Exception:  # noqa: BLE001 - an unreadable vault means no token
         return None
+    return found[1] if found is not None else None
 
 
 def save_token(token: str, *, vault: CredentialVault | None = None) -> None:
-    """Persist the bot token to the credential vault."""
+    """Persist the bot token to the credential vault, also over one from the web UI."""
     cleaned = (token or "").strip()
     if not cleaned:
         raise ValueError("Telegram bot token cannot be empty")
-    (vault or CredentialVault()).set_token(TELEGRAM_TOKEN_KEY, cleaned)
+    vault = vault or CredentialVault()
+    vault.set_token(TELEGRAM_TOKEN_KEY, cleaned)
+    found = find_apikey_credential(vault, "telegram", TELEGRAM_TOKEN_KEY)
+    if found is not None and found[0] != TELEGRAM_TOKEN_KEY:
+        # The web UI's copy is read first, so an old one would win over this token.
+        vault.set_token(found[0], cleaned)
 
 
 def load_allowlist(*, paths: HachiPaths | None = None) -> list[str]:

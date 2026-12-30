@@ -52,6 +52,7 @@ Configuration
 
 from hachi.integrations.oauth_flow._apikey import (
     clear_apikey_credentials,
+    find_apikey_credential,
     get_apikey_credential,
     is_apikey_connector_configured,
     store_apikey_credential,
@@ -84,6 +85,7 @@ __all__ = [
     "all_connector_statuses",
     "clear_apikey_credentials",
     "connector_status",
+    "find_apikey_credential",
     "get_apikey_credential",
     "is_apikey_connector_configured",
     "oauth_callback",

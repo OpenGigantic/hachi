@@ -135,6 +135,8 @@ export interface Fact {
   id: string;
   text: string;
   source: string;
+  /** The text has a placeholder for a secret, so saving it again would lose the secret. */
+  redacted?: boolean;
 }
 
 export interface MemGroup {
