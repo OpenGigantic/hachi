@@ -1472,12 +1472,13 @@ class AgentSession(TurnRewindMixin):
 
     def _chat_impl_inner(self, user_input: str, *, turn_id: str, surface: str) -> str:
         """Inner implementation body (runs inside the agent.turn root span)."""
+        request_id = start_turn(turn_id)
         self._emit_event(
             SESSION_CHAT_STARTED,
             {
                 "turn_id": turn_id,
                 "session_id": self._session_id,
-                "request_id": start_turn(turn_id),
+                "request_id": request_id,
                 "user_input": user_input,
                 "prompt_preview": user_input[:140],
                 **read_totals(self.loop),
@@ -1493,6 +1494,7 @@ class AgentSession(TurnRewindMixin):
             self._emit_event(BUDGET_EXCEEDED, {"reason": daily_cap_reason})
             return self._complete_turn(turn_id, f"[BUDGET LIMIT REACHED] {daily_cap_reason}")
 
+        self._prepare_failed_turn(user_input, request_id)
         new_facts = self._refresh_memory_block()
 
         # 2. Recall for this message. The previous turn's prefetch embeds new facts ahead of
@@ -1554,7 +1556,11 @@ class AgentSession(TurnRewindMixin):
         checkpoint = self.memory.capture_turn_checkpoint()
         user_message = self.loop.add_user_message(user_input)
         # loop.run() may return None (e.g. empty content path); normalize to str
-        with turn_approvals(self.action_approver) as approvals, watch_memory() as changes:
+        with (
+            self._failed_turn_guard(user_input, request_id, user_message, checkpoint),
+            turn_approvals(self.action_approver) as approvals,
+            watch_memory() as changes,
+        ):
             turn_context = replace(turn_context, approvals=approvals)
             response: str = self.loop.run(turn_context=turn_context) or ""
         if turn_outcome(response) is TurnOutcome.DECLINED:
