@@ -11945,6 +11945,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Keep `_SPAStaticFiles._NON_SPA_PREFIXES` equal to the gateway's registered multi-segment API namespaces, so a missing API route stays a 404.
 - Locked by: `tests/test_serve_frontend_routing.py::test_unknown_gateway_api_subpaths_return_404_not_spa` and `tests/test_serve_frontend_routing.py::test_every_gateway_api_prefix_is_excluded_from_spa_fallback`.
 
+### BB-1514: `hachi.sdk.is_compatible` crashed on malformed strings and had no major-version rule
+
+- Symptom: Malformed version strings such as `""` or `"1"` raised raw `ValueError` or `IndexError`, and `is_compatible` did not enforce a major-version rule, so that rule was a contract gap.
+- Root cause: `is_compatible` compared raw parsed tuples with `>=` without checking major-version equality or validating the semver format.
+- Fix: Validate both strings against `MAJOR.MINOR[.PATCH]` (raising `SDKVersionError`, a `HachiError` subclass, on invalid input) and require equal major versions plus `(minor, patch) >= required`.
+- Avoid: Never implement semver compatibility as plain tuple `>=`, because a higher major version breaks compatibility.
+- Locked by: `tests/test_sdk_completeness.py::test_is_compatible_rejects_mismatched_major_version` and `::test_is_compatible_rejects_malformed_version_strings`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
