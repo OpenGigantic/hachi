@@ -163,10 +163,15 @@ def _check_copy_or_move(
     denied = _check_all(gate, [dst], "write")
     if denied is None and is_move:
         # Allow a plain, non-overwriting move when both source and destination
-        # are inside allowed writable folders (issue #1012).
+        # are inside allowed writable folders (issue #1012). A link leaves the
+        # folder it is in, so check that folder too, not only what it points to.
         if not force and not os.path.lexists(dst):
-            src_denied = _check_all(gate, srcs, "write")
-            if src_denied is None:
+            entries = [locate_entry(tok, effective_cwd) for tok in args[:-1]]
+            link_folders = [entry.parent for entry in entries if entry.is_symlink()]
+            if (
+                _check_all(gate, link_folders, "write") is None
+                and _check_all(gate, srcs, "write") is None
+            ):
                 return None
         return _check_removals(gate, args[:-1], effective_cwd)
     # Not "read", because the size limit is for text that Hachi shows (BB-517).

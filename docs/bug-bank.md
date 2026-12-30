@@ -11905,6 +11905,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Allow the home route to load in tests that open a conversation.
 - Locked by: `frontend/tests/navigation.test.tsx` and `frontend/src/features/memory/Memory.test.tsx`.
 
+### BB-1511: A move took a link out of a blocked folder
+
+- Symptom: `mv ../private/link here` moved a link out of a blocked folder when the link pointed at an allowed file.
+- Root cause: the plain-move allowance checked the resolved sources, and `PermissionGate.check_path` follows a link, so the folder that the link is in was never checked.
+- Fix: the allowance checks the folder of each source that is a link with `locate_entry`, so the link's own folder is checked as well as the path it points to.
+- Avoid: When a move can bypass delete permission, check the entry's own folder without following the link as well as the path it points to.
+- Locked by: `tests/unit/tools/test_one_reading_of_commands.py` (`test_a_link_does_not_hide_the_folder_that_changes`).
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
