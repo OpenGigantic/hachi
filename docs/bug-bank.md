@@ -11962,7 +11962,7 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Never implement semver compatibility as plain tuple `>=`, because a higher major version breaks compatibility.
 - Locked by: `tests/test_sdk_completeness.py::test_is_compatible_rejects_mismatched_major_version` and `::test_is_compatible_rejects_malformed_version_strings`.
 
-### BB-1514: On Windows, the desktop app of a checkout stopped its own gateway
+### BB-1520: On Windows, the desktop app of a checkout stopped its own gateway
 
 - Symptom: `cargo run` in `desktop` showed "Hachi can't start" with exit code 1, although the log of the gateway had no error.
 - Root cause: The `python.exe` of a virtual environment on Windows runs the real Python as a second process.
