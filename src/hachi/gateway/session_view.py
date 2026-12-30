@@ -72,6 +72,14 @@ class SessionView:
             return self.session_id
         return saved.gateway_id if sessions.is_live(saved.gateway_id) else saved.saved_id
 
+    def gateway_id(self) -> str:
+        """Return the id that the session's events are recorded under, now or once it resumes."""
+        sessions = self.plane.saved_sessions
+        if sessions is None or sessions.is_live(self.session_id):
+            return self.session_id
+        saved = sessions.find(self.session_id, self.caller_hash)
+        return saved.gateway_id if saved else self.session_id
+
     def live_session(self) -> str | None:
         """Return the gateway id of the live session, or None if the caller may use none."""
         target = self.target()

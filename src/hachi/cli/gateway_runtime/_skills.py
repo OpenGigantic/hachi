@@ -11,6 +11,7 @@ from hachi.cli.gateway_runtime._base import _RuntimeBase
 from hachi.core.runtime.forgetting import forget_fact, open_stores
 from hachi.core.security import redact_secrets
 from hachi.gateway.control_plane import GatewayProtocolError
+from hachi.gateway.memory_listing import list_memory
 from hachi.gateway.skill_library import list_skills, load_skill_library
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ class _SkillsMixin(_RuntimeBase):
         with self._agents_lock:
             agent = next(iter(self._agents.values()), None)
         if agent is None:
-            return {"groups": [], "blocked": [], "proposed": None}
+            return list_memory(self._resting_memory.open())
         return agent.snapshot_memory_facts()
 
     def get_memory_recall(self, query: str, top_k: int = 8) -> list[dict[str, Any]]:
@@ -47,10 +48,14 @@ class _SkillsMixin(_RuntimeBase):
         """
         with self._agents_lock:
             agent = next(iter(self._agents.values()), None)
-        if agent is None:
+        if agent is not None:
+            search = agent.search_memory
+        elif (memory := self._resting_memory.open()) is not None:
+            search = memory.search
+        else:
             return []
         try:
-            rows = agent.search_memory(query, top_k=top_k)
+            rows = search(query, top_k=top_k)
         except Exception:
             return []
         results: list[dict[str, Any]] = []

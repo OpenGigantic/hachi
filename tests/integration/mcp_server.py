@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -50,10 +51,17 @@ def tool(name: str, description: str = "Does something.", **more: Any) -> dict[s
 
 
 class McpServer(ThreadingHTTPServer):
-    """Speaks MCP over streamable HTTP, with a session id."""
+    """Speaks MCP over streamable HTTP, with a session id, or over a stream of events."""
 
-    def __init__(self) -> None:
-        super().__init__(("127.0.0.1", 0), _McpHandler)
+    def __init__(self, *, has_stream: bool = False) -> None:
+        super().__init__(("127.0.0.1", 0), _StreamHandler if has_stream else _McpHandler)
+        self.path = "/sse" if has_stream else "/mcp"
+        # What each request had as its authorization.
+        self.authorizations: list[str | None] = []
+        # Where a client with a stream is told to send its requests, if not to this server.
+        self.other_address = ""
+        # The answers that wait for the stream of each session.
+        self.streams: dict[str, queue.Queue[dict[str, Any]]] = {}
         self.tools = [tool("read_item")]
         # The next tool call replaces the tools with these, and says so before it answers.
         self.next_tools: list[dict[str, Any]] | None = None
@@ -74,8 +82,8 @@ class McpServer(ThreadingHTTPServer):
 
     @property
     def url(self) -> str:
-        """The address that a client posts to."""
-        return f"http://127.0.0.1:{self.server_port}/mcp"
+        """The address that a person gives to a client."""
+        return f"http://127.0.0.1:{self.server_port}{self.path}"
 
     @property
     def calls_run(self) -> list[str]:
@@ -136,6 +144,7 @@ class _McpHandler(BaseHTTPRequestHandler):
     server: McpServer
 
     def do_POST(self) -> None:
+        self.server.authorizations.append(self.headers.get("Authorization"))
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if request["method"] == "tools/call":
             self.server.during_call()
@@ -153,10 +162,45 @@ class _McpHandler(BaseHTTPRequestHandler):
         """Keep the test output free of request lines."""
 
 
+class _StreamHandler(BaseHTTPRequestHandler):
+    """Sends every answer as an event on the stream that the client opened first."""
+
+    server: McpServer
+
+    def do_GET(self) -> None:
+        self.server.authorizations.append(self.headers.get("Authorization"))
+        if self.path != self.server.path:
+            self.send_error(404)
+            return
+        session = self.server.start_session()
+        answers = self.server.streams[session] = queue.Queue()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        address = f"{self.server.other_address}/messages?session={session}"
+        self.wfile.write(f"event: endpoint\ndata: {address}\n\n".encode())
+        while True:
+            self.wfile.write(f"event: message\ndata: {json.dumps(answers.get())}\n\n".encode())
+
+    def do_POST(self) -> None:
+        self.server.authorizations.append(self.headers.get("Authorization"))
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        session = self.path.rpartition("=")[2]
+        _status, messages = self.server.answer(request, session)
+        for message in messages:
+            self.server.streams[session].put(message)
+        self.send_response(202)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep the test output free of request lines."""
+
+
 @contextmanager
-def running_mcp_server() -> Iterator[McpServer]:
-    """Run a server until the block ends."""
-    server = McpServer()
+def running_mcp_server(*, has_stream: bool = False) -> Iterator[McpServer]:
+    """Run a server until the block ends. With *has_stream*, it answers on a stream of events."""
+    server = McpServer(has_stream=has_stream)
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:

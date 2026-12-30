@@ -1,0 +1,66 @@
+[package]
+name = "hachi-desktop"
+version = "0.5.0"
+description = "Hachi in a desktop window"
+authors = ["Open Gigantic"]
+license = "Apache-2.0"
+repository = "https://github.com/OpenGigantic/hachi"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.13", features = [] }
+tauri-plugin-log = "2.10"
+tauri-plugin-opener = "2.7"
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-window-state = "2.5"
+thiserror = "2"
+# The gateway listens on this computer only, so the client needs no TLS.
+ureq = { version = "3.6", default-features = false, features = ["json"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSDictionary", "NSError", "NSString", "NSUserDefaults", "NSValue"] }
+objc2-user-notifications = "0.3"
+objc2-web-kit = { version = "0.3", features = ["block2"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+# Lets `cargo test` run the tests that open the app's windows on your screen.
+window-tests = []
+
+[[test]]
+name = "native"
+path = "tests/native/main.rs"
+required-features = ["window-tests"]
+
+[lints.rust]
+# Only src/webview, which calls the frameworks of macOS, may allow it.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

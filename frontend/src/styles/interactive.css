@@ -278,21 +278,6 @@ g:focus-visible > .og-focus-ring {
   background: var(--hachi-cream);
 }
 
-/* Integrations MCP delete / confirm-delete button */
-.hachi-mcp-delete-btn {
-  background: transparent;
-  border: none;
-  color: var(--hachi-muted);
-}
-.hachi-mcp-delete-btn:hover:not(:disabled):not([data-confirm="true"]) {
-  background: var(--hachi-cream);
-}
-.hachi-mcp-delete-btn[data-confirm="true"] {
-  background: var(--hachi-danger-tint);
-  border: 0.5px solid var(--hachi-danger);
-  color: var(--hachi-danger-fg);
-}
-
 /* Home screen */
 .hachi-decline-btn-risk:hover {
   opacity: 0.9;

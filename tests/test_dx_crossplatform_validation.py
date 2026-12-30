@@ -176,8 +176,8 @@ class TestCrossPlatformDaemonGeneration:
         captured: dict[str, bytes] = {}
 
         def fake_runner(cmd: list[str], **_kwargs: Any) -> Any:
-            xml_idx = cmd.index("/xml") + 1
-            captured["raw"] = Path(cmd[xml_idx]).read_bytes()
+            if "/xml" in cmd:
+                captured["raw"] = Path(cmd[cmd.index("/xml") + 1]).read_bytes()
             return MagicMock(returncode=0)
 
         cfg = DaemonConfig(log_path=tmp_path / "gw.log")

@@ -97,6 +97,8 @@ uv run hachi serve --open   # the same server, then the UI in your browser
 ```
 
 `hachi serve --open` opens the browser only after the gateway answers readiness, so the page is never a dead tab.
+
+The [desktop app](docs/guides/desktop-app.md) for macOS, Windows, and Linux shows the same web UI in a window of its own and starts Hachi for you.
 Set `HACHI_NO_BROWSER=1` to print the URL instead, for a machine with no display.
 `hachi quickstart` offers the same hand-off first on its last screen when it finds a build.
 

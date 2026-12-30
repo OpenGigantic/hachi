@@ -404,6 +404,7 @@ tests/unit/core/runtime/test_job_handlers.py,Jobs & Scheduling
 tests/unit/core/security/test_command_policy.py,Security & Trust
 tests/unit/core/security/test_process_containment.py,Security & Trust
 tests/unit/core/sessions/test_session_links.py,Persistence & Data Integrity
+tests/unit/desktop/test_bundle_runtime.py,QA Infrastructure
 tests/unit/core/sessions/test_turn_search.py,Memory & Context
 tests/unit/core/storage/test_document_extraction.py,Files & Workspace
 tests/unit/core/storage/test_full_text.py,Memory & Context
@@ -445,6 +446,7 @@ tests/unit/integrations/test_github_issue_listing.py,Tools & Integrations
 tests/unit/integrations/test_gmail_reply_recipient.py,Tools & Integrations
 tests/unit/integrations/test_google_client.py,Tools & Integrations
 tests/unit/integrations/test_google_drive_upload.py,Files & Workspace
+tests/unit/integrations/google/test_docs_read_tables.py,Tools & Integrations
 tests/unit/integrations/test_meet_monitor.py,Messaging & Channels
 tests/unit/integrations/test_oauth_token_store.py,Security & Trust
 tests/unit/integrations/test_rest_pinning.py,Security & Trust
@@ -571,6 +573,10 @@ tests/integration/test_unanswered_questions.py,Memory & Context
 tests/integration/test_unfinished_calls.py,LLM & Providers
 tests/integration/test_unreadable_settings_pages.py,API & Gateway
 tests/test_approval_session_ownership.py,API & Gateway
+tests/unit/benchmarks/desktop/test_figures.py,QA Infrastructure
+tests/unit/benchmarks/desktop/test_processes.py,QA Infrastructure
+tests/unit/benchmarks/desktop/test_results.py,QA Infrastructure
+tests/unit/benchmarks/desktop/test_sampling.py,QA Infrastructure
 tests/unit/benchmarks/longmemeval/test_answer.py,AI Evaluation
 tests/unit/benchmarks/longmemeval/test_code_version.py,AI Evaluation
 tests/unit/benchmarks/longmemeval/test_dataset.py,AI Evaluation
@@ -760,3 +766,12 @@ tests/unit/tools/test_times_beside_lengths.py,Files & Workspace
 tests/unit/tools/test_advice_about_times.py,Files & Workspace
 tests/unit/tools/test_one_number_in_two_columns.py,Files & Workspace
 tests/integration/test_calls_between_providers.py,LLM & Providers
+tests/e2e/test_serve_without_key.py,Configuration & Onboarding
+tests/unit/gateway/test_jarvis_bridge.py,API & Gateway
+tests/integration/test_service_updates.py,Core Runtime & Lifecycle
+tests/e2e/test_gateway_web_ui.py,Core Runtime & Lifecycle
+tests/integration/test_encrypted_model_calls.py,LLM & Providers
+tests/unit/core/llm/test_shared_tls.py,LLM & Providers
+tests/integration/test_connections_at_the_end.py,LLM & Providers
+tests/integration/test_memory_without_a_conversation.py,Memory & Context
+tests/unit/gateway/test_idle_connections.py,API & Gateway

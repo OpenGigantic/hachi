@@ -695,6 +695,7 @@ class SseTransport(MCPTransport):
         self._reader_dead: bool = False
         self._reader_thread: threading.Thread | None = None
         self._message_endpoint: str | None = None  # discovered from SSE handshake
+        self._sse_stream: Any = None  # what closes the httpx streaming response
         self._sse_response: Any = None  # httpx streaming response
         self._client: Any = None  # httpx.Client
 
@@ -720,7 +721,7 @@ class SseTransport(MCPTransport):
                 timeout=self._request_timeout_seconds,
                 follow_redirects=False,
             )
-            self._sse_response = _remote_guard.open_pinned_sse_stream(
+            self._sse_stream, self._sse_response = _remote_guard.open_pinned_sse_stream(
                 self._client, self._base_url, self._headers
             )
 
@@ -812,8 +813,8 @@ class SseTransport(MCPTransport):
         with self._response_cv:
             self._response_cv.notify_all()
         try:
-            if self._sse_response is not None:
-                self._sse_response.__exit__(None, None, None)
+            if self._sse_stream is not None:
+                self._sse_stream.__exit__(None, None, None)
         except Exception:
             pass
         try:
@@ -821,7 +822,7 @@ class SseTransport(MCPTransport):
                 self._client.close()
         except Exception:
             pass
-        self._sse_response = None
+        self._sse_stream = self._sse_response = None
         self._client = None
         if self._reader_thread and self._reader_thread.is_alive():
             self._reader_thread.join(timeout=0.5)

@@ -513,7 +513,7 @@ def _with_voice(voice_cfg: object, config: ResolvedConfig | None = None) -> Reso
 
 
 def _media_type_to_ext(media_type: str) -> str:
-    """Map a MIME media type to a file extension for temp files."""
+    """Map a MIME media type, with or without its parameters, to a file extension."""
     _map = {
         "audio/wav": ".wav",
         "audio/wave": ".wav",
@@ -526,4 +526,4 @@ def _media_type_to_ext(media_type: str) -> str:
         "audio/flac": ".flac",
         "audio/ogg": ".ogg",
     }
-    return _map.get(media_type.lower(), ".wav")
+    return _map.get(media_type.partition(";")[0].strip().lower(), ".wav")

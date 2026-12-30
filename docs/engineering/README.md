@@ -11,6 +11,7 @@ How to write docs, comments, and commit messages is in [the style guide](../styl
 | [Structure](structure.md) | The repository root, layers, packages, public APIs, size limits, naming, extension points, and where new code goes. |
 | [Python](python.md) | Functions and classes, passing dependencies in, types, data models, errors, logging, configuration, concurrency, storage, and dependencies. |
 | [TypeScript](typescript.md) | The web UI: feature folders, components, data from the gateway, state, styling, and types. |
+| [Rust](rust.md) | The desktop app: modules, errors, threads, calls to the system, and tests. |
 | [Gateway API](api.md) | Where routes live, thin handlers, the error shape, versions, and naming. |
 | [Tests](testing.md) | Layout, naming, fakes and mocks, and coverage. |
 | [Test suite guide](../testing/test-suite-guide.md) | Step-by-step commands for focused tests, the full suite, frontend checks, preflight, and CI. |
@@ -23,7 +24,7 @@ The decisions behind the standard are recorded in three ADRs:
 
 ## Rules for every change
 
-These rules apply in both languages.
+These rules apply in every language.
 No tool catches all of them, so reviewers check them on every pull request.
 
 ### Write only what the task needs

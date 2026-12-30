@@ -26,8 +26,11 @@ from hachi.gateway.control_plane import (
 if TYPE_CHECKING:
     from hachi.gateway.session_view import SessionView
 
-# How often a stream looks for more events after a batch arrives. Text arrives in small pieces.
-_BUSY_PAUSE_SECONDS = 0.05
+# How long a stream lets events gather after it woke up. Text arrives in small pieces, and a
+# browser draws the whole message again for each batch. It is also the least time between two
+# chunks: of those that arrive together, WebKit 26 can give the page only the first one until
+# more data comes, which hid approval requests (BB-1480).
+_BUSY_PAUSE_SECONDS = 0.033
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +68,10 @@ class _Source:
     session_id: str
     view: SessionView | None
 
+    def gateway_id(self) -> str:
+        """Return the id that the session's events are recorded under."""
+        return self.session_id if self.view is None else self.view.gateway_id()
+
     def live_session(self) -> str | None:
         """Return the id of the live session, or None if there is none for this caller."""
         return self.session_id if self.view is None else self.view.live_session()
@@ -90,26 +97,31 @@ async def session_event_stream(
 
     The stream ends after ``window.max_idle_cycles`` idle polls, when the client
     disconnects, or when the session closes. A session that answers a message isn't idle,
-    and neither is one whose approval request waits for a person. While a turn runs with no
-    new events, the stream waits on the running-turns bell for up to ``poll_interval``.
+    and neither is one whose approval request waits for a person.
+
+    While there is nothing new, the stream waits for up to ``poll_interval``. The session's
+    bell wakes it when an event is recorded, and then it pauses for a moment after each look
+    at the log, so that quick text arrives in batches. Each batch is one chunk.
 
     With a *view*, each poll finds the session anew, because a client opens the stream of a
     saved conversation before the message that resumes it, under another id.
     """
     source = _Source(control_plane, session_id, view)
     turns = control_plane.running_turns
-    cursor, idle = window.after, 0
+    cursor, idle, was_woken = window.after, 0, False
     live_id: str | None = session_id
     yield ": connected\n\n"
-    with turns.bell() as bell:
+    await asyncio.sleep(_BUSY_PAUSE_SECONDS)
+    session_ids = {session_id, await anyio.to_thread.run_sync(source.gateway_id)}
+    with turns.bell(session_ids) as bell:
         while True:
             if await request.is_disconnected():
                 live_id = await anyio.to_thread.run_sync(source.live_session)
                 await anyio.to_thread.run_sync(_handle_disconnect, control_plane, live_id)
                 break
+            bell.clear()  # First, so that it rings again for what comes after each look.
             # Asked before the poll: a turn records its last event before it stops running.
-            is_running = turns.is_running(session_id) or turns.is_running(live_id)
-            bell.clear()
+            is_running = any(turns.is_running(each) for each in session_ids)
             try:
                 live_id, batch = await anyio.to_thread.run_sync(source.poll, cursor)
             except (GatewayProtocolError, GatewayUnavailableError):
@@ -117,30 +129,35 @@ async def session_event_stream(
                 # so it ends with an event instead of an error.
                 yield "event: closed\ndata: {}\n\n"
                 break
-            for event in batch.get("events", []):
-                cursor, idle = event["sequence"], 0
-                yield _format(event)
-            if batch.get("events"):
+            events = batch.get("events", [])
+            if events:
+                cursor, idle = events[-1]["sequence"], 0
+                yield "".join(map(_format, events))
+            if events or was_woken:
+                was_woken = False
                 await asyncio.sleep(_BUSY_PAUSE_SECONDS)
                 continue
             if is_running:
-                await _wait(bell, window.poll_interval)
+                was_woken = await _wait(bell, window.poll_interval)
                 continue
-            idle += 0 if _waits_for_approval(live_id) else 1
-            if idle >= window.max_idle_cycles:
+            is_idle = not _waits_for_approval(live_id)
+            if is_idle and idle + 1 >= window.max_idle_cycles:
                 break
             yield ": keepalive\n\n"
-            await _wait(bell, window.poll_interval)
+            await asyncio.sleep(_BUSY_PAUSE_SECONDS)
+            was_woken = await _wait(bell, window.poll_interval)
+            idle += is_idle and not was_woken
 
 
 def _format(event: dict[str, Any]) -> str:
     return f"id: {event['sequence']}\nevent: {event['event_type']}\ndata: {json.dumps(event)}\n\n"
 
 
-async def _wait(bell: asyncio.Event, seconds: float) -> None:
-    """Wait until a session starts to answer a message, or for some time at most."""
+async def _wait(bell: asyncio.Event, seconds: float) -> bool:
+    """Wait for some time at most, and return whether the bell rang before it was over."""
     if seconds <= 0.0:
         await asyncio.sleep(0)
-        return
+        return False
     with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(bell.wait(), timeout=seconds)
+        return await asyncio.wait_for(bell.wait(), timeout=seconds)
+    return False

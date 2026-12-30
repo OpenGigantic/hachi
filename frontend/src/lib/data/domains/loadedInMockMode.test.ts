@@ -1,7 +1,7 @@
 // In mock mode every loader that owns a `loaded` flag must still set it, or its
 // screen shows its loading message forever over the seeded fixtures (BB-197).
-// The review and approvals loaders are covered beside them, in
-// features/review/data.mockMode.test.ts and features/approvals/data.mockMode.test.ts.
+// The review, approvals, and integrations loaders are covered beside them, in the
+// data.mockMode.test.ts file of each feature.
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -16,13 +16,11 @@ vi.mock('../client', async (importOriginal) => {
 });
 
 import { useStore } from '../../store/store';
-import { loadIntegrations } from './integrations';
 import { loadMemory } from './memory';
 import { loadOg } from './og';
 import { loadWork } from './work';
 
 const LOADERS = [
-  ['integrations', loadIntegrations],
   ['memory', loadMemory],
   ['og', loadOg],
   ['work', loadWork],

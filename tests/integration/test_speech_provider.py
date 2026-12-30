@@ -5,6 +5,7 @@ The network is replaced: every request is answered here, and its address and key
 
 from __future__ import annotations
 
+import re
 import socket
 from collections.abc import Callable
 from pathlib import Path
@@ -52,12 +53,14 @@ class Network:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.last_body = b""
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         bearer = request.headers.get("Authorization", "").removeprefix("Bearer ")
         # The address can be the one that the name was checked to have, so read the name.
         host = request.headers["Host"]
         self.sent.append((host, request.headers.get("xi-api-key") or bearer))
+        self.last_body = request.read()
         if request.url.path.endswith("/transcriptions"):
             return httpx.Response(200, json={"text": "The meeting is at noon."})
         return httpx.Response(200, content=b"audio")
@@ -314,3 +317,13 @@ def test_a_session_keeps_speech_from_a_provider_that_nobody_chose(
 def test_the_environment_alone_gives_speech_only_its_own_key(network: Network) -> None:
     assert not SpeechToText.from_env().is_configured()
     assert not TextToSpeech.from_env().is_configured()
+
+
+@pytest.mark.parametrize("content_type", ["audio/webm", "audio/webm;codecs=opus"])
+def test_a_recording_keeps_the_name_of_its_format(network: Network, content_type: str) -> None:
+    """BB-1486: a browser names the codec too, and the server then got a WebM file as .wav."""
+    _save(OPENAI_CHAT)
+
+    voice_endpoints.transcribe(b"0" * 1_000, filename="a.webm", content_type=content_type)
+
+    assert re.search(rb'filename="[^"]+\.webm"', network.last_body)

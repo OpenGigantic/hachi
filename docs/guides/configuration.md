@@ -736,6 +736,10 @@ max_session_tokens = 500000
 | `HACHI_CORS_ORIGINS` | `localhost:5173,4173` | Comma list of allowed CORS origins (`*` for any). |
 | `HACHI_NO_BROWSER` | unset | Set to `1` so `hachi serve --open` and the quickstart hand-off print the URL instead of opening a browser. |
 
+`hachi gateway` serves only the API.
+Add `--web-ui` to serve the web UI too, as `hachi serve` does.
+When Hachi finds no build of the web UI, it says so and serves only the API.
+
 `hachi serve` serves the web UI from the gateway, so the browser needs the bearer token to call protected routes.
 When it opens the UI, it puts the token in the URL fragment (`http://127.0.0.1:8787/#token=<token>`), which the browser never sends to the server or in the `Referer` header.
 The page moves the token into `sessionStorage` for that tab and removes the fragment with `history.replaceState`, so it does not stay in the address bar.
@@ -810,6 +814,8 @@ They authenticate over `httpx` (a base dependency) via OAuth (Google) or pasted 
 ## Always-on background daemon
 
 Hachi can run the gateway as a persistent background service that starts automatically when you log in.
+The service also serves the web UI, at `http://127.0.0.1:8787` unless you choose another address or port.
+The page asks you to sign in with the gateway token, as described in [the gateway section](#gateway-hachi-gateway).
 This powers proactive scheduling: the `schedule run-due` tick happens continuously without a manual `hachi schedule run-due` call.
 
 ### Install / manage
@@ -835,12 +841,16 @@ hachi daemon stop
 hachi daemon uninstall
 ```
 
+Install again to change the address or the port, or to update a service that an older Hachi installed.
+This replaces the service and restarts it, and an address or port that you don't name goes back to the default.
+A service that an older Hachi installed serves only the API until you do.
+
 ### Platform details
 
 | Platform | Mechanism | Service file |
 |----------|-----------|-------------|
 | macOS | launchd user agent (`launchctl load -w`) | `~/Library/LaunchAgents/ai.hachi.gateway.plist` |
-| Linux | systemd user service (`systemctl --user enable --now`) | `~/.config/systemd/user/hachi.service` |
+| Linux | systemd user service (`systemctl --user enable`, then `restart`) | `~/.config/systemd/user/hachi.service` |
 | Windows | Task Scheduler (`schtasks /sc ONLOGON`) | Task name: `Hachi Gateway` |
 
 The daemon writes stdout/stderr to `{state_dir}/gateway.log` (run `hachi config --paths` to find the path).

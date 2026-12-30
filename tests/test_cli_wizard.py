@@ -688,6 +688,7 @@ def test_quickstart_serve_action_passes_real_values_not_typer_sentinels(
         "port": 8787,
         "no_frontend": False,
         "open_browser": True,
+        "require_key": True,
     }, (
         f"quickstart handed serve() {captured!r}; the gateway host then reached "
         "host.strip() as a Typer OptionInfo sentinel, and the web UI must open "
