@@ -11929,6 +11929,13 @@ The agent pays far more attention to a comment beside the function than to a doc
   When that also fails the error says the file may be damaged and names `rollback_changes`.
 - Avoid: Never write into a document the user may already have; write beside it and swap, and keep the mode of the file being replaced.
 - Locked by: `tests/test_os_tools_atomic_write.py`.
+### BB-1509: `doctor` and `config-validate` ignored invalid `HACHI_MAX_ACTIVE_TOKENS` values
+
+- Symptom: Setting `HACHI_MAX_ACTIVE_TOKENS` to an unusable value such as `24k`, `0`, or `-5` passed both `hachi doctor` and `hachi config-validate` in text and JSON output without warning or failing.
+- Root cause: Neither `validate_config` nor `doctor` read or checked `HACHI_MAX_ACTIVE_TOKENS`, even though `MemoryManager` parses it with `int()`.
+- Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
+- Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
+- Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
