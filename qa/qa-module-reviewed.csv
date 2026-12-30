@@ -442,6 +442,7 @@ tests/unit/gateway/test_slash_commands.py,API & Gateway
 tests/unit/gateway/test_unanswered_turn_fields.py,API & Gateway
 tests/unit/gateway/test_unusable_settings_reply.py,API & Gateway
 tests/unit/integrations/test_calendar_free_slot.py,Jobs & Scheduling
+tests/unit/integrations/google/test_calendar_day_bounds.py,Jobs & Scheduling
 tests/unit/integrations/test_github_issue_listing.py,Tools & Integrations
 tests/unit/integrations/test_gmail_reply_recipient.py,Tools & Integrations
 tests/unit/integrations/test_google_client.py,Tools & Integrations

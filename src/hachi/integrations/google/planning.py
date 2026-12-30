@@ -11,6 +11,8 @@ from __future__ import annotations
 import datetime
 from typing import TYPE_CHECKING
 
+from hachi.core.config import resolve_tzinfo
+from hachi.integrations.google.calendar import day_bounds
 from hachi.integrations.google.service import GoogleService
 
 if TYPE_CHECKING:
@@ -66,9 +68,8 @@ class PlanningService(GoogleService):
 
     def _fetch_events(self, date_iso: str) -> list[str]:
         """Return formatted calendar event lines for *date_iso*."""
-        time_min = f"{date_iso}T00:00:00Z"
-        time_max = f"{date_iso}T23:59:59Z"
         try:
+            time_min, time_max = day_bounds(date_iso)
             response = self.client.get(
                 "/calendar/v3/calendars/primary/events",
                 params={
@@ -182,7 +183,7 @@ class PlanningService(GoogleService):
             email_snippets: Max number of unread email subjects to show.
         """
         if not date_iso:
-            date_iso = datetime.datetime.now(datetime.UTC).astimezone().date().isoformat()
+            date_iso = datetime.datetime.now(resolve_tzinfo()).date().isoformat()
 
         try:
             _d = datetime.date.fromisoformat(date_iso)

@@ -11864,6 +11864,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
 - Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
 
+### BB-1503: The calendar's day was a day in UTC
+
+- Symptom: `google_get_events_for_date` and `google_plan_my_day` left out events in the first or last hours of the user's day, and listed some of the day before or after.
+- Root cause: Both built the range from the date and a fixed `Z`.
+- Fix: `day_bounds` returns two local midnights, and both tools use it.
+- Avoid: A date alone names no instant.
+  Attach the user's time zone before you turn it into one.
+- Locked by: `tests/unit/integrations/google/test_calendar_day_bounds.py`.
 ### BB-1504: Text inside a table was missing from a Google document
 
 - Symptom: `google_read_doc` returned a document without its tables, and didn't say so.
