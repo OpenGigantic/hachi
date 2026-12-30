@@ -57,7 +57,25 @@ fn read_command_line(pid: u32) -> Option<String> {
     run_powershell(&query).ok()
 }
 
-/// Run a PowerShell script without a console window, and return what it printed.
+/// Return whether `pid` is the process `started`, or on Windows one that it started in turn.
+///
+/// The `python.exe` of a virtual environment there runs the real Python as a second process.
+pub(super) fn belongs_to(pid: u32, started: u32) -> bool {
+    #[cfg(windows)]
+    if read_parent(pid) == Some(started) {
+        return true;
+    }
+    pid == started
+}
+
+#[cfg(windows)]
+fn read_parent(pid: u32) -> Option<u32> {
+    let query =
+        format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').ParentProcessId");
+    run_powershell(&query).ok()?.trim().parse().ok()
+}
+
+/// Run a `PowerShell` script without a console window, and return what it printed.
 #[cfg(windows)]
 pub(super) fn run_powershell(script: &str) -> io::Result<String> {
     let output = hide_console(Command::new("powershell"))
