@@ -9,5 +9,7 @@ The ObjectGraph (.og) file format specification (spec/) and the accompanying pap
 Attribution 4.0 International (CC BY 4.0).
 
 Third-party components are used under their own licenses; see the dependency
-declarations in pyproject.toml and uv.lock. The full dependency tree of this
-release has been checked to contain no copyleft (GPL / AGPL / SSPL) licenses.
+declarations in pyproject.toml and uv.lock. The fonts of the web UI are licensed
+under the SIL Open Font License 1.1; see frontend/public/font-licenses.txt. The
+full dependency tree of this release has been checked to contain no copyleft
+(GPL / AGPL / SSPL) licenses.

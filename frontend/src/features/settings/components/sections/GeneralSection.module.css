@@ -146,25 +146,22 @@
   margin-bottom: 16px;
 }
 
-.darkModeRow {
+.themeRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   padding: 11px 0;
   border-bottom: 0.5px solid var(--hachi-line);
 }
 
-.darkModeIcon {
+.themeIcon {
   color: var(--hachi-muted);
   display: inline-flex;
 }
 
-.darkModeLabel {
+.themeLabel {
   flex: 1;
-  display: flex;
-  align-items: center;
-  min-height: calc(var(--space-7) - var(--space-1));
-  cursor: pointer;
   font-size: 14px;
 }
 

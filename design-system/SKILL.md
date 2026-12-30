@@ -14,7 +14,7 @@ A local-first personal AI agent you can trust — it runs long, autonomous tasks
 ## The non-negotiables
 - **One accent.** Torii red `#C94230` — mark + primary actions only, never body text or large fills. Selection, navigation and meters use navy. Cream `#F3E9D2` / bone `#FBF7EF` carry the warmth.
 - **Flat.** No gradients, glows, or shadows beyond a functional focus ring. Hairline 0.5px borders, radius 16 cards.
-- **Two weights only** (400/500). General Sans (display), Inter (body), JetBrains Mono (terminal/code). **Sentence case everywhere; never ALL CAPS.** Wordmark is lowercase `hachi`.
+- **Two weights only** (400/500). Hanken Grotesk (display), Inter (body), JetBrains Mono (terminal/code). **Sentence case everywhere; never ALL CAPS.** Wordmark is lowercase `hachi`.
 - **Voice:** calm, loyal, plainspoken. Address the user as *you*; Hachi speaks of itself in third person ("Hachi is resting"). No emoji.
 - **Cost & permissions are always visible.** Budget reads "spent $X of $Y". The leash prompt is the signature surface — calm and clear, never an error.
 - **Never recolour the mascot.**

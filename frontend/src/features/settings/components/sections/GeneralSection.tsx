@@ -6,8 +6,9 @@ import { useState, useEffect, useId } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
+import { SegmentedControl } from '../../../../components/ui/SegmentedControl';
 import { Switch } from '../../../../components/ui/Switch';
-import { useMediaQuery } from '../../../../lib/hooks/useMediaQuery';
+import type { Theme } from '../../../../lib/ui/theme';
 import { setTierLive, type WizardTier } from '../../../../lib/data/domains/setup';
 import { PanelHeader } from '../panel';
 import styles from './GeneralSection.module.css';
@@ -22,6 +23,12 @@ const TIER_OPTIONS: { k: WizardTier; name: string; desc: string }[] = [
   },
   { k: 'enhanced', name: 'Enhanced', desc: 'Also integrations, such as Google and Slack.' },
   { k: 'power', name: 'Power', desc: 'Every step, including the advanced controls.' },
+];
+
+const THEME_OPTIONS: { value: Theme; label: string }[] = [
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+  { value: 'auto', label: 'Same as system' },
 ];
 
 function SetupButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
@@ -40,10 +47,9 @@ export default function GeneralSection() {
   const navigate = useNavigate();
   const operator = useStore((s) => s.operator);
   const operatorId = useId();
-  const darkModeId = useId();
   const toggleOperator = useStore((s) => s.toggleOperator);
   const theme = useStore((s) => s.theme);
-  const toggleTheme = useStore((s) => s.toggleTheme);
+  const setTheme = useStore((s) => s.setTheme);
   const openSetup = useStore((s) => s.openSetup);
   const tier = useStore((s) => s.setup.tier);
 
@@ -60,10 +66,6 @@ export default function GeneralSection() {
     setPendingTier(t);
     void setTierLive(t);
   }
-
-  const systemIsDark = useMediaQuery('(prefers-color-scheme: dark)');
-  const isDark = theme === 'dark' || (theme === 'auto' && systemIsDark);
-  const themeIcon = isDark ? 'moon' : 'sun';
 
   return (
     <div className={styles.section}>
@@ -204,14 +206,17 @@ export default function GeneralSection() {
       <div className={panelStyles.card}>
         <h3 className={styles.appearanceHeading}>Appearance &amp; account</h3>
 
-        <div className={styles.darkModeRow}>
-          <span className={styles.darkModeIcon}>
-            <Icon name={themeIcon} size={17} />
+        <div className={styles.themeRow}>
+          <span className={styles.themeIcon}>
+            <Icon name="moon" size={17} />
           </span>
-          <label className={styles.darkModeLabel} htmlFor={darkModeId}>
-            Dark mode
-          </label>
-          <Switch id={darkModeId} checked={isDark} onChange={toggleTheme} />
+          <span className={styles.themeLabel}>Theme</span>
+          <SegmentedControl
+            label="Theme"
+            options={THEME_OPTIONS}
+            value={theme}
+            onChange={setTheme}
+          />
         </div>
 
         <div className={styles.setupRow}>

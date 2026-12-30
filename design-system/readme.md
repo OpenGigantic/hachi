@@ -94,10 +94,11 @@ text or large fills.
 - **Status pills** = tinted background + dark same-family text (e.g. amber text on `#FBEBD6`), using
   the `-fg` tokens (`--hachi-working-fg`, `--hachi-success-fg`, `--hachi-danger-fg`) so the text holds 4.5:1.
 - **Secondary text** is `--hachi-muted` `#696460` (`#9C968C` on dark).
+- Dark is the default theme; you can choose light or the system's in the settings.
 - Dark mode: canvas `#16151A`, surface `#201E25`, ink becomes bone. Red stays the anchor in both modes.
 
 ### Type
-- **General Sans** (display/headings) — warm geometric humanist sans. **Inter** (product UI/body).
+- **Hanken Grotesk** (display/headings): warm geometric humanist sans. **Inter** (product UI/body).
   **JetBrains Mono** (CLI/TUI/code/terminal, and inline code on a cream chip).
 - **Two weights only: 400 regular, 500 medium.** No light, no bold, no black.
 - Scale: display 38/42 · heading 24/30 · body 16/26 · small 13/20 · mono 13/22.
@@ -180,10 +181,8 @@ text or large fills.
 ---
 
 ## 6 · Caveats & substitutions
-- **Fonts are CDN-linked, not self-hosted.** General Sans (Fontshare) is the *specified* brand face, so
-  this is not a substitution — but no `@font-face`/binary lives in the repo, so the compiler reports 0
-  fonts. If you want self-hosted webfonts, upload the `.woff2` files and I'll write real `@font-face`
-  rules. Inter + JetBrains Mono come from Google Fonts.
+- **The web UI ships its fonts** in `frontend/src/styles/fonts`, so it looks the same on every system and
+  without a connection. This design system links the same three families from Google Fonts.
 - **Icons use Lucide** (real path data, inline at stroke 1.75). No Hachi-specific icon set was provided
   — if one exists, drop it into `assets/` and I'll swap the kit's `Icon` helper.
 - **Mascot variants** (`hachi-app-icon.svg`, `hachi-mark-knockout.svg`, `hachi-loop.svg`) were derived

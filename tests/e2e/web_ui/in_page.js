@@ -10,7 +10,7 @@ window.inPage = (() => {
     listbox: '[role=listbox]',
     menuitem: '[role=menuitem]',
     option: '[role=option]',
-    radio: '[role=radio]',
+    radio: 'input[type=radio], [role=radio]',
     switch: '[role=switch]',
     tab: '[role=tab]',
     textbox: 'textarea, input[type=text], input:not([type]), input[type=search], [role=textbox]',

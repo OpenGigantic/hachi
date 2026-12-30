@@ -6,6 +6,14 @@ Until 1.0, a minor version can include breaking changes.
 
 ## Unreleased
 
+### Changed
+
+- The web UI is dark by default.
+  Under **Settings**, **General** you can choose dark, light, or the same as your system.
+  If you never chose a theme, Hachi changes to dark once after the update.
+- The web UI ships its fonts, so it no longer loads them from Google and Fontshare, and looks the same without a connection.
+  Headings use Hanken Grotesk.
+
 ## 0.5.0 - 2026-12-30
 
 ### Added

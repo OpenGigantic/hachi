@@ -3,7 +3,7 @@
  * Wordmark is lowercase "hachi". */
 :root {
   /* — families — */
-  --font-display: "General Sans", "Hanken Grotesk", "Mont", system-ui, sans-serif;
+  --font-display: "Hanken Grotesk", system-ui, sans-serif;
   --font-body:    "Inter", "Geist", system-ui, -apple-system, sans-serif;
   --font-mono:    "JetBrains Mono", "Berkeley Mono", ui-monospace, "SF Mono", monospace;
 

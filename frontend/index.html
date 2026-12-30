@@ -1,10 +1,18 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Hachi</title>
+    <script>
+      // Set the theme before the first paint. src/lib/ui/theme.ts decides what the values mean.
+      try {
+        const { state, version } = JSON.parse(localStorage.getItem('hachi-store'));
+        if (state.theme === 'light') document.documentElement.dataset.theme = 'light';
+        if (state.theme === 'auto' && version >= 1) delete document.documentElement.dataset.theme;
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
