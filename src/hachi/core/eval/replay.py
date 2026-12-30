@@ -26,25 +26,31 @@ Anti-fake contract
    checks ``result.passed`` and calls ``raise typer.Exit(code=1)`` when any case
    fails.
 
-Cost limitation
----------------
-``ScriptedLLMClient`` has no real cost meter; it is entirely offline.
-``TurnTrajectory.cost_usd`` is therefore always ``0.0`` for replay-based runs.
-Do NOT include ``max_cost_usd`` assertions in ``DEFAULT_REPLAY_SUITE``; checking
-a real threshold against a synthetic 0.0 cost would be meaningless.  If you
-want to exercise the cost-assertion code path, do it in a unit test with an
-explicit synthetic ``TurnTrajectory``.
+Cost capture
+------------
+``ScriptedLLMClient`` is entirely offline, but ``make_replay_turn_fn`` reads
+accumulated spend from the loop's ``CostTracker``.  ``TurnTrajectory.cost_usd``
+therefore reflects the usage that the scripted responses report instead of a
+hard-coded ``0.0``.  The cases in ``corpus.py`` script responses without token
+usage, so their cost stays ``0.0``.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any
 
 from hachi.core.agent import ExecutionLoop, SubAgentMemory, ToolRegistry
-from hachi.core.eval.runner import EvalCase, EvalCaseResult, TurnTrajectory, run_case
-from hachi.core.llm import LLMResponse
+from hachi.core.eval.runner import (
+    EvalCase,
+    EvalCaseResult,
+    ToolCallRecord,
+    TurnTrajectory,
+    run_case,
+)
+from hachi.core.llm import CostTracker, LLMResponse
 
 # ---------------------------------------------------------------------------
 # Scripted LLM client: production copy of the test harness client.
@@ -76,13 +82,10 @@ class ScriptedLLMClient:
     user-authored ``--suite`` file.  It is intentionally a mirror of the one in
     ``tests/test_eval_runner.py`` so both remain independently readable.
 
-    Attributes
-    ----------
-    model:
-        A fixed model name string so ``ExecutionLoop._resolve_turn_client`` and
-        tracing helpers don't crash trying to read it.
-    calls:
-        Number of times ``generate()`` has been called (useful for debugging).
+    Attributes:
+        model: A fixed model name string so ``ExecutionLoop._resolve_turn_client`` and
+            tracing helpers don't crash trying to read it.
+        calls: Number of times ``generate()`` has been called (useful for debugging).
     """
 
     model: str = "scripted-replay-model"
@@ -121,17 +124,13 @@ class ScriptedLLMClient:
 class ToolSpec:
     """A tool definition for use in a ``ReplayCase``.
 
-    Attributes
-    ----------
-    name:
-        The tool name (used as the key in ``ToolRegistry`` and what the LLM
-        script should reference via ``ToolCall.name``).
-    callable:
-        A deterministic callable that the ``ExecutionLoop`` will invoke when
-        the scripted LLM requests this tool.  Keep it trivial and side-effect
-        free (e.g. ``lambda **kw: "result"``).
-    description:
-        Human-readable description embedded in the schema sent to the LLM.
+    Attributes:
+        name: The tool name (used as the key in ``ToolRegistry`` and what the LLM
+            script should reference via ``ToolCall.name``).
+        callable: A deterministic callable that the ``ExecutionLoop`` will invoke when
+            the scripted LLM requests this tool. Keep it trivial and side-effect
+            free (e.g. ``lambda **kw: "result"``).
+        description: Human-readable description embedded in the schema sent to the LLM.
     """
 
     name: str
@@ -155,18 +154,14 @@ class ReplayCase:
     - ``tools`` lists any tools the script will call (must be registered so the
       ``ToolRegistry.execute()`` path doesn't hit "tool not registered" errors).
 
-    Attributes
-    ----------
-    case:
-        The :class:`~hachi.core.eval.runner.EvalCase` to run.
-    llm_script:
-        Ordered list of ``LLMResponse`` objects.  Must have at least one element.
-        The last element is replayed indefinitely when the list is shorter than the
-        number of LLM calls the loop makes.
-    tools:
-        Optional list of :class:`ToolSpec` objects.  Register every tool the
-        ``llm_script`` will call via ``ToolCall``; an unregistered tool causes a
-        "tool not registered" error that makes the assertion ``no_error()`` fail.
+    Attributes:
+        case: The :class:`~hachi.core.eval.runner.EvalCase` to run.
+        llm_script: Ordered list of ``LLMResponse`` objects. Must have at least one element.
+            The last element is replayed indefinitely when the list is shorter than the
+            number of LLM calls the loop makes.
+        tools: Optional list of :class:`ToolSpec` objects. Register every tool the
+            ``llm_script`` will call via ``ToolCall``; an unregistered tool causes a
+            "tool not registered" error that makes the assertion ``no_error()`` fail.
     """
 
     case: EvalCase
@@ -179,16 +174,40 @@ class ReplayCase:
 # ---------------------------------------------------------------------------
 
 
+def _instrument_tool(
+    name: str,
+    func: Callable[..., object],
+    records: list[ToolCallRecord],
+) -> Callable[..., object]:
+    """Wrap *func* to record arguments, latency, and error status per call."""
+
+    def _wrapped(**kwargs: object) -> object:
+        start = time.monotonic()
+        is_error = False
+        try:
+            return func(**kwargs)
+        except Exception:
+            is_error = True
+            raise
+        finally:
+            records.append(
+                ToolCallRecord(
+                    name=name,
+                    arguments=dict(kwargs),
+                    duration_ms=(time.monotonic() - start) * 1000.0,
+                    is_error=is_error,
+                )
+            )
+
+    return _wrapped
+
+
 def make_replay_turn_fn(rc: ReplayCase) -> Callable[[str], TurnTrajectory]:
     """Build a turn_fn that drives a REAL ``ExecutionLoop`` with a scripted LLM.
 
-    This is the anti-fake proof: ``ExecutionLoop`` is the production class.
-    ``ScriptedLLMClient`` is deterministic but the ReAct loop, tool dispatch,
-    and memory management are all real.  The returned ``TurnTrajectory`` has
-    output, tool_calls, and error populated from real execution, not fabricated.
-
-    ``cost_usd`` is always ``0.0`` because the scripted client has no cost meter
-    (see the cost limitation in the module docstring).
+    Captures real tool call arguments, latencies, token usage, and estimated cost
+    from the executed ``ExecutionLoop`` and shuts down the loop's worker pool
+    when the turn finishes.
 
     Args:
         rc: The :class:`ReplayCase` to build a turn_fn for.
@@ -197,31 +216,48 @@ def make_replay_turn_fn(rc: ReplayCase) -> Callable[[str], TurnTrajectory]:
         A callable ``(user_input: str) -> TurnTrajectory`` suitable for passing
         to :func:`~hachi.core.eval.runner.run_case`.
     """
-    llm = ScriptedLLMClient(rc.llm_script)
-    reg = ToolRegistry()
-    for ts in rc.tools:
-        reg.register(_tool_schema(ts.name, ts.description), ts.callable)
-    mem = SubAgentMemory()
-    loop = ExecutionLoop(
-        llm_client=llm,
-        registry=reg,
-        memory=mem,
-        base_system_prompt="eval-replay",
-    )
 
     def turn_fn(user_input: str) -> TurnTrajectory:
-        loop.add_user_message(user_input)
+        llm = ScriptedLLMClient(rc.llm_script)
+        tool_events: list[ToolCallRecord] = []
+        reg = ToolRegistry()
+        for ts in rc.tools:
+            reg.register(
+                _tool_schema(ts.name, ts.description),
+                _instrument_tool(ts.name, ts.callable, tool_events),
+            )
+        tracker = CostTracker()
+        loop = ExecutionLoop(
+            llm_client=llm,  # type: ignore[arg-type]
+            registry=reg,
+            memory=SubAgentMemory(),
+            base_system_prompt="eval-replay",
+            cost_tracker=tracker,
+        )
+        start = time.monotonic()
         try:
+            loop.add_user_message(user_input)
             output = loop.run(max_iterations=10)
-            tool_names = loop.last_tool_calls
+            snap = tracker.snapshot()
             return TurnTrajectory(
                 output=output,
-                tool_calls=tool_names,
-                cost_usd=0.0,  # scripted LLM has no real cost meter
+                tool_calls=loop.last_tool_calls,
+                cost_usd=snap.estimated_cost_usd,
                 error=None,
+                tool_events=tool_events,
+                latency_ms=(time.monotonic() - start) * 1000.0,
+                input_tokens=snap.input_tokens,
+                output_tokens=snap.output_tokens,
+                cache_read_tokens=snap.cache_read_tokens,
             )
         except Exception as exc:  # noqa: BLE001
-            return TurnTrajectory(error=str(exc))
+            return TurnTrajectory(
+                error=str(exc),
+                tool_events=tool_events,
+                latency_ms=(time.monotonic() - start) * 1000.0,
+            )
+        finally:
+            loop.shutdown(wait=True)
 
     return turn_fn
 

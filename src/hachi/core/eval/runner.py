@@ -39,24 +39,38 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class ToolCallRecord:
+    """Captured invocation of one tool during an agent turn.
+
+    Attributes:
+        name: Registered tool name that ran.
+        arguments: Shallow copy of arguments passed to the tool.
+        duration_ms: Wall-clock duration in milliseconds.
+        is_error: True when the tool raised an exception.
+    """
+
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    duration_ms: float = 0.0
+    is_error: bool = False
+
+
 @dataclass
 class TurnTrajectory:
     """Captured output of one agent turn for assertion checking.
 
-    Attributes
-    ----------
-    output : str
-        The final textual response from the agent.  Empty string if the turn
-        produced no text (error or tool-only).
-    tool_calls : list[str]
-        Tool names called during the turn, in call order.
-    cost_usd : float
-        Estimated cost in USD for the turn (0.0 when unknown).
-    error : str | None
-        Error message if the turn raised an unhandled exception; None otherwise.
-    raw : dict[str, Any]
-        Optional bag for any extra data the turn_fn wants to surface (e.g. token
-        counts, model used).  Not used by the built-in assertion kinds.
+    Attributes:
+        output: The final textual response from the agent.
+        tool_calls: Tool names called during the turn, in call order.
+        cost_usd: Estimated cost in USD for the turn (0.0 when unknown).
+        error: Error message if the turn raised an unhandled exception; None otherwise.
+        raw: Optional bag for extra data surfaced by ``turn_fn``.
+        tool_events: Structured tool call records with arguments and latencies.
+        latency_ms: Wall-clock duration of the turn in milliseconds.
+        input_tokens: Total input tokens consumed during the turn.
+        output_tokens: Total output tokens generated during the turn.
+        cache_read_tokens: Total cached input tokens read during the turn.
     """
 
     output: str = ""
@@ -64,6 +78,11 @@ class TurnTrajectory:
     cost_usd: float = 0.0
     error: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    tool_events: list[ToolCallRecord] = field(default_factory=list)
+    latency_ms: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -191,12 +210,66 @@ class ToolOrderAssertion:
         return None
 
 
+@dataclass(frozen=True)
+class ToolNotCalledAssertion:
+    """Assert that a tool with *name* was NOT called during the turn."""
+
+    name: str
+
+    def check(self, trajectory: TurnTrajectory) -> str | None:
+        """Return None on pass, or a failure reason string."""
+        if self.name not in trajectory.tool_calls:
+            return None
+        return (
+            f"tool_not_called({self.name!r}): forbidden tool was called in {trajectory.tool_calls}"
+        )
+
+
+@dataclass(frozen=True)
+class ToolArgContainsAssertion:
+    """Assert that at least one call to *tool_name* passed *key* matching *expected*."""
+
+    tool_name: str
+    key: str
+    expected: str
+
+    def check(self, trajectory: TurnTrajectory) -> str | None:
+        """Return None on pass, or a failure reason string."""
+        matching = [rec for rec in trajectory.tool_events if rec.name == self.tool_name]
+        if not matching:
+            return f"tool_arg_contains({self.tool_name!r}, {self.key!r}): tool was not recorded"
+        for rec in matching:
+            if self.key in rec.arguments and self.expected in str(rec.arguments[self.key]):
+                return None
+        seen = [rec.arguments for rec in matching]
+        return (
+            f"tool_arg_contains({self.tool_name!r}, {self.key!r}, {self.expected!r}): "
+            f"not matched in {seen}"
+        )
+
+
+@dataclass(frozen=True)
+class MaxLatencyAssertion:
+    """Assert that the turn finished within *max_ms* milliseconds."""
+
+    max_ms: float
+
+    def check(self, trajectory: TurnTrajectory) -> str | None:
+        """Return None on pass, or a failure reason string."""
+        if trajectory.latency_ms <= self.max_ms:
+            return None
+        return f"max_latency_ms({self.max_ms}): actual latency was {trajectory.latency_ms:.1f} ms"
+
+
 # Typed union of all assertion kinds.
 EvalAssertion = (
     ToolCalledAssertion
+    | ToolNotCalledAssertion
+    | ToolArgContainsAssertion
     | OutputContainsAssertion
     | NoErrorAssertion
     | MaxCostAssertion
+    | MaxLatencyAssertion
     | ToolCallCountAssertion
     | OutputNotContainsAssertion
     | ToolOrderAssertion
@@ -206,6 +279,16 @@ EvalAssertion = (
 def tool_called(name: str) -> EvalAssertion:
     """Convenience constructor: assert a tool was called."""
     return ToolCalledAssertion(name=name)
+
+
+def tool_not_called(name: str) -> EvalAssertion:
+    """Convenience constructor: assert a tool was never called."""
+    return ToolNotCalledAssertion(name=name)
+
+
+def tool_arg_contains(tool_name: str, key: str, expected: str) -> EvalAssertion:
+    """Convenience constructor: assert a tool call passed an argument containing *expected*."""
+    return ToolArgContainsAssertion(tool_name=tool_name, key=key, expected=expected)
 
 
 def output_contains(substr: str) -> EvalAssertion:
@@ -221,6 +304,11 @@ def no_error() -> EvalAssertion:
 def max_cost_usd(x: float) -> EvalAssertion:
     """Convenience constructor: assert turn cost <= x USD."""
     return MaxCostAssertion(max_usd=x)
+
+
+def max_latency_ms(ms: float) -> EvalAssertion:
+    """Convenience constructor: assert turn latency <= *ms* milliseconds."""
+    return MaxLatencyAssertion(max_ms=ms)
 
 
 def tool_call_count(n: int) -> EvalAssertion:
@@ -263,17 +351,12 @@ class EvalCase:
 class EvalCaseResult:
     """Result of running one :class:`EvalCase`.
 
-    Attributes
-    ----------
-    name : str
-        The EvalCase name, for display.
-    passed : bool
-        True iff ALL assertions passed.  NEVER hardcoded; set only by run_case.
-    failures : list[str]
-        Human-readable failure reasons for each failing assertion.
-        Empty list when passed=True.
-    trajectory : TurnTrajectory
-        The real trajectory captured from the turn_fn call.
+    Attributes:
+        name: The EvalCase name, for display.
+        passed: True iff ALL assertions passed. NEVER hardcoded; set only by run_case.
+        failures: Human-readable failure reasons for each failing assertion.
+            Empty list when passed=True.
+        trajectory: The real trajectory captured from the turn_fn call.
     """
 
     name: str
