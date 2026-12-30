@@ -147,7 +147,7 @@ def is_compatible(
 ) -> bool:
     """Return True if the SDK satisfies *required_sdk_version* within the same major version.
 
-    Enforces major-version equality and ``(minor, patch) >= required`` (BB-1503).
+    Enforces major-version equality and ``(minor, patch) >= required`` (BB-1514).
 
     Args:
         required_sdk_version: Minimum SDK version string (``"MAJOR.MINOR[.PATCH]"``).
