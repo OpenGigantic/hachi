@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_new_assertions_pass_and_fail_honestly() -> None:
+def test_new_assertions_pass_and_fail() -> None:
     """tool_not_called, tool_arg_contains, and max_latency_ms catch real failures."""
     traj = TurnTrajectory(
         output="ok",
@@ -116,7 +116,7 @@ def test_export_failures_to_cases_deduplicates_and_serializes() -> None:
     assert cases[0].user_input == "Find my invoice PDF"
     assert cases[1].user_input == "Run backup"
 
-    # Exported case fails honestly on an error reply and passes on a clean reply.
+    # Exported case fails on an error reply and passes on a clean reply.
     bad_res = run_case(cases[0], turn_fn=lambda _q: TurnTrajectory(output="[ERROR] boom"))
     assert not bad_res.passed
     good_res = run_case(cases[0], turn_fn=lambda _q: TurnTrajectory(output="Found invoice.pdf"))
