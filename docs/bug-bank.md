@@ -4765,15 +4765,6 @@ The agent pays far more attention to a comment beside the function than to a doc
   Keep one test that runs the default fetcher against a fake network.
 - Locked by: `tests/unit/core/test_community_pack_download.py`.
 
-### BB-1465: The calendar's day was a day in UTC
-
-- Symptom: `google_get_events_for_date` and `google_plan_my_day` left out events in the first or last hours of the user's day, and listed some of the day before or after.
-- Root cause: Both built the range from the date and a fixed `Z`.
-- Fix: `day_bounds` returns two local midnights, and both tools use it.
-- Avoid: A date alone names no instant.
-  Attach the user's time zone before you turn it into one.
-- Locked by: `tests/unit/integrations/google/test_calendar_day_bounds.py`.
-
 ### BB-402: What you deleted stayed in other files
 
 - Symptom: After you deleted a conversation, its text was still in its digest, in finished jobs, in the write-ahead log of the job queue, and in the word index of the memory files.
@@ -11872,6 +11863,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: On Windows, `find_token` looks in the local folder.
 - Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
 - Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
+
+### BB-1503: The calendar's day was a day in UTC
+
+- Symptom: `google_get_events_for_date` and `google_plan_my_day` left out events in the first or last hours of the user's day, and listed some of the day before or after.
+- Root cause: Both built the range from the date and a fixed `Z`.
+- Fix: `day_bounds` returns two local midnights, and both tools use it.
+- Avoid: A date alone names no instant.
+  Attach the user's time zone before you turn it into one.
+- Locked by: `tests/unit/integrations/google/test_calendar_day_bounds.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

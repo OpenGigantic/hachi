@@ -1,4 +1,4 @@
-"""BB-1465: a calendar day starts at midnight in the user's timezone, not in UTC."""
+"""BB-1503: a calendar day starts at midnight in the user's timezone, not in UTC."""
 
 from __future__ import annotations
 
