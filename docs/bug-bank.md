@@ -11937,6 +11937,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
 
+### BB-1515: Failed `.ogpack` checksums left unverified files installed, and raw TOML broke escaping
+
+- Symptom: Installing a `.ogpack` whose SHA-256 check failed left its `.og` files inside `skills/packs/<id>/`.
+  Quotes, backslashes, or newlines in pack metadata also produced invalid `.installed.toml`.
+- Root cause: `install_ogpack_from_dir` copied `.og` files into the destination directory before calling `verify_pack_checksums`, and `_write_installed_meta` interpolated raw strings instead of serializing with `tomlkit`.
+- Fix: Stage and verify `.ogpack` files in a temporary sibling directory before moving them into place, and serialize `.installed.toml` with `tomlkit`.
+- Avoid: Verify integrity in a staging directory before you commit files into a live skill directory, and serialize TOML with `tomlkit` instead of f-strings.
+- Locked by: `tests/test_ogpack_install_hardening.py`.
+
 ### BB-1514: `hachi.sdk.is_compatible` crashed on malformed strings and had no major-version rule
 
 - Symptom: Malformed version strings such as `""` or `"1"` raised raw `ValueError` or `IndexError`, and `is_compatible` did not enforce a major-version rule, so that rule was a contract gap.
