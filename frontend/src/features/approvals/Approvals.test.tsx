@@ -218,7 +218,7 @@ describe('Approvals: runs without a leash check', () => {
 
     await screen.findByText('Nothing pending');
     fireEvent.click(screen.getByRole('button', { name: 'Tighten the leash in settings →' }));
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings', hash: 'permissions' });
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/permissions' });
   });
 });
 

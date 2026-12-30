@@ -1,0 +1,26 @@
+.layout {
+  display: flex;
+  height: 100%;
+}
+
+.page {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: calc(var(--shell-topbar-height) + var(--space-2)) var(--space-5) var(--space-8);
+}
+
+.column {
+  max-width: calc(var(--space-8) * 10);
+  margin: 0 auto;
+}
+
+@media (max-width: 767px) {
+  .layout {
+    flex-direction: column;
+  }
+
+  .page {
+    padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+}

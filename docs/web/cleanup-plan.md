@@ -63,9 +63,9 @@ Add two per-file baselines to `scripts/check_standard.py`: inline `style={{` blo
 
 Add `Tabs` and `SegmentedControl` to `components/ui`, with roles, arrow-key movement, and one selected style.
 Move the Work and Memory tabs to `Tabs`, and the OG `ViewToggle` and Authoring `ModeToggle` to `SegmentedControl`.
-`SettingsNav` stays a navigation list and takes the same selected style.
+`SettingsNav` is a list of links in the style of the redesigned sidebar, so it isn't one of them.
 
-Visual change: the five controls look the same as each other afterward.
+Visual change: the four controls look the same as each other afterward.
 
 ### 4. Move the shell's styles into stylesheets
 

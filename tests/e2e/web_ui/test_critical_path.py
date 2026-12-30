@@ -35,7 +35,7 @@ PAGES = {
     "Authoring": "Authoring",
     "Integrations": "Integrations",
     "Review": "Review",
-    "Settings": "Settings",
+    "Settings": "General",
 }
 
 
@@ -113,7 +113,7 @@ def walk_critical_path(person: Person, web_ui: ServedWebUi, outside: Path) -> No
     assert person.theme() == "dark"
     person.clicks("radio", "Light")
     person.wait_until("the light theme", lambda: person.theme() == "light")
-    person.clicks("link", "Home")
+    person.clicks("link", "Back to chat")
 
     end = threading.Event()
     person.says("Tell me a story", Answer("Once upon a time", end=end))
@@ -160,7 +160,7 @@ def walk_critical_path(person: Person, web_ui: ServedWebUi, outside: Path) -> No
     person.reloads()
     person.sees("The file is there.")
     person.clicks("link", "Settings")
-    person.finds("heading", "Settings")
+    person.finds("heading", "General")
     assert person.theme() == "light"
 
 

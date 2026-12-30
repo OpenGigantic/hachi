@@ -1,0 +1,30 @@
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-height: calc(var(--space-8) - var(--space-1));
+  padding: var(--space-3) 0;
+}
+
+/* Long text wraps inside its column, and a wide control moves below it. */
+.text {
+  display: flex;
+  flex: 1 1 calc(var(--space-7) * 3);
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.label {
+  font: var(--text-label);
+}
+
+.code {
+  font: var(--text-mono);
+}
+
+.note {
+  color: var(--text-muted);
+  font: var(--text-small);
+}

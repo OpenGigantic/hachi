@@ -36,10 +36,10 @@ def choose(page: Page, command: str) -> None:
         ("Go to Authoring", "/authoring", "Authoring"),
         ("Go to Integrations", "/integrations", "Integrations"),
         ("Go to Review", "/review", "Review"),
-        ("Go to Settings", "/settings", "Settings"),
+        ("Go to Settings", "/settings/general", "General"),
         ("Connect an account", "/integrations", "Integrations"),
         ("Watch a live run", "/run", ""),
-        ("Tighten a spend limit", "/settings#spend", "Settings"),
+        ("Tighten a spend limit", "/settings/spending", "Spending"),
     ],
 )
 def test_a_command_opens_its_page(

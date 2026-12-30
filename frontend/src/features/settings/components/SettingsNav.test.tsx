@@ -1,21 +1,32 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { SettingsNav } from './SettingsNav';
 
-afterEach(cleanup);
+const scroll = HTMLElement.prototype.scrollIntoView;
 
-describe('Settings navigation', () => {
-  it('reveals the selected section when opening a direct link on a phone', () => {
-    const original = HTMLElement.prototype.scrollIntoView;
-    const scroll = vi.fn();
-    HTMLElement.prototype.scrollIntoView = scroll;
-    try {
-      render(<SettingsNav active="models" onSelect={vi.fn()} orientation="horizontal" />);
-      const models = screen.getByRole('button', { name: 'AI & models', current: 'page' });
-      expect(scroll.mock.contexts).toEqual([models]);
-      expect(scroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
-    } finally {
-      HTMLElement.prototype.scrollIntoView = original;
-    }
+afterEach(() => {
+  cleanup();
+  HTMLElement.prototype.scrollIntoView = scroll;
+});
+
+it('reveals the open section when a direct link opens it on a phone', async () => {
+  const reveal = vi.fn();
+  HTMLElement.prototype.scrollIntoView = reveal;
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => <SettingsNav activePath="/settings/models" />,
+    }),
+    history: createMemoryHistory({ initialEntries: ['/settings/models'] }),
   });
+  render(<RouterProvider router={router} />);
+
+  const models = await screen.findByRole('link', { name: 'Models', current: 'page' });
+  expect(reveal.mock.contexts).toEqual([models]);
+  expect(reveal).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
 });

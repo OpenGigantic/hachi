@@ -77,11 +77,24 @@ describe('Command destinations', () => {
 
   it('opens the spend controls even from another settings section', async () => {
     visit('/settings');
-    fireEvent.click(await screen.findByRole('button', { name: 'Permissions' }));
-    await screen.findByRole('button', { name: 'Permissions', current: 'page' });
+    const menu = await screen.findByRole('navigation', { name: 'Settings sections' });
+    fireEvent.click(within(menu).getByRole('link', { name: 'Permissions' }));
+    await screen.findByRole('heading', { name: 'Permissions', level: 1 });
     runCommand('Tighten a spend limit');
-    expect(await screen.findByRole('button', { name: 'Spend', current: 'page' })).toBeVisible();
-    expect(screen.getByText('Daily cap')).toBeVisible();
+    expect(await screen.findByRole('link', { name: 'Spending', current: 'page' })).toBeVisible();
+    expect(await screen.findByText('Daily cap')).toBeVisible();
+  });
+
+  it('finds a section of the settings by its name', async () => {
+    visit('/settings');
+    await screen.findByRole('heading', { name: 'General', level: 1 });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(screen.queryByRole('option', { name: 'Settings: Voice' })).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search commands' }), {
+      target: { value: 'voice' },
+    });
+    fireEvent.click(screen.getByRole('option', { name: 'Settings: Voice' }));
+    expect(await screen.findByRole('heading', { name: 'Voice', level: 1 })).toBeVisible();
   });
 
   it('opens the active Work tab in view when following the sidebar budget', async () => {
@@ -93,19 +106,31 @@ describe('Command destinations', () => {
   });
 });
 
-it('keeps the settings sections above the form when a tablet already has a sidebar', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => {
-    const width = /max-width:\s*([\d.]+)(px|rem)/.exec(query);
-    return {
-      matches: width && Number(width[1]) * (width[2] === 'rem' ? 16 : 1) >= 800,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    };
+describe('Settings', () => {
+  it.each([
+    ['/settings', 'General'],
+    ['/settings#permissions', 'Permissions'],
+    ['/settings#spend', 'Spending'],
+    ['/settings/models', 'Models'],
+  ])('opens %s on %s', async (address, title) => {
+    visit(address);
+
+    expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeVisible();
+    expect(screen.getByRole('link', { name: title, current: 'page' })).toBeVisible();
   });
-  visit('/settings#permissions');
-  const selected = await screen.findByRole('button', { name: 'Permissions', current: 'page' });
-  expect(screen.getByRole('navigation', { name: 'Main' })).toBeVisible();
-  expect(selected.closest('aside')).toBeNull();
+
+  it('replaces the app menu with its own, and leads back to the chat', async () => {
+    visit('/settings');
+    await screen.findByRole('navigation', { name: 'Settings sections' });
+    expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Back to chat' }));
+
+    expect(
+      await screen.findByRole('textbox', { name: 'Message Hachi' }, HOME_LOADED),
+    ).toBeVisible();
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  });
 });
 
 describe('Memory', () => {

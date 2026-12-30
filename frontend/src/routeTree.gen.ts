@@ -21,6 +21,12 @@ import { Route as ConversationRouteImport } from './routes/conversation'
 import { Route as AuthoringRouteImport } from './routes/authoring'
 import { Route as ApprovalsRouteImport } from './routes/approvals'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as SettingsIndexRouteImport } from './routes/settings.index'
+import { Route as SettingsVoiceRouteImport } from './routes/settings.voice'
+import { Route as SettingsSpendingRouteImport } from './routes/settings.spending'
+import { Route as SettingsPermissionsRouteImport } from './routes/settings.permissions'
+import { Route as SettingsModelsRouteImport } from './routes/settings.models'
+import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
 
 const WorkRoute = WorkRouteImport.update({
   id: '/work',
@@ -82,6 +88,36 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsIndexRoute = SettingsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsVoiceRoute = SettingsVoiceRouteImport.update({
+  id: '/voice',
+  path: '/voice',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsSpendingRoute = SettingsSpendingRouteImport.update({
+  id: '/spending',
+  path: '/spending',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsPermissionsRoute = SettingsPermissionsRouteImport.update({
+  id: '/permissions',
+  path: '/permissions',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsModelsRoute = SettingsModelsRouteImport.update({
+  id: '/models',
+  path: '/models',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
+  id: '/general',
+  path: '/general',
+  getParentRoute: () => SettingsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -93,9 +129,15 @@ export interface FileRoutesByFullPath {
   '/og': typeof OgRoute
   '/review': typeof ReviewRoute
   '/run': typeof RunRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/skills': typeof SkillsRoute
   '/work': typeof WorkRoute
+  '/settings/general': typeof SettingsGeneralRoute
+  '/settings/models': typeof SettingsModelsRoute
+  '/settings/permissions': typeof SettingsPermissionsRoute
+  '/settings/spending': typeof SettingsSpendingRoute
+  '/settings/voice': typeof SettingsVoiceRoute
+  '/settings/': typeof SettingsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -107,9 +149,14 @@ export interface FileRoutesByTo {
   '/og': typeof OgRoute
   '/review': typeof ReviewRoute
   '/run': typeof RunRoute
-  '/settings': typeof SettingsRoute
   '/skills': typeof SkillsRoute
   '/work': typeof WorkRoute
+  '/settings/general': typeof SettingsGeneralRoute
+  '/settings/models': typeof SettingsModelsRoute
+  '/settings/permissions': typeof SettingsPermissionsRoute
+  '/settings/spending': typeof SettingsSpendingRoute
+  '/settings/voice': typeof SettingsVoiceRoute
+  '/settings': typeof SettingsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -122,9 +169,15 @@ export interface FileRoutesById {
   '/og': typeof OgRoute
   '/review': typeof ReviewRoute
   '/run': typeof RunRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/skills': typeof SkillsRoute
   '/work': typeof WorkRoute
+  '/settings/general': typeof SettingsGeneralRoute
+  '/settings/models': typeof SettingsModelsRoute
+  '/settings/permissions': typeof SettingsPermissionsRoute
+  '/settings/spending': typeof SettingsSpendingRoute
+  '/settings/voice': typeof SettingsVoiceRoute
+  '/settings/': typeof SettingsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -141,6 +194,12 @@ export interface FileRouteTypes {
     | '/settings'
     | '/skills'
     | '/work'
+    | '/settings/general'
+    | '/settings/models'
+    | '/settings/permissions'
+    | '/settings/spending'
+    | '/settings/voice'
+    | '/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -152,9 +211,14 @@ export interface FileRouteTypes {
     | '/og'
     | '/review'
     | '/run'
-    | '/settings'
     | '/skills'
     | '/work'
+    | '/settings/general'
+    | '/settings/models'
+    | '/settings/permissions'
+    | '/settings/spending'
+    | '/settings/voice'
+    | '/settings'
   id:
     | '__root__'
     | '/'
@@ -169,6 +233,12 @@ export interface FileRouteTypes {
     | '/settings'
     | '/skills'
     | '/work'
+    | '/settings/general'
+    | '/settings/models'
+    | '/settings/permissions'
+    | '/settings/spending'
+    | '/settings/voice'
+    | '/settings/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -181,7 +251,7 @@ export interface RootRouteChildren {
   OgRoute: typeof OgRoute
   ReviewRoute: typeof ReviewRoute
   RunRoute: typeof RunRoute
-  SettingsRoute: typeof SettingsRoute
+  SettingsRoute: typeof SettingsRouteWithChildren
   SkillsRoute: typeof SkillsRoute
   WorkRoute: typeof WorkRoute
 }
@@ -272,8 +342,72 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/': {
+      id: '/settings/'
+      path: '/'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof SettingsIndexRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/voice': {
+      id: '/settings/voice'
+      path: '/voice'
+      fullPath: '/settings/voice'
+      preLoaderRoute: typeof SettingsVoiceRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/spending': {
+      id: '/settings/spending'
+      path: '/spending'
+      fullPath: '/settings/spending'
+      preLoaderRoute: typeof SettingsSpendingRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/permissions': {
+      id: '/settings/permissions'
+      path: '/permissions'
+      fullPath: '/settings/permissions'
+      preLoaderRoute: typeof SettingsPermissionsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/models': {
+      id: '/settings/models'
+      path: '/models'
+      fullPath: '/settings/models'
+      preLoaderRoute: typeof SettingsModelsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/general': {
+      id: '/settings/general'
+      path: '/general'
+      fullPath: '/settings/general'
+      preLoaderRoute: typeof SettingsGeneralRouteImport
+      parentRoute: typeof SettingsRoute
+    }
   }
 }
+
+interface SettingsRouteChildren {
+  SettingsGeneralRoute: typeof SettingsGeneralRoute
+  SettingsModelsRoute: typeof SettingsModelsRoute
+  SettingsPermissionsRoute: typeof SettingsPermissionsRoute
+  SettingsSpendingRoute: typeof SettingsSpendingRoute
+  SettingsVoiceRoute: typeof SettingsVoiceRoute
+  SettingsIndexRoute: typeof SettingsIndexRoute
+}
+
+const SettingsRouteChildren: SettingsRouteChildren = {
+  SettingsGeneralRoute: SettingsGeneralRoute,
+  SettingsModelsRoute: SettingsModelsRoute,
+  SettingsPermissionsRoute: SettingsPermissionsRoute,
+  SettingsSpendingRoute: SettingsSpendingRoute,
+  SettingsVoiceRoute: SettingsVoiceRoute,
+  SettingsIndexRoute: SettingsIndexRoute,
+}
+
+const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
+  SettingsRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -285,7 +419,7 @@ const rootRouteChildren: RootRouteChildren = {
   OgRoute: OgRoute,
   ReviewRoute: ReviewRoute,
   RunRoute: RunRoute,
-  SettingsRoute: SettingsRoute,
+  SettingsRoute: SettingsRouteWithChildren,
   SkillsRoute: SkillsRoute,
   WorkRoute: WorkRoute,
 }

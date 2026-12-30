@@ -1,0 +1,19 @@
+.group + .group {
+  margin-top: var(--space-6);
+}
+
+.title {
+  margin: 0 0 var(--space-1);
+  font: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+.note {
+  margin-bottom: var(--space-3);
+  color: var(--text-muted);
+  font: var(--text-small);
+}
+
+.rows > * + * {
+  border-top: var(--border);
+}

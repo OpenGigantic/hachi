@@ -5,7 +5,7 @@
    pointer move. Where an element also has an active/selected data state, that
    is expressed via [aria-current="page"] or a class so hover never overrides it. */
 
-/* Sidebar / settings nav items: active wins over hover. The resting background
+/* Sidebar nav items: active wins over hover. The resting background
    lives here, not inline, so these rules can change it (BB-262). */
 .hachi-nav-item {
   background: transparent;
@@ -18,17 +18,6 @@
 }
 .hachi-nav-item[aria-current="page"],
 .hachi-nav-item[aria-current="page"]:hover {
-  background: var(--hachi-trust-tint);
-}
-
-.hachi-settings-navbtn {
-  background: transparent;
-}
-.hachi-settings-navbtn:hover {
-  background: var(--hachi-cream);
-}
-.hachi-settings-navbtn[aria-current="page"],
-.hachi-settings-navbtn[aria-current="page"]:hover {
   background: var(--hachi-trust-tint);
 }
 
@@ -74,6 +63,7 @@
 }
 
 .hachi-btn-ghost {
+  background: transparent;
   color: var(--text-muted);
 }
 .hachi-btn-ghost:hover:not(:disabled) {
@@ -108,17 +98,6 @@
 }
 .hachi-rating-btn:hover {
   background: var(--hachi-cream);
-}
-
-.hachi-setup-btn {
-  background: var(--hachi-canvas);
-}
-.hachi-setup-btn:hover {
-  background: var(--hachi-cream);
-}
-
-.hachi-chip-remove-btn:hover {
-  color: var(--hachi-danger);
 }
 
 /* Skills screen */

@@ -49,6 +49,10 @@ PAGES = {
     "review": "/review",
     "run": "/run",
     "settings": "/settings",
+    "settings-permissions": "/settings/permissions",
+    "settings-models": "/settings/models",
+    "settings-spending": "/settings/spending",
+    "settings-voice": "/settings/voice",
 }
 ENGINES = ("chromium", "webkit")
 WORKERS = 4

@@ -1,8 +1,12 @@
-// Settings: /settings. The page lives in features/settings.
+// The settings: /settings/<section>. Each section has its own route file.
 
-import { createFileRoute } from '@tanstack/react-router';
-import { Settings } from '../features/settings/Settings';
+import { createFileRoute, Outlet } from '@tanstack/react-router';
+import { SettingsLayout } from '../features/settings/SettingsLayout';
 
 export const Route = createFileRoute('/settings')({
-  component: Settings,
+  component: () => (
+    <SettingsLayout>
+      <Outlet />
+    </SettingsLayout>
+  ),
 });

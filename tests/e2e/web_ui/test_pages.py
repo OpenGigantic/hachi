@@ -25,7 +25,7 @@ NAVIGATION = {
     "/authoring": ("Authoring", "Authoring"),
     "/integrations": ("Integrations", "Integrations"),
     "/review": ("Review", "Review"),
-    "/settings": ("Settings", "Settings"),
+    "/settings/general": ("Settings", "General"),
 }
 SIZES = {
     "wide": {"width": 1280, "height": 820},
@@ -79,18 +79,22 @@ def test_the_sidebar_leads_to_every_page_without_a_reload(page: Page, web_ui: Se
     open_page(page, web_ui)
     page.evaluate("window.isSamePage = true")
     sidebar = page.get_by_role("navigation", name="Main")
-    paths = [*list(NAVIGATION)[1:], "/"]
+    paths = ["/", *list(NAVIGATION)[1:]]
 
     for path in paths:
         link, heading = NAVIGATION[path]
         sidebar.get_by_role("link", name=link, exact=True).click()
         expect_heading(page, heading)
         expect(page).to_have_url(f"{web_ui.url}{path}")
+        if link == "Settings":  # They have their own menu.
+            break
         current = sidebar.locator("[aria-current=page]")
         expect(current).to_have_text(re.compile(link))
 
+    page.get_by_role("link", name="Back to chat").click()
+    expect_heading(page, "Welcome. Hachi is ready")
     page.go_back()
-    expect_heading(page, "Settings")
+    expect_heading(page, "General")
     page.go_forward()
     expect_heading(page, "Welcome. Hachi is ready")
     assert page.evaluate("window.isSamePage")

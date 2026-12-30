@@ -1,4 +1,4 @@
-// ProviderSettings: the "AI & models" settings panel.
+// ProviderSettings: the "Models" section of the settings.
 //
 // Providers are shown as a card gallery with at-a-glance status; adding one
 // opens a guided dialog (AddProviderDialog). Routing is presented task-first:
@@ -33,7 +33,8 @@ import {
   type ProviderFormInitial,
 } from './AddProviderDialog';
 import styles from './ProviderSettings.module.css';
-import { Banner, PanelHeader } from './panel';
+import { PageHeader } from '../../../components/ui/PageHeader';
+import { Banner } from './panel';
 import { applyRoutingChanges, type CapabilityModels, modelsByCapability } from './routingChanges';
 import panelStyles from './panel.module.css';
 
@@ -327,7 +328,7 @@ function RoutingPanel({
 
   return (
     <div className={panelStyles.card}>
-      <h3 className={styles.routingTitle}>Routing</h3>
+      <h2 className={styles.routingTitle}>Routing</h2>
 
       <div className={styles.defaultModelField}>
         <label htmlFor={defaultModelId} className={panelStyles.label}>
@@ -525,9 +526,9 @@ export default function ProviderSettings() {
 
   return (
     <div>
-      <PanelHeader
-        title="AI & models"
-        subtitle="Connect providers and pick which model handles each kind of task."
+      <PageHeader
+        title="Models"
+        intro="Connect providers and pick which model handles each kind of task."
       />
 
       {loading ? (
@@ -546,7 +547,7 @@ export default function ProviderSettings() {
           {/* Providers */}
           <div>
             <div className={styles.providersHeader}>
-              <h3 className={styles.providersTitle}>Providers</h3>
+              <h2 className={styles.providersTitle}>Providers</h2>
               <span className={styles.providersCount}>
                 {providers.length ? `${providers.length} total` : 'None yet'}
               </span>

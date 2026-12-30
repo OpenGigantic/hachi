@@ -42,6 +42,13 @@ function backgroundSelectors(rawCss: string): { base: Set<string>; state: Set<st
 }
 
 describe('interactive.css: buttons must not inherit the UA ButtonFace gray', () => {
+  it.each(['primary', 'secondary', 'ghost', 'danger'])(
+    'gives the %s variant of Button a background (BB-1512)',
+    (variant) => {
+      expect(backgroundSelectors(CSS).base).toContain(`hachi-btn-${variant}`);
+    },
+  );
+
   it('actually loaded the stylesheet', () => {
     // Guards the guard: if the read ever returns empty, every assertion below would
     // pass vacuously. This is exactly how the `?raw` version failed.

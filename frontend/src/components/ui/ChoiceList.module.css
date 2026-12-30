@@ -1,0 +1,79 @@
+.list {
+  overflow: hidden;
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.option {
+  display: flex;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4);
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.option + .option {
+  border-top: var(--border);
+}
+
+.option:hover,
+.option[data-highlighted],
+.option:focus-visible {
+  background: var(--surface-cream);
+}
+
+/* The list clips what is outside of it, so the ring goes inside. */
+.option:focus-visible {
+  outline-offset: calc(var(--space-1) * -1);
+}
+
+.option:first-child {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.option:last-child {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.mark {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--type-label-size);
+  height: var(--type-label-size);
+  margin-top: var(--space-1);
+  border: var(--border-width) solid var(--hachi-line-strong);
+  border-radius: 50%;
+}
+
+.option[aria-checked="true"] .mark {
+  border: var(--space-1) solid var(--hachi-trust);
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  font: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+.description {
+  color: var(--text-muted);
+  font: var(--text-small);
+}
+
+.hint {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font: var(--text-small);
+}
