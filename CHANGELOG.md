@@ -6,6 +6,16 @@ Until 1.0, a minor version can include breaking changes.
 
 ## Unreleased
 
+### Added
+
+- `hachi channel telegram` uses the bot token that you saved in Integrations in the web UI.
+  `hachi channel telegram --setup` replaces that token too.
+
+### Fixed
+
+- The Memory page and `GET /memory` hide API keys, passwords, and other secrets in your facts, as a search does.
+  You can delete such a fact, but not edit it there or undo the deletion, because the page doesn't have the secret.
+
 ## 0.5.0 - 2026-12-30
 
 ### Added

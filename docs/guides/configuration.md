@@ -755,7 +755,7 @@ Each tab signs in on its own, and closing the tab forgets the token.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `TELEGRAM_BOT_TOKEN` | unset | Bot token for `hachi channel telegram` (inbound) and also the `send_telegram_message` tool (outbound). |
+| `TELEGRAM_BOT_TOKEN` | unset | Bot token for `hachi channel telegram` (inbound) and also the `send_telegram_message` tool (outbound). Without it, the channel uses the token from Integrations in the web UI, or from `hachi channel telegram --setup`. |
 | `TELEGRAM_CHAT_ID` | unset | Default chat id for `send_telegram_message` (user, group, or channel). Required unless passed per-call. |
 | `META_WHATSAPP_TOKEN` | unset | Meta WhatsApp Business bearer token (`hachi channel whatsapp` inbound + `send_whatsapp_message` outbound). |
 | `META_WHATSAPP_PHONE_ID` | unset | Meta sender phone-number ID (from the Meta App Dashboard). |

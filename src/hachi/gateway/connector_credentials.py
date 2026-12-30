@@ -148,17 +148,15 @@ def _resolve_secret(connector_id: str, field: str) -> str | None:
     The web UI and the CLI save it under two names (BB-14, BB-1479).
     """
     from hachi.core.security import CredentialVault
+    from hachi.integrations.oauth_flow import find_apikey_credential
 
-    for name in (f"apikey.{connector_id}.{field}", field):
-        try:
-            value = CredentialVault().get_token(name)
-        except ValueError:  # Nothing is stored under this name.
-            continue
-        except Exception:  # noqa: BLE001 - an unreadable vault reads as absent
-            _log.debug("Could not read a credential of %s", connector_id, exc_info=True)
-            break
-        if value:
-            return str(value)
+    try:
+        found = find_apikey_credential(CredentialVault(), connector_id, field)
+    except Exception:  # noqa: BLE001 - an unreadable vault reads as absent
+        _log.debug("Could not read a credential of %s", connector_id, exc_info=True)
+        found = None
+    if found is not None:
+        return found[1]
     return read_env(field) or read_env(field.upper()) or None
 
 

@@ -24,6 +24,7 @@ interface GatewayFact {
   id?: string;
   text?: string;
   source?: string;
+  redacted?: boolean;
 }
 
 interface GatewayMemGroup {
@@ -62,6 +63,7 @@ function adaptFact(raw: GatewayFact): MemGroup['facts'][number] {
     id: raw.id ?? '',
     text: raw.text ?? '',
     source: raw.source ?? '',
+    redacted: raw.redacted ?? false,
   };
 }
 

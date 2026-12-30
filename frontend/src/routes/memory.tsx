@@ -167,14 +167,16 @@ function FactCard({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span style={{ fontSize: '12px', color: 'var(--hachi-muted)' }}>{fact.source}</span>
             <div style={{ display: 'flex', gap: '2px' }}>
-              <GhostIconBtn
-                onClick={onEdit}
-                hoverBg="var(--hachi-cream)"
-                hoverColor="var(--hachi-trust)"
-                aria-label="Edit fact"
-              >
-                <Icon name="pencil" size={15} />
-              </GhostIconBtn>
+              {!fact.redacted && (
+                <GhostIconBtn
+                  onClick={onEdit}
+                  hoverBg="var(--hachi-cream)"
+                  hoverColor="var(--hachi-trust)"
+                  aria-label="Edit fact"
+                >
+                  <Icon name="pencil" size={15} />
+                </GhostIconBtn>
+              )}
               <GhostIconBtn
                 onClick={onDelete}
                 hoverBg="var(--hachi-danger-tint)"
