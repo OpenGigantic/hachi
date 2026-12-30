@@ -6,12 +6,30 @@ Provides the core HTTP client wrapper and authentication headers for the Notion 
 from __future__ import annotations
 
 import contextlib
+import time
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hachi.core.agent import ToolRegistry
+
+
+# Notion allows about three requests a second, and says how long to wait after a 429.
+# The waits are short, because a tool call as a whole has to end within two minutes.
+_MAX_RETRIES = 3
+_MAX_WAIT_SECONDS = 10.0
+
+
+def _retry_delay(response: httpx.Response) -> float:
+    """Return how many seconds a rate-limited response asks to wait, up to the limit."""
+    try:
+        wait = float(response.headers.get("Retry-After", "1"))
+    except ValueError:
+        wait = 1.0
+    return min(max(wait, 0.0), _MAX_WAIT_SECONDS)
 
 
 class NotionService:
@@ -76,22 +94,27 @@ class NotionService:
         # prose: on
 
     def _get(self, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        url = f"{self.BASE_URL}/{endpoint.lstrip('/')}"
-        response = httpx.get(url, headers=self.headers, params=params, timeout=30.0)
-        self._raise_for_status(response)
-        data: dict[str, Any] = response.json()
-        return data
+        return self._send(httpx.get, endpoint, params=params)
 
     def _post(self, endpoint: str, json_data: dict[str, Any] | None = None) -> dict[str, Any]:
-        url = f"{self.BASE_URL}/{endpoint.lstrip('/')}"
-        response = httpx.post(url, headers=self.headers, json=json_data or {}, timeout=30.0)
-        self._raise_for_status(response)
-        data: dict[str, Any] = response.json()
-        return data
+        return self._send(httpx.post, endpoint, json=json_data or {})
 
     def _patch(self, endpoint: str, json_data: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._send(httpx.patch, endpoint, json=json_data or {})
+
+    def _send(
+        self,
+        request: Callable[..., httpx.Response],
+        endpoint: str,
+        **content: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Send a request, and again after a rate limit, which means that nothing was done."""
         url = f"{self.BASE_URL}/{endpoint.lstrip('/')}"
-        response = httpx.patch(url, headers=self.headers, json=json_data or {}, timeout=30.0)
+        for attempt in range(_MAX_RETRIES + 1):
+            response = request(url, headers=self.headers, timeout=30.0, **content)
+            if response.status_code != 429 or attempt == _MAX_RETRIES:
+                break
+            time.sleep(_retry_delay(response))
         self._raise_for_status(response)
         data: dict[str, Any] = response.json()
         return data
