@@ -11897,6 +11897,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: When you read a format with several kinds of element, handle each kind or say what was left out.
 - Locked by: `tests/unit/integrations/google/test_docs_read_tables.py`.
 
+### BB-1508: History navigation timed out while loading the home route
+
+- Symptom: The history link test sometimes failed before the past conversation appeared.
+- Root cause: The assertion used Testing Library's one-second default while the home route loads as a separate chunk.
+- Fix: Use the existing five-second home load timeout for every assertion that waits for the route to load a past conversation.
+- Avoid: Allow the home route to load in tests that open a conversation.
+- Locked by: `frontend/tests/navigation.test.tsx` and `frontend/src/features/memory/Memory.test.tsx`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
