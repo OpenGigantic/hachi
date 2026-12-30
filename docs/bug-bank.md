@@ -11457,14 +11457,6 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Parse an address header before you validate it or send to it, and test with a header that has a name in it.
 - Locked by: `tests/unit/integrations/test_gmail_reply_recipient.py`.
 
-### BB-1462: Contact search missed everyone after the first 1,000
-
-- Symptom: `google_search_contact` answered "No contacts found" for people who are in a large address book.
-- Root cause: It read one page and ignored `nextPageToken`.
-- Fix: It reads every page, and says so when a later page fails.
-- Avoid: "Not found" is only true after the last page.
-- Locked by: `tests/unit/integrations/google/test_contacts_pagination.py`.
-
 ### BB-1450: `github_list_issues` found no issues in a repository that has them
 
 - Symptom: The tool answered "No issues found." or listed fewer issues than asked for, when pull requests were updated more recently.
@@ -11871,6 +11863,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: On Windows, `find_token` looks in the local folder.
 - Avoid: Take a folder that two programs share from the one that writes to it, and check it on each system.
 - Locked by: `desktop/scripts/check_installed_app.py`, which `.github/workflows/desktop-installers.yml` runs on each system.
+
+### BB-1505: Contact search missed everyone after the first 1,000
+
+- Symptom: `google_search_contact` answered "No contacts found" for people who are in a large address book.
+- Root cause: It read one page and ignored `nextPageToken`.
+- Fix: It reads every page, and says so when a later page fails.
+- Avoid: "Not found" is only true after the last page.
+- Locked by: `tests/unit/integrations/google/test_contacts_pagination.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

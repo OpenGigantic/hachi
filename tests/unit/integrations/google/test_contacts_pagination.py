@@ -1,4 +1,4 @@
-"""BB-1462: contact search reads every page of the address book."""
+"""BB-1505: contact search reads every page of the address book."""
 
 from __future__ import annotations
 
