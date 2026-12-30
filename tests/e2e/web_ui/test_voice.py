@@ -113,7 +113,8 @@ def _start_with_the_first_settings(web_ui: ServedWebUi, speech: SpeechServer) ->
 
 def open_voice_settings(page: Page, web_ui: ServedWebUi) -> None:
     open_page(page, web_ui, "/settings")
-    button(page.get_by_role("navigation", name="Settings sections"), "Voice").click()
+    sections = page.get_by_role("navigation", name="Settings sections")
+    sections.get_by_role("link", name="Voice", exact=True).click()
     expect(page.get_by_text("Voice is ready")).to_be_visible()
 
 

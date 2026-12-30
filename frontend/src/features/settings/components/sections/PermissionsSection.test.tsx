@@ -6,11 +6,6 @@ import { useStore } from '../../../../lib/store/store';
 
 vi.mock('../../../../components/icons/Icon', () => ({ Icon: () => null }));
 vi.mock('../../../../components/ui/Switch', () => ({ Switch: () => null }));
-vi.mock('../panel', () => ({
-  PanelHeader: () => null,
-  cardStyle: {},
-  sectionHeadingStyle: {},
-}));
 
 const mockSetSafetyLive = vi.fn((_level: unknown) => Promise.resolve());
 vi.mock('../../../../lib/data/domains/config', async (importOriginal) => {
@@ -141,7 +136,6 @@ describe('PermissionsSection folders and commands (BB-631)', () => {
 
   async function show(grantedAccess: typeof guided | undefined) {
     useStore.setState({
-      operator: true,
       configLoaded: true,
       grantedAccess,
       allowedFolders: grantedAccess?.folders ?? [],
@@ -156,7 +150,7 @@ describe('PermissionsSection folders and commands (BB-631)', () => {
 
     expect(screen.getByRole('button', { name: 'Remove /work' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove git' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'folder' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add a folder' })).toBeTruthy();
   });
 
   it('says that everything is allowed instead of showing an empty list', async () => {
@@ -165,7 +159,7 @@ describe('PermissionsSection folders and commands (BB-631)', () => {
 
     expect(screen.getByText('Every folder, except the blocked ones.')).toBeTruthy();
     expect(screen.getByText('Every command, except the blocked ones.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'folder' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add a folder' })).toBeNull();
   });
 
   it('sends a folder as it was typed, and a command without spaces around it (BB-662)', async () => {
@@ -174,16 +168,32 @@ describe('PermissionsSection folders and commands (BB-631)', () => {
       .mockImplementation(() => Promise.resolve(new Response('{"ok":true}')));
     await show(guided);
 
-    fireEvent.click(screen.getByRole('button', { name: 'folder' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a folder' }));
     const folder = screen.getByPlaceholderText('~/path/to/folder');
     fireEvent.change(folder, { target: { value: '/data/trail ' } });
-    fireEvent.keyDown(folder, { key: 'Enter' });
-    fireEvent.click(screen.getByRole('button', { name: 'command' }));
+    fireEvent.submit(folder);
+    fireEvent.click(screen.getByRole('button', { name: 'Add a command' }));
     fireEvent.change(screen.getByPlaceholderText('command name'), { target: { value: ' uname ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
     const sent = send.mock.calls.map(([, request]) => String(request?.body));
     expect(sent).toEqual(['{"path":"/data/trail "}', '{"command":"uname"}']);
+    send.mockRestore();
+  });
+
+  it.each(['Cancel', 'Escape'])('closes the form with %s, and adds nothing', async (way) => {
+    const send = vi.spyOn(globalThis, 'fetch');
+    await show(guided);
+    fireEvent.click(screen.getByRole('button', { name: 'Add a folder' }));
+    const folder = screen.getByRole('textbox', { name: 'Add a folder' });
+    fireEvent.change(folder, { target: { value: '/data' } });
+
+    if (way === 'Cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    else fireEvent.keyDown(folder, { key: 'Escape' });
+
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a folder' }));
+    expect(send).not.toHaveBeenCalled();
     send.mockRestore();
   });
 

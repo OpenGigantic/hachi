@@ -15,7 +15,7 @@ import {
   type VoiceConfig,
 } from '../../../lib/data/domains/voice';
 import { Icon } from '../../../components/icons/Icon';
-import { PanelHeader } from './panel';
+import { PageHeader } from '../../../components/ui/PageHeader';
 import { Input } from '../../../components/ui/Input';
 import { changeAddress, findVoiceChanges, toVoiceForm, type VoiceForm } from './voiceForm';
 import styles from './VoiceSettings.module.css';
@@ -143,7 +143,7 @@ export default function VoiceSettings() {
   if (loading) {
     return (
       <div>
-        <PanelHeader title="Voice" subtitle="Talk to Hachi, and let it talk back." />
+        <PageHeader title="Voice" intro="Talk to Hachi, and let it talk back." />
         <div className={styles.loadingCard}>Loading voice config…</div>
       </div>
     );
@@ -151,7 +151,7 @@ export default function VoiceSettings() {
 
   return (
     <div>
-      <PanelHeader title="Voice" subtitle="Talk to Hachi, and let it talk back." />
+      <PageHeader title="Voice" intro="Talk to Hachi, and let it talk back." />
 
       <div className={styles.sections}>
         {/* Status hero */}
@@ -191,7 +191,7 @@ export default function VoiceSettings() {
 
         {/* Hachi's voice (TTS) */}
         <div className={panelStyles.card}>
-          <h3 className={styles.cardHeading}>Hachi's voice</h3>
+          <h2 className={styles.cardHeading}>Hachi's voice</h2>
 
           <div className={styles.providerLabel}>Provider</div>
           <div className={styles.providerToggle}>
@@ -286,7 +286,7 @@ export default function VoiceSettings() {
 
         {/* Understanding you (STT) */}
         <div className={panelStyles.card}>
-          <h3 className={styles.sttHeading}>Understanding you</h3>
+          <h2 className={styles.sttHeading}>Understanding you</h2>
           <div className={styles.sttRow}>
             <span className={styles.sttIcon}>
               <Icon name="mic" size={18} />

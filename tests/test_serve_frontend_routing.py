@@ -62,6 +62,7 @@ def test_root_serves_the_spa_not_the_service_descriptor(client) -> None:
 UNCOLLIDED_SPA_ROUTES = (
     "/conversation",
     "/settings",
+    "/settings/permissions",
     "/review",
     "/work",
     "/og",

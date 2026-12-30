@@ -26,8 +26,8 @@ RULES = {
 def open_section(page: Page, web_ui: ServedWebUi, name: str) -> None:
     open_page(page, web_ui, "/settings")
     sections = page.get_by_role("navigation", name="Settings sections")
-    button(sections, name).click()
-    expect(page.get_by_role("heading", name=name, level=2, exact=True)).to_be_visible()
+    sections.get_by_role("link", name=name, exact=True).click()
+    expect(page.get_by_role("heading", name=name, level=1, exact=True)).to_be_visible()
 
 
 def flip(page: Page, name: str) -> None:
@@ -36,12 +36,12 @@ def flip(page: Page, name: str) -> None:
 
 
 def test_a_section_stays_open_after_a_reload(page: Page, web_ui: ServedWebUi) -> None:
-    open_section(page, web_ui, "Spend")
-    assert page.url.endswith("/settings#spend")
+    open_section(page, web_ui, "Spending")
+    assert page.url.endswith("/settings/spending")
 
     page.reload()
 
-    expect(page.get_by_role("heading", name="Spend", level=2, exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Spending", level=1, exact=True)).to_be_visible()
 
 
 def test_the_setup_tier_is_stored(page: Page, web_ui: ServedWebUi) -> None:
@@ -92,11 +92,9 @@ def test_a_folder_and_a_command_can_be_allowed_and_removed(page: Page, web_ui: S
     folder = web_ui.home / "Projects"
     folder.mkdir(exist_ok=True)
     open_section(page, web_ui, "Permissions")
-    # The sidebar has this switch too.
-    page.get_by_role("switch", name="Operator view").first.evaluate("(input) => input.click()")
     cases = (
-        ("folder", "~/path/to/folder", str(folder), "folders"),
-        ("command", "command name", "cargo", "commands"),
+        ("Add a folder", "~/path/to/folder", str(folder), "folders"),
+        ("Add a command", "command name", "cargo", "commands"),
     )
     for label, placeholder, value, stored in cases:
         button(page, label).click()
@@ -122,7 +120,7 @@ def test_a_folder_and_a_command_can_be_allowed_and_removed(page: Page, web_ui: S
 def test_a_spending_cap_is_stored_and_removed(
     page: Page, web_ui: ServedWebUi, label: str, stored: str
 ) -> None:
-    open_section(page, web_ui, "Spend")
+    open_section(page, web_ui, "Spending")
     field = page.get_by_role("spinbutton", name=label)
 
     button(page, f"{label} No cap").click()
@@ -142,7 +140,7 @@ def test_a_spending_cap_is_stored_and_removed(
 
 
 def test_a_provider_can_be_added_tested_edited_and_removed(page: Page, web_ui: ServedWebUi) -> None:
-    open_section(page, web_ui, "AI & models")
+    open_section(page, web_ui, "Models")
     name = "my-server"
 
     button(page, "Add provider").click()
@@ -186,7 +184,7 @@ def test_a_model_for_one_task_is_stored(page: Page, web_ui: ServedWebUi) -> None
         return {row["name"]: row["models"] for row in rows}
 
     before = models_of_tasks()
-    open_section(page, web_ui, "AI & models")
+    open_section(page, web_ui, "Models")
     task = page.get_by_role("combobox", name="Conversation titles")
     expect(task).not_to_have_value("")
 

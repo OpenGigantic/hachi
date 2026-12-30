@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useId } from 'react';
 import { useStore } from '../../../../lib/store/store';
 import { Icon } from '../../../../components/icons/Icon';
 import { setSpendCapLive } from '../../../../lib/data/domains/config';
-import { PanelHeader } from '../panel';
+import { PageHeader } from '../../../../components/ui/PageHeader';
 import { apiGet } from '../../../../lib/data/client';
 import { describeOtherCaps, type SpendCap } from '../../../../lib/data/spendCap';
 import {
@@ -397,14 +397,14 @@ export default function SpendSection() {
 
   return (
     <div className={styles.section}>
-      <PanelHeader title="Spend" subtitle="Caps and today's running cost." />
+      <PageHeader title="Spending" intro="Caps and today's running cost." />
 
       <div className={panelStyles.card}>
         <div className={styles.limitsHeader}>
           <span className={styles.limitsIcon}>
             <Icon name="dollar" size={18} />
           </span>
-          <h3 className={panelStyles.sectionHeading}>Spend &amp; limits</h3>
+          <h2 className={panelStyles.sectionHeading}>Spend &amp; limits</h2>
         </div>
 
         <div className={styles.capRow}>
@@ -458,7 +458,7 @@ export default function SpendSection() {
           <span className={styles.breakdownIcon}>
             <Icon name="bar-chart" size={17} />
           </span>
-          <h3 className={panelStyles.sectionHeading}>Breakdown</h3>
+          <h2 className={panelStyles.sectionHeading}>Breakdown</h2>
         </div>
         <SpendBreakdown data={breakdownData} loading={breakdownLoading} />
       </div>

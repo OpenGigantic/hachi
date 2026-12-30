@@ -58,7 +58,8 @@ def saved(web_ui: ServedWebUi) -> dict[str, Any]:
 
 def open_providers(page: Page, web_ui: ServedWebUi) -> None:
     open_page(page, web_ui, "/settings")
-    button(page.get_by_role("navigation", name="Settings sections"), "AI & models").click()
+    sections = page.get_by_role("navigation", name="Settings sections")
+    sections.get_by_role("link", name="Models", exact=True).click()
     expect(button(page, "Add provider")).to_be_visible()
 
 

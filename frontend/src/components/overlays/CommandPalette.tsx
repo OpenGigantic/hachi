@@ -15,6 +15,7 @@ import { useFocusTrap } from '../../lib/hooks/useFocusTrap';
 import { useTaskStarter } from '../../lib/hooks/useTaskStarter';
 import { useStore } from '../../lib/store/store';
 import { fmtDate } from '../../lib/ui/format';
+import { SETTINGS_SECTIONS } from '../../lib/ui/settingsSections';
 import { Icon } from '../icons/Icon';
 import styles from './CommandPalette.module.css';
 
@@ -148,9 +149,9 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
   const pq = query.trim().toLowerCase();
   const matches = useConversationSearch(query);
 
-  const go = (route: string, hash?: string) => {
+  const go = (route: string) => {
     closePalette();
-    navigate({ to: route, hash });
+    navigate({ to: route });
   };
 
   const execItem = (item: PaletteItemData) => {
@@ -164,6 +165,13 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
     icon: n.icon,
     shortcut: null,
     go: () => go(safeRoute(n.key)),
+  }));
+
+  const settingsAll: PaletteItemData[] = SETTINGS_SECTIONS.map((section) => ({
+    label: `Settings: ${section.label}`,
+    icon: section.icon,
+    shortcut: null,
+    go: () => go(section.path),
   }));
 
   const actionsAll: PaletteItemData[] = [
@@ -195,7 +203,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
       label: 'Tighten a spend limit',
       icon: 'dollar',
       shortcut: null,
-      go: () => go('/settings', 'spend'),
+      go: () => go('/settings/spending'),
     },
     { label: 'Connect an account', icon: 'plug', shortcut: null, go: () => go('/integrations') },
     {
@@ -253,7 +261,7 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
 
   // When query is empty, show recent commands first (from localStorage)
   const recentLabels = pq ? [] : getRecents();
-  const allItems = [...placesAll, ...actionsAll, ...recentSessions];
+  const allItems = [...placesAll, ...settingsAll, ...actionsAll, ...recentSessions];
   const recentItemsAll = recentLabels
     .map((lbl) => allItems.find((i) => i.label === lbl))
     .filter((item) => item !== undefined);
@@ -261,6 +269,8 @@ function PaletteDialog({ trapRef }: { trapRef: Ref<HTMLDivElement> }) {
   const paletteGroups = [
     { title: 'Recent', items: recentItemsAll },
     { title: 'Go to', items: fuzzyFilt(placesAll) },
+    // Only in a search, so that the first look stays short.
+    { title: 'Settings', items: pq ? fuzzyFilt(settingsAll) : [] },
     { title: 'Do', items: fuzzyFilt(actionsAll) },
     { title: pq ? 'Recent' : 'Conversations', items: fuzzyFilt(recentSessions) },
     { title: 'Said in conversations', items: saidItems },

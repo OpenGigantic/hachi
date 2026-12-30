@@ -5,12 +5,11 @@ import { cleanup, render, screen, fireEvent, within } from '@testing-library/rea
 import { useStore } from '../../../../lib/store/store';
 
 vi.mock('../../../../components/icons/Icon', () => ({ Icon: () => null }));
-vi.mock('../panel', () => ({
-  PanelHeader: () => null,
-  cardStyle: {},
-  sectionHeadingStyle: {},
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
 }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
 
 const mockSetTierLive = vi.fn((_tier: unknown) => Promise.resolve());
 vi.mock('../../../../lib/data/domains/setup', async (importOriginal) => {

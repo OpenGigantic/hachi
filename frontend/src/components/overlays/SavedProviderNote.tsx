@@ -7,7 +7,7 @@ export function SavedProviderNote({ needsKey }: { needsKey: boolean }) {
   return (
     <p className={styles.note} data-missing={needsKey}>
       {needsKey
-        ? 'The key of this provider is missing. Add it in Settings under AI & models, or enter a Claude key here.'
+        ? 'The key of this provider is missing. Add it in Settings under Models, or enter a Claude key here.'
         : 'Hachi keeps using this provider. Leave the field empty unless you want to switch to Claude.'}
     </p>
   );

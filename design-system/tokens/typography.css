@@ -13,15 +13,19 @@
 
   /* — type scale (size / line-height) — */
   --type-display-size: 38px;  --type-display-lh: 42px;  /* display & hero */
+  --type-title-size:   28px;  --type-title-lh:   34px;  /* the title of a page */
   --type-heading-size: 24px;  --type-heading-lh: 30px;  /* section headings */
   --type-body-size:    16px;  --type-body-lh:    26px;  /* product body */
+  --type-label-size:   15px;  --type-label-lh:   22px;  /* rows, options, and introductions */
   --type-small-size:   13px;  --type-small-lh:   20px;  /* captions / meta */
   --type-mono-size:    13px;  --type-mono-lh:    22px;  /* CLI / TUI / code */
 
   /* — semantic roles — */
   --text-display:  var(--weight-medium) var(--type-display-size)/var(--type-display-lh) var(--font-display);
+  --text-title:    var(--weight-medium) var(--type-title-size)/var(--type-title-lh) var(--font-display);
   --text-heading:  var(--weight-medium) var(--type-heading-size)/var(--type-heading-lh) var(--font-display);
   --text-body:     var(--weight-regular) var(--type-body-size)/var(--type-body-lh) var(--font-body);
+  --text-label:    var(--weight-regular) var(--type-label-size)/var(--type-label-lh) var(--font-body);
   --text-small:    var(--weight-regular) var(--type-small-size)/var(--type-small-lh) var(--font-body);
   --text-mono:     var(--weight-regular) var(--type-mono-size)/var(--type-mono-lh) var(--font-mono);
 }

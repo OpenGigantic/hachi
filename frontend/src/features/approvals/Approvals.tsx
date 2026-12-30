@@ -127,7 +127,7 @@ export function Approvals() {
 
           <UncheckedActions
             safety={safety}
-            onOpenSettings={() => navigate({ to: '/settings', hash: 'permissions' })}
+            onOpenSettings={() => navigate({ to: '/settings/permissions' })}
           />
           <PastDecisions history={history} loaded={loadedApprovals} />
           {operator && <PermissionAudit entries={auditLog} />}

@@ -34,6 +34,11 @@ PAGE_PATHS = frozenset(
         "/review",
         "/run",
         "/settings",
+        "/settings/general",
+        "/settings/models",
+        "/settings/permissions",
+        "/settings/spending",
+        "/settings/voice",
         "/skills",
         "/work",
     }

@@ -13,6 +13,11 @@ Until 1.0, a minor version can include breaking changes.
   If you never chose a theme, Hachi changes to dark once after the update.
 - The web UI ships its fonts, so it no longer loads them from Google and Fontshare, and looks the same without a connection.
   Headings use Hanken Grotesk.
+- The settings fill the window, and each section has its own address, such as `/settings/permissions`.
+  Old links such as `/settings#permissions` still work.
+  The section **AI & models** is now **Models**, and **Spend** is now **Spending**.
+- The command palette finds each section of the settings.
+- The section **Permissions** shows the folders and commands that Hachi may use to everyone, not only in the operator view.
 
 ## 0.5.0 - 2026-12-30
 

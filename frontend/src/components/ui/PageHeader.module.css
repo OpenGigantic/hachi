@@ -1,0 +1,15 @@
+.header {
+  margin-bottom: var(--space-6);
+}
+
+.title {
+  margin: 0;
+  font: var(--text-title);
+  text-wrap: balance;
+}
+
+.intro {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font: var(--text-label);
+}

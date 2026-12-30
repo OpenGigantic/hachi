@@ -3284,7 +3284,7 @@ If nothing locks the bug yet, write "none yet" and note that a regression test s
 
 - Symptom: At tablet widths the settings form had less room than on a phone.
 - Root cause: The app sidebar and the settings rail appeared at the same breakpoint.
-- Fix: Keep the section strip above the form through tablet widths.
+- Fix: The settings replace the app sidebar with their own menu, which is a strip above the page on a phone.
 - Avoid: Account for the sidebar when choosing a breakpoint for a second navigation column.
 - Locked by: `navigation.test.tsx` in `frontend/tests`.
 
@@ -7036,7 +7036,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   The page shows that instead of the section, with a button to try again.
   The routes for allowed folders and commands refuse too, because a change there starts the open chats again, and without the file these moved to another provider.
 - Avoid: Never show a default as if it were the user's setting, and never start a chat again from settings that can't be read.
-- Locked by: `tests/integration/test_unreadable_settings_pages.py`, `Settings.test.tsx`, `config.unusableSettings.test.ts`.
+- Locked by: `tests/integration/test_unreadable_settings_pages.py`, `SettingsLayout.test.tsx`, `config.unusableSettings.test.ts`.
 
 ### BB-602: Two saves at the same time broke `settings.toml` or lost a change
 
@@ -11936,6 +11936,15 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Fix: Added `check_max_active_tokens_env` in `src/hachi/core/config/_validate.py` with the same rule as `parse_active_token_budget` in `src/hachi/core/memory/_history_window.py`, passed `max_active_tokens_env=read_env("HACHI_MAX_ACTIVE_TOKENS")` in `_check_effective_config`, and reported failing checks in `doctor`.
 - Avoid: Check every environment override that a runtime class parses strictly in both `config-validate` and `doctor`, using the same parser rules as the runtime.
 - Locked by: `tests/test_config_validate.py::test_validate_config_max_active_tokens_env`, `tests/test_config_validate.py::test_cli_config_validate_reports_invalid_max_active_tokens`, and `tests/test_config_validate.py::test_cli_doctor_reports_invalid_max_active_tokens`.
+
+### BB-1512: The ghost button was a gray block
+
+- Symptom: A button with the `ghost` variant had the gray background that the browser gives a button, on a dark page too.
+- Root cause: `.hachi-btn-ghost` set only a color.
+  The guard of BB-76 compares hover rules with base rules, and this class has no background on hover either.
+- Fix: The class sets a transparent background.
+- Avoid: Set the background of every button class at rest, even when hover changes only the color.
+- Locked by: `frontend/tests/interactive-css.test.ts`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

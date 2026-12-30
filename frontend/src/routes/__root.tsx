@@ -1,4 +1,4 @@
-import { createRootRoute, Outlet } from '@tanstack/react-router';
+import { createRootRoute, Outlet, useLocation } from '@tanstack/react-router';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { GatewayAuthGate, GlobalOverlays, ReconnectingBanner } from '../components/overlays';
 import { GovernanceBar } from '../components/shell/GovernanceBar';
@@ -13,6 +13,7 @@ import { useBodyScrollLock } from '../lib/hooks/useBodyScrollLock';
 import { useGatewayHeartbeat } from '../lib/hooks/useGatewayHeartbeat';
 import { useIsMobile } from '../lib/hooks/useMediaQuery';
 import { useStore } from '../lib/store/store';
+import { SETTINGS_PAGE_ID } from '../lib/ui/settingsSections';
 import { applyTheme } from '../lib/ui/theme';
 
 const loadAgain = () => void bootstrapLiveData();
@@ -24,6 +25,8 @@ function RootLayout() {
   const dataMode = useStore((s) => s.dataMode);
   const authRequired = useSyncExternalStore(subscribeAuthRequired, isAuthRequired);
   const isMobile = useIsMobile();
+  // The settings fill the window and have their own menu.
+  const isSettings = useLocation({ select: ({ pathname }) => pathname.startsWith('/settings') });
 
   // C5: any page-level overlay (CommandPalette / SetupWizard / KennelConsent / the
   // phone's activity sheet) should
@@ -93,8 +96,8 @@ function RootLayout() {
         >
           {/* On mobile: Sidebar renders only the top-bar + drawer overlay.
             On desktop: Sidebar renders the fixed left panel. */}
-          <SkipLink targetId="hachi-main" />
-          <Sidebar />
+          <SkipLink targetId={isSettings ? SETTINGS_PAGE_ID : 'hachi-main'} />
+          {!isSettings && <Sidebar />}
           <main
             id="hachi-main"
             tabIndex={-1}
@@ -113,7 +116,7 @@ function RootLayout() {
             <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
               <Outlet />
             </div>
-            <GovernanceBar />
+            {!isSettings && <GovernanceBar />}
           </main>
         </div>
         <GlobalOverlays />
