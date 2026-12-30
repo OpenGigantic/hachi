@@ -21,6 +21,7 @@ Auth:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
 import plistlib
@@ -196,6 +197,8 @@ def _build_argv(config: DaemonConfig) -> list[str]:
         "--port",
         str(config.port),
         "--runtime",
+        # The desktop app shows the web UI of the gateway that already runs.
+        "--web-ui",
     ]
 
 
@@ -354,6 +357,9 @@ class DaemonInstaller:
     def install(self) -> str:
         """Install and start the gateway daemon.  Returns a human-readable summary.
 
+        A service that is already installed is replaced and restarted, so the new command
+        applies at once.  On Windows, a first installation starts at the next logon.
+
         Ensures a bearer token exists (generating + persisting one if
         absent) before writing the service unit.  The spawned ``hachi gateway``
         process resolves the same ``~/.hachi/gateway-token`` file at startup,
@@ -477,7 +483,9 @@ class DaemonInstaller:
         unit_path.parent.mkdir(parents=True, exist_ok=True)
         unit_path.write_text(unit_content, encoding="utf-8")
         self._run(["systemctl", "--user", "daemon-reload"])
-        self._run(["systemctl", "--user", "enable", "--now", _SYSTEMD_UNIT])
+        self._run(["systemctl", "--user", "enable", _SYSTEMD_UNIT])
+        # `enable --now` would leave a gateway that already runs on its old command (BB-1463).
+        self._run(["systemctl", "--user", "restart", _SYSTEMD_UNIT])
         return (
             f"Installed systemd user service '{_SYSTEMD_UNIT}'.\n"
             f"  unit: {unit_path}\n"
@@ -505,6 +513,7 @@ class DaemonInstaller:
     def _install_windows(self) -> str:
         argv = _build_argv(self._config)
         xml = _build_windows_task_xml(argv, _TASK_NAME, self._config.log_path)
+        is_update = self._has_windows_task()
         import tempfile
 
         with tempfile.NamedTemporaryFile(
@@ -516,11 +525,28 @@ class DaemonInstaller:
             self._run(["schtasks", "/create", "/tn", _TASK_NAME, "/xml", tmp_path, "/f"])
         finally:
             Path(tmp_path).unlink(missing_ok=True)
+        next_start = "Gateway will start at next logon. To start now: hachi daemon start"
+        if is_update:
+            self._restart_windows_task()
+            next_start = "Gateway will start now and at every future logon."
         return (
             f"Installed Task Scheduler task '{_TASK_NAME}' (with restart-on-failure).\n"
-            "Gateway will start at next logon. To start now: hachi daemon start\n"
+            f"{next_start}\n"
             f"Logs: {self._config.log_path}"
         )
+
+    def _has_windows_task(self) -> bool:
+        try:
+            self._run(["schtasks", "/query", "/tn", _TASK_NAME], capture=True)
+        except subprocess.CalledProcessError:
+            return False
+        return True
+
+    def _restart_windows_task(self) -> None:
+        # The task ignores a start while it runs, so a running gateway has to end first (BB-1463).
+        with contextlib.suppress(subprocess.CalledProcessError):  # It may not be running.
+            self._run(["schtasks", "/end", "/tn", _TASK_NAME])
+        self._run(["schtasks", "/run", "/tn", _TASK_NAME])
 
     def _uninstall_windows(self) -> str:
         try:

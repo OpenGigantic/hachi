@@ -2608,7 +2608,7 @@ export interface components {
              */
             request_prompt: boolean;
             /** Open Settings */
-            open_settings?: ("screen" | "accessibility" | "microphone") | null;
+            open_settings?: ("screen" | "accessibility" | "input_monitoring" | "microphone") | null;
         };
         /**
          * JarvisPermissionsStatus
@@ -2627,6 +2627,11 @@ export interface components {
              * @default false
              */
             accessibility: boolean;
+            /**
+             * Input Monitoring
+             * @default false
+             */
+            input_monitoring: boolean;
             /**
              * Microphone Available
              * @default false

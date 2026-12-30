@@ -1,0 +1,42 @@
+name: Desktop
+
+# The desktop app on macOS, the only system it supports so far (ADR-0013).
+#
+# It has its own workflow for the reason that macos.yml gives: GitHub often has no macOS
+# machine free, and a job that never started must not hide the result of ci.yml.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "src/hachi/cli/commands/gateway.py"
+      - "src/hachi/cli/gateway_server.py"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      - name: Check the format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: cargo test --locked

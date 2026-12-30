@@ -30,6 +30,7 @@ import * as recovery from './chat_recovery';
 import * as transcript from './chatTranscript';
 import { bindTurn, keepTurns, type TurnSend } from './chatTurns';
 import { extractInjectedAttachments } from './injectedAttachments';
+import { addRunText, RUN_LINES_MAX, TEXT_EVENT, textOfEvents } from './runText';
 import { loadDailySpend } from './spend';
 
 export { reconstructMessagesFromEvents } from './chatHistory';
@@ -85,10 +86,6 @@ export function buildTurnKey(nonce: string, hachiMsgId: number): string {
 // last runLines entry is an in-progress text delta; when a non-text event
 // arrives we clear the flag so the next text event opens a fresh line.
 let _textLineActive = false;
-
-// ── Run-buffer hard cap ───────────────────────────────────────────────────────
-// Defense in depth: pathological runs can't grow runLines without bound.
-const RUN_LINES_MAX = 400;
 
 // ── Cost baseline tracking ────────────────────────────────────────────────────
 // The gateway's `usage.updated` payload carries a CUMULATIVE `estimated_cost_usd`
@@ -222,13 +219,14 @@ function isWatched(): boolean {
 
 document.addEventListener('visibilitychange', () => _conversation.setWatched(isWatched()));
 
-/** Show these messages, and whether Hachi works on one of them. */
-function showMessages(messages: ChatMessage[]): void {
+/** Show these messages, and whether Hachi works on one of them, with *run* in the same update. */
+function showMessages(messages: ChatMessage[], run: ReturnType<typeof takeRunText> = {}): void {
   const store = useStore.getState();
   const isSame =
     messages.length === store.messages.length && messages.every((m, i) => m === store.messages[i]);
   store.hydrate({
     streaming: messages.some(transcript.isWorking),
+    ...run,
     ...(isSame ? {} : { messages }),
   });
 }
@@ -276,6 +274,15 @@ function requestsAfter(requests: InContextLeash[], event: transcript.TurnEvent):
 // 6. SSE event handler: run-slice driver
 // ============================================================
 
+/** Return the change to the run screen that the text of these events makes, if they have any. */
+function takeRunText(events: transcript.TurnEvent[]) {
+  const text = textOfEvents(events);
+  if (!text) return {};
+  const runLines = addRunText(useStore.getState().runLines, text, _textLineActive);
+  _textLineActive = true;
+  return { runLines };
+}
+
 /**
  * Update the run slice from a single SSE event.
  * Only called in live mode (guarded by caller).
@@ -284,18 +291,9 @@ function driveRunSlice(eventType: string, payload: Record<string, unknown>): voi
   const store = useStore.getState();
 
   switch (eventType) {
-    case 'text.stream.delta': {
-      const text = typeof payload.text === 'string' ? payload.text : '';
-      const last = store.runLines.at(-1);
-      if (!text) break;
-      const next =
-        _textLineActive && last
-          ? [...store.runLines.slice(0, -1), { ...last, text: last.text + text }]
-          : [...store.runLines, { text }];
-      _textLineActive = true;
-      store.hydrate({ runLines: next.slice(-RUN_LINES_MAX) });
+    case TEXT_EVENT:
+      store.hydrate(takeRunText([{ payload }]));
       break;
-    }
 
     case 'thinking.step': {
       _textLineActive = false;
@@ -405,11 +403,15 @@ function handleHistory({ events }: History): void {
 }
 
 function handleEvents(events: transcript.TurnEvent[]): void {
-  showMessages(transcript.applyTurnEvents(useStore.getState().messages, events));
+  const messages = transcript.applyTurnEvents(useStore.getState().messages, events);
+  // Text alone comes in each frame, so the chat and the run screen take it in one update.
+  const isText = events.every((event) => event.event_type === TEXT_EVENT);
+  const runText = isText ? events.filter((event) => isOfRun(event, messages)) : [];
+  showMessages(messages, takeRunText(runText));
   for (const event of events) {
     budgetNotice.rememberBudgetNotice(event);
     handleEvent(event);
-    if (isOfRun(event)) driveRunSlice(event.event_type ?? '', event.payload ?? {});
+    if (!isText && isOfRun(event)) driveRunSlice(event.event_type ?? '', event.payload ?? {});
   }
 }
 
@@ -497,21 +499,25 @@ function refreshAfterTurn(turnId: string | null): void {
 // 7a. The run screen, which shows the last task from this page
 // ============================================================
 
-/** The key of the message whose run the run screen shows. */
+/** The key of the message whose run the run screen shows, or null for a turn without one. */
 let _runKey: string | null = null;
 
-function isOfRun({ turn_id: turnId }: transcript.TurnEvent): boolean {
-  const { dataMode, messages } = useStore.getState();
-  if (dataMode !== 'live') return false;
+function isOfRun(
+  { turn_id: turnId }: transcript.TurnEvent,
+  messages = useStore.getState().messages,
+): boolean {
+  if (useStore.getState().dataMode !== 'live') return false;
   return (
     !turnId || messages.some((m) => m.replyTurn?.id === turnId && m.replyTurn.requestId === _runKey)
   );
 }
 
-function beginRun(text: string, requestId: string): void {
+function beginRun(text: string, requestId: string | null): void {
   _runKey = requestId;
   _textLineActive = false;
   const store = useStore.getState();
+  _costCumAtTurnStart = _lastKnownCumCost;
+  _spentAtTurnStart = store.spent;
   if (store.dataMode !== 'live') return;
   // Also clears runLines/runPack so the previous turn's entries don't persist.
   store.hydrate({
@@ -533,6 +539,12 @@ function beginRun(text: string, requestId: string): void {
   });
 }
 
+/** Show a task that goes on without a message on the run screen, and open its conversation. */
+export function watchTaskLive(sessionId: string, title: string): void {
+  if (!_conversation.followIfKnownAs(sessionId)) void switchSessionLive(sessionId);
+  beginRun(title, null);
+}
+
 /** Clear the finished run after a moment, unless another one has started. */
 function clearRunSoon(): void {
   const key = _runKey;
@@ -542,7 +554,7 @@ function clearRunSoon(): void {
 }
 
 /** End the run of a message whose request is answered, if no event has done so. */
-function endRun(requestId: string, notice?: string | null): void {
+export function endRun(requestId: string | null, notice?: string | null): void {
   if (requestId === _runKey) driveRunSlice('session.chat.completed', { notice });
 }
 
@@ -574,15 +586,13 @@ export async function startTaskLive(
   // M10: lazily request notification permission on first task (fire-and-forget)
   void ensureNotificationPermission();
   _hasChosen = true;
-  const { messages, spent } = useStore.getState();
+  const { messages } = useStore.getState();
   // A message that is sent again keeps its key, so the gateway doesn't run the turn twice.
   const requestId =
     messages.find((m) => m.id === hachiMsgId)?.replyTurn?.requestId ??
     buildTurnKey(_PAGE_NONCE, hachiMsgId);
   showMessages(transcript.awaitTurn(messages, hachiMsgId, requestId, attachmentIds));
   beginRun(text, requestId);
-  _costCumAtTurnStart = _lastKnownCumCost;
-  _spentAtTurnStart = spent;
   await deliver({ text, replyId: hachiMsgId, requestId, attachmentIds, turn }, true);
 }
 

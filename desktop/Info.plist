@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Hachi controls another app when you ask it to.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Hachi reads and changes files on your desktop when you ask it to.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Hachi reads and changes files in your documents when you ask it to.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Hachi reads and changes files in your downloads when you ask it to.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Hachi listens while you talk to it or dictate a message.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Hachi turns what you say into text when no voice provider is set up.</string>
+</dict>
+</plist>

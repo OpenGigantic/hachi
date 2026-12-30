@@ -27,7 +27,10 @@ import _common
 SENTINEL = ".claude/.push-approved"
 
 _PUSH = re.compile(r"\bgit\b[^\n]*\bpush\b", re.IGNORECASE)
-_MAIN = re.compile(r"\b(?:origin/)?(?:main|master)\b|HEAD:(?:main|master)\b", re.IGNORECASE)
+# The whole name of a branch, so that `main-desktop` and `feat/main-window` don't count (BB-1496).
+_MAIN = re.compile(
+    r"(?<![\w./-])(?:origin/|(?:refs/)?heads/)?(?:main|master)(?![\w./-])", re.IGNORECASE
+)
 _FORGE = re.compile(r"\.push-approved", re.IGNORECASE)
 _FORGE_VERB = re.compile(
     r"(?:touch|echo|printf|new-item|set-content|add-content|tee|>>?)", re.IGNORECASE

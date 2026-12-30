@@ -109,6 +109,51 @@ def test_the_stream_brings_a_turn_the_moment_it_happens(world: World) -> None:
     assert max(late) < 0.5, late
 
 
+def _hold_turn(world: World, gateway: Gateway, session_id: str) -> threading.Thread:
+    """Send a message, and return its sender once the model has it and says nothing."""
+    world.model.requests.clear()
+    world.model.hold = threading.Event()
+    sender = threading.Thread(target=gateway.say, args=(session_id, "think"))
+    sender.start()
+    while not world.model.requests:
+        time.sleep(0.02)
+    return sender
+
+
+def test_the_end_of_a_quiet_turn_reaches_every_stream_at_once(world: World) -> None:
+    """BB-1465: a quiet stream slept through what the model wrote, for *poll_interval*."""
+    with run_gateway() as gateway:
+        session_id = gateway.open_session()
+        with _read_stream(gateway, session_id, poll_interval=10) as early:
+            sender = _hold_turn(world, gateway, session_id)
+            with _read_stream(gateway, session_id, poll_interval=10) as later:
+                assert next(e for _at, e in later if e["event_type"] == STARTED)
+                time.sleep(0.5)  # Both have caught up, and wait.
+                assert world.model.hold is not None
+                world.model.hold.set()
+                released = time.monotonic()
+                late = [
+                    next(at for at, event in events if event["event_type"] == COMPLETED) - released
+                    for events in (early, later)
+                ]
+            sender.join()
+
+    assert max(late) < 5, late
+
+
+def test_a_stream_under_the_saved_id_gets_a_resumed_turn_at_once(world: World) -> None:
+    """BB-1465: the events of a resumed chat are recorded under its other id."""
+    ids = first_run("one")
+    with run_gateway() as gateway:
+        after = gateway.events(ids.saved)[-1]["sequence"]
+        with _read_stream(gateway, ids.saved, poll_interval=10, after=after) as events:
+            sent = time.monotonic()
+            gateway.say(ids.gateway, "two")
+            arrived = next(at for at, event in events if event["event_type"] == COMPLETED)
+
+    assert arrived - sent < 5
+
+
 def test_the_stream_stays_open_while_a_turn_is_quiet(world: World) -> None:
     """A model can think for longer than the idle limit."""
     with run_gateway() as gateway:

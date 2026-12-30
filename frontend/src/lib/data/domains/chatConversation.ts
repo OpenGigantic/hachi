@@ -63,6 +63,13 @@ export class Conversation {
     else void this.readHistory();
   }
 
+  /** Follow the events if this is the conversation with that id, and return whether it is. */
+  followIfKnownAs(sessionId: string): boolean {
+    const isKnown = this.isKnownAs(sessionId);
+    if (isKnown) this.follow();
+    return isKnown;
+  }
+
   /**
    * Read what was said before, once, and follow what comes after it.
    *

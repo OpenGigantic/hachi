@@ -75,7 +75,7 @@ These have no exceptions.
 ## Code
 
 The code standard is in `docs/engineering/README.md`.
-Read the page for the area you change before you write code, and the rules file in that folder if there is one (`src/hachi/core`, `src/hachi/gateway`, and `frontend` have their own `AGENTS.md`).
+Read the page for the area you change before you write code, and the rules file in that folder if there is one (`src/hachi/core`, `src/hachi/gateway`, `frontend`, and `desktop` have their own `AGENTS.md`).
 The rules agents break most often:
 
 - Put code in the package for its domain.
@@ -123,7 +123,7 @@ The essentials:
   Read it before debugging, and add an entry for every bug you fix.
 - `docs/architecture/README.md` maps the entry points, the loop, memory, permissions, the gateway, the frontend contract, CI, and the module layers.
   `import-linter` blocks new imports across layers: the engine must not import the service layer (`gateway`, `client`, `sdk`) or the edges (`cli`, `tui`, `channels`), the service layer must not import the edges, and `og_engine` depends only on `core`.
-- `docs/engineering/` is the code standard: structure, Python, TypeScript, the gateway API, and tests.
+- `docs/engineering/` is the code standard: structure, Python, TypeScript, Rust, the gateway API, and tests.
 - `docs/DECISIONS.md` and `docs/architecture/adr/` hold settled decisions.
   Don't reopen them; record new ones there.
 - `docs/reference/objectgraph-spec.md` defines the `.og` format.
@@ -139,7 +139,7 @@ Flag the need instead.
 - Multi-tenant support.
   Hachi is single-tenant by design, and other code relies on that.
 - Encryption at rest, or any other change to the security architecture.
-- Desktop and mobile apps, until the product is stable.
+- Mobile apps, until the product is stable.
 - New runtime dependencies.
   Propose them first instead of adding them to `pyproject.toml`.
 - Compatibility shims for the old `tokoboros` name.

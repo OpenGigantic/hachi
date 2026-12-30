@@ -1,0 +1,21 @@
+.error {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--hachi-danger-tint);
+  color: var(--hachi-danger-fg);
+  font: var(--text-small);
+}
+
+.error p {
+  margin: 0;
+}
+
+/* The link color is too close to the tint, so the toggle takes the text's color. */
+.error button {
+  color: inherit;
+}
+
+.details {
+  color: var(--text-default);
+  font: var(--text-mono);
+}

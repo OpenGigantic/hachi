@@ -41,6 +41,7 @@ import { canResend, isUnfinished, isWorking } from '../../lib/data/domains/chatT
 import { editMessage, openPastConversation } from './data';
 import { canEditMessage } from './editing';
 import { CHAT_STARTERS, FIRST_VISIT_STARTERS } from './starters';
+import { useChatMark } from './useChatMark';
 import { useFollowOutput } from './useFollowOutput';
 import styles from './Conversation.module.css';
 
@@ -97,6 +98,7 @@ export function Conversation({
   const messages = isPastSession ? (pastMessages ?? []) : liveMessages;
   const chatEmpty = messages.length === 0;
 
+  useChatMark();
   const { scrollRef, contentRef, isAway, onScroll, jumpToEnd } = useFollowOutput(chatEmpty);
   // M8: session picker open state
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -247,10 +249,7 @@ export function Conversation({
   };
 
   return (
-    <div
-      className={isAsideShown ? [styles.root, styles.withAside].join(' ') : styles.root}
-      data-chat
-    >
+    <div className={isAsideShown ? [styles.root, styles.withAside].join(' ') : styles.root}>
       {/* ---- header ---- */}
       {/* A phone has no room for the header: New chat and the header's actions go to the
           top bar, and conversations are listed in the menu. */}

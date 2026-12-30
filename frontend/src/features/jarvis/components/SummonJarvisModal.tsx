@@ -1,479 +1,219 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
+import { Modal } from '../../../components/ui/Modal';
 import { useStore } from '../../../lib/store/store';
 import {
+  type JarvisInstallProgress,
+  type JarvisModelProgress,
   loadJarvisStatus,
   previewJarvisHud,
   requestJarvisPermissions,
   streamJarvisInstall,
   streamJarvisModelPull,
 } from '../data';
-import { type OnboardingScene, StoryStage } from './StoryStage';
-import styles from './SummonJarvisModal.module.css';
+import { firstStep, type JarvisStep } from '../steps';
+import type { JarvisSettingsPane, JarvisStatus } from '../store';
+import { usePermissionChecks } from '../usePermissionChecks';
+import { type Failure, useStreamRun } from '../useStreamRun';
+import { InstallStep } from './InstallStep';
+import { type FooterAction, JarvisSetupLayout } from './JarvisSetupLayout';
+import { ModelsStep } from './ModelsStep';
+import { PermissionsStep } from './PermissionsStep';
+import { ReadyStep } from './ReadyStep';
+import { SetupError } from './SetupError';
 
 const DEFAULT_MODEL_ID = 'mlx-community/Qwen3.5-9B-4bit';
+const PREVIEW_SECONDS = 4;
 
-const STEP_LABELS: Array<{ id: OnboardingScene; label: string }> = [
-  { id: 'install', label: '1. Install' },
-  { id: 'story', label: '2. Models' },
-  { id: 'permissions', label: '3. Permissions' },
-  { id: 'ready', label: '4. Ready' },
-];
+interface StepView {
+  body: ReactNode;
+  primary?: FooterAction;
+  secondary?: FooterAction;
+}
 
+/** The setup dialog. It stays mounted while closed, so an install or a download goes on. */
 export function SummonJarvisModal() {
-  const open = useStore((s) => s.jarvisOpen);
+  const isOpen = useStore((s) => s.jarvisOpen);
   const status = useStore((s) => s.jarvisStatus);
   const setJarvisOpen = useStore((s) => s.setJarvisOpen);
   const showToast = useStore((s) => s.showToast);
+  const titleId = useId();
 
-  const [scene, setScene] = useState<OnboardingScene>('install');
-  const [installProgress, setInstallProgress] = useState(0);
-  const [installMessage, setInstallMessage] = useState(
-    'Install the signed macOS Hachi Desktop Helper to give Hachi native vision and hands.',
+  // Null follows the status, until the first check is back or you pick a step.
+  const [chosenStep, setChosenStep] = useState<JarvisStep | null>(null);
+  const [check, setCheck] = useState({ isRunning: false, hasFailed: false });
+  const [preview, setPreview] = useState<{ isRunning: boolean; failure: Failure | null }>({
+    isRunning: false,
+    failure: null,
+  });
+  const install = useStreamRun<JarvisInstallProgress>((onEvent, signal) =>
+    streamJarvisInstall(onEvent, { signal }),
   );
-  const [installing, setInstalling] = useState(false);
-
-  const [modelProgress, setModelProgress] = useState(0);
-  const [modelMessage, setModelMessage] = useState(
-    'Download the local Apple Silicon vision model, or continue with fast cloud planning and local Neural Engine OCR.',
+  const download = useStreamRun<JarvisModelProgress>((onEvent, signal) =>
+    streamJarvisModelPull(status?.local_model.model_id ?? DEFAULT_MODEL_ID, onEvent, signal),
   );
-  const [pullingModel, setPullingModel] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
-  const [errorText, setErrorText] = useState<string | null>(null);
 
-  const abortRef = useRef<AbortController | null>(null);
+  const checkStatus = useCallback(async (signal?: AbortSignal) => {
+    setCheck((prev) => ({ ...prev, isRunning: true }));
+    const fresh = await loadJarvisStatus(signal);
+    if (signal?.aborted) return;
+    setCheck({ isRunning: false, hasFailed: !fresh });
+    if (fresh) setChosenStep((prev) => prev ?? firstStep(fresh));
+  }, []);
 
-  const close = useCallback(() => {
-    abortRef.current?.abort();
+  useEffect(() => {
+    if (!isOpen) return;
+    const closed = new AbortController();
+    void checkStatus(closed.signal);
+    return () => closed.abort();
+  }, [isOpen, checkStatus]);
+
+  const step = status?.installed ? (chosenStep ?? firstStep(status)) : 'install';
+  usePermissionChecks(isOpen && step === 'permissions' && !check.isRunning);
+
+  if (!isOpen) return null;
+
+  function close() {
+    // A run that goes on, or ends while the dialog is closed, is what you come back to.
+    setChosenStep(install.isRunning ? 'install' : download.isRunning ? 'models' : null);
     setJarvisOpen(false);
-  }, [setJarvisOpen]);
+  }
 
-  // Refresh live status whenever the modal opens and pick the natural initial scene.
-  useEffect(() => {
-    if (!open) return;
-    setErrorText(null);
-    let cancelled = false;
-    void loadJarvisStatus().then((fresh) => {
-      if (cancelled || !fresh) return;
-      if (!fresh.installed) {
-        setScene('install');
-        setInstallProgress(12);
-      } else if (!fresh.permissions.all_required_granted) {
-        setScene('permissions');
-        setInstallProgress(100);
-      } else if (!fresh.local_model.installed) {
-        setScene('story');
-        setInstallProgress(100);
-      } else {
-        setScene('ready');
-        setInstallProgress(100);
-        setModelProgress(100);
-      }
+  async function runInstall() {
+    setChosenStep('install');
+    if (await install.start()) setChosenStep((prev) => (prev === 'install' ? 'models' : prev));
+  }
+
+  function stopInstall() {
+    install.stop();
+    void loadJarvisStatus();
+  }
+
+  async function playPreview() {
+    setPreview({ isRunning: true, failure: null });
+    const result = await previewJarvisHud(PREVIEW_SECONDS);
+    setPreview({
+      isRunning: false,
+      failure: result?.ok ? null : { details: result?.detail ?? '' },
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
-
-  // Poll macOS permissions while on the permissions step so green checks light up live.
-  useEffect(() => {
-    if (!open || scene !== 'permissions') return;
-    const id = window.setInterval(() => {
-      void loadJarvisStatus();
-    }, 2500);
-    return () => window.clearInterval(id);
-  }, [open, scene]);
-
-  // Close on Escape.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        close();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, close]);
-
-  if (!open) return null;
-
-  const perms = status?.permissions;
-  const grantedCount =
-    (perms?.screen_recording ? 1 : 0) +
-    (perms?.accessibility ? 1 : 0) +
-    (perms?.microphone_available ? 1 : 0);
-
-  const stageProgress =
-    scene === 'install'
-      ? status?.installed
-        ? 100
-        : installProgress
-      : scene === 'story'
-        ? status?.local_model.installed
-          ? 100
-          : modelProgress
-        : 100;
-
-  async function handleInstall() {
-    setErrorText(null);
-    setInstalling(true);
-    setInstallProgress(8);
-    abortRef.current?.abort();
-    const ac = new AbortController();
-    abortRef.current = ac;
-
-    const ok = await streamJarvisInstall(
-      (ev) => {
-        if (typeof ev.percent === 'number') setInstallProgress(ev.percent);
-        if (ev.message) setInstallMessage(ev.message);
-        if (ev.event === 'error' && ev.message) setErrorText(ev.message);
-      },
-      { signal: ac.signal },
-    );
-    setInstalling(false);
-    if (ok) {
-      setInstallProgress(100);
-      setScene('story');
-    } else if (!ac.signal.aborted) {
-      setErrorText(
-        (prev) =>
-          prev ?? 'Could not install Hachi Desktop Helper. Check your network and try again.',
-      );
+    if (result?.ok) {
+      showToast('Liquid Glass takeover preview complete. You hold the leash.', 'success');
     }
   }
 
-  async function handlePullModel() {
-    setErrorText(null);
-    setPullingModel(true);
-    setModelProgress(4);
-    abortRef.current?.abort();
-    const ac = new AbortController();
-    abortRef.current = ac;
-
-    const ok = await streamJarvisModelPull(
-      status?.local_model.model_id ?? DEFAULT_MODEL_ID,
-      (ev) => {
-        if (typeof ev.percent === 'number') setModelProgress(ev.percent);
-        if (ev.file) {
-          const mb =
-            typeof ev.downloaded_mb === 'number' && typeof ev.total_mb === 'number'
-              ? ` (${ev.downloaded_mb} MB of ${ev.total_mb} MB)`
-              : '';
-          setModelMessage(`Downloading ${ev.file}${mb}`);
-        } else if (ev.event === 'complete') {
-          setModelMessage('Local Apple Silicon vision model is ready.');
-        } else if (ev.event === 'error' && ev.error) {
-          setErrorText(ev.error);
-        }
-      },
-      ac.signal,
-    );
-    setPullingModel(false);
-    if (ok) {
-      setModelProgress(100);
-      setScene(status?.permissions.all_required_granted ? 'ready' : 'permissions');
-    } else if (!ac.signal.aborted) {
-      setErrorText(
-        (prev) =>
-          prev ?? 'Model download did not complete. You can retry or continue with cloud planning.',
-      );
-    }
-  }
-
-  async function handleOpenPermission(pane: 'screen' | 'accessibility' | 'microphone') {
-    setErrorText(null);
-    await requestJarvisPermissions({
-      requestPrompt: pane === 'screen',
+  function openSettings(pane: JarvisSettingsPane) {
+    void requestJarvisPermissions({
+      // macOS lists an app under these two only after the app has asked.
+      requestPrompt: pane === 'screen' || pane === 'input_monitoring',
       openSettings: pane,
     });
   }
 
-  async function handlePreviewHud() {
-    setPreviewing(true);
-    setErrorText(null);
-    const res = await previewJarvisHud(4.0);
-    setPreviewing(false);
-    if (res?.ok) {
-      showToast('Liquid Glass takeover preview complete. You hold the leash.', 'success');
-    } else {
-      setErrorText(res?.detail || 'Could not start the Liquid Glass preview.');
+  function uncheckedView(): StepView {
+    if (!check.hasFailed) return { body: <p>Checking Jarvis on this Mac.</p> };
+    return {
+      body: <SetupError summary="Hachi can't check Jarvis, because the gateway doesn't answer." />,
+      primary: { label: 'Try again', onClick: () => void checkStatus(), isBusy: check.isRunning },
+    };
+  }
+
+  function installView(current: JarvisStatus): StepView {
+    const body = <InstallStep status={current} install={install} />;
+    const start = () => void runInstall();
+    if (install.isRunning) {
+      return {
+        body,
+        secondary: { label: 'Stop', onClick: stopInstall },
+        primary: { label: 'Installing', onClick: start, isBusy: true },
+      };
+    }
+    if (current.installed) {
+      return {
+        body,
+        // A reinstall would replace the program that runs the download.
+        secondary: download.isRunning
+          ? undefined
+          : { label: install.failure ? 'Try again' : 'Reinstall', onClick: start },
+        primary: { label: 'Continue', onClick: () => setChosenStep('models') },
+      };
+    }
+    const label = install.failure ? 'Try again' : 'Install Jarvis companion';
+    return { body, primary: { label, onClick: start } };
+  }
+
+  function modelsView(current: JarvisStatus): StepView {
+    const body = <ModelsStep model={current.local_model} download={download} />;
+    const goOn = () => setChosenStep('permissions');
+    if (download.isRunning) {
+      return {
+        body,
+        secondary: { label: 'Stop download', onClick: download.stop },
+        primary: { label: 'Continue', onClick: goOn },
+      };
+    }
+    if (current.local_model.installed) {
+      return { body, primary: { label: 'Continue', onClick: goOn } };
+    }
+    return {
+      body,
+      secondary: { label: 'Skip, use cloud and local OCR', onClick: goOn },
+      primary: {
+        label: download.failure ? 'Try again' : 'Download local vision model',
+        onClick: () => void download.start(),
+      },
+    };
+  }
+
+  function readyView({ permissions }: JarvisStatus): StepView {
+    return {
+      body: (
+        <ReadyStep
+          permissions={permissions}
+          isPreviewing={preview.isRunning}
+          previewFailure={preview.failure}
+        />
+      ),
+      secondary: {
+        label: preview.isRunning ? 'Playing preview' : 'Preview Liquid Glass takeover',
+        onClick: () => void playPreview(),
+        isBusy: preview.isRunning,
+      },
+      primary: permissions.all_required_granted
+        ? { label: 'Done', onClick: close }
+        : { label: 'Back to permissions', onClick: () => setChosenStep('permissions') },
+    };
+  }
+
+  function view(): StepView {
+    if (!status) return uncheckedView();
+    switch (step) {
+      case 'install':
+        return installView(status);
+      case 'models':
+        return modelsView(status);
+      case 'permissions':
+        return {
+          body: <PermissionsStep permissions={status.permissions} onOpenSettings={openSettings} />,
+          primary: { label: 'Continue', onClick: () => setChosenStep('ready') },
+        };
+      case 'ready':
+        return readyView(status);
     }
   }
 
+  const { body, primary, secondary } = view();
   return (
-    <div className={styles.scrim}>
-      <button
-        type="button"
-        className={styles.scrimBackdrop}
-        aria-label="Close Jarvis dialog"
-        onClick={close}
-      />
-      <div
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="jarvis-modal-title"
+    <Modal onClose={close} titleId={titleId} width={600}>
+      <JarvisSetupLayout
+        titleId={titleId}
+        step={step}
+        isInstalled={status?.installed ?? false}
+        onStep={setChosenStep}
+        onClose={close}
+        primary={primary}
+        secondary={secondary}
       >
-        <header className={styles.header}>
-          <div>
-            <h2 id="jarvis-modal-title" className={styles.title}>
-              Summon Jarvis for macOS
-            </h2>
-            <p className={styles.subtitle}>
-              Native Apple Silicon computer use with Liquid Glass feedback.
-            </p>
-          </div>
-          <button type="button" className={styles.closeBtn} onClick={close} aria-label="Close">
-            Close
-          </button>
-        </header>
-
-        <nav className={styles.stepper} aria-label="Jarvis setup steps">
-          {STEP_LABELS.map((item) => {
-            const active = item.id === scene;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={active ? styles.stepActive : styles.stepBtn}
-                onClick={() => setScene(item.id)}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        <StoryStage scene={scene} progress={stageProgress} grantedCount={grantedCount} />
-
-        {errorText && (
-          <p className={styles.errorBanner} role="alert">
-            {errorText}
-          </p>
-        )}
-
-        <div className={styles.panel}>
-          {scene === 'install' && (
-            <>
-              <div className={styles.panelCopy}>
-                <p className={styles.panelLead}>
-                  {status?.installed
-                    ? `Hachi Desktop Helper ${status.version ?? ''} is installed on this Mac.`
-                    : installMessage}
-                </p>
-                {installing && (
-                  <div
-                    className={styles.progressTrack}
-                    role="progressbar"
-                    aria-label="Install progress"
-                    aria-valuenow={installProgress}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  >
-                    <div className={styles.progressFill} style={{ width: `${installProgress}%` }} />
-                  </div>
-                )}
-              </div>
-              <div className={styles.actions}>
-                {status?.installed ? (
-                  <>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => void handleInstall()}
-                      disabled={installing}
-                    >
-                      Reinstall binary
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.primaryBtn}
-                      onClick={() => setScene('story')}
-                    >
-                      Continue to models
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className={styles.primaryBtn}
-                    onClick={() => void handleInstall()}
-                    disabled={installing}
-                  >
-                    {installing ? `Installing (${installProgress}%)…` : 'Install Jarvis companion'}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-
-          {scene === 'story' && (
-            <>
-              <div className={styles.panelCopy}>
-                <p className={styles.panelLead}>
-                  {status?.local_model.installed
-                    ? `${status.local_model.model_id} is ready locally (${status.local_model.size_mb} MB).`
-                    : modelMessage}
-                </p>
-                {pullingModel && (
-                  <div
-                    className={styles.progressTrack}
-                    role="progressbar"
-                    aria-label="Model download progress"
-                    aria-valuenow={modelProgress}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  >
-                    <div className={styles.progressFill} style={{ width: `${modelProgress}%` }} />
-                  </div>
-                )}
-              </div>
-              <div className={styles.actions}>
-                {!status?.local_model.installed && (
-                  <button
-                    type="button"
-                    className={styles.secondaryBtn}
-                    onClick={() => setScene('permissions')}
-                    disabled={pullingModel}
-                  >
-                    Skip, use cloud and local OCR
-                  </button>
-                )}
-                {status?.local_model.installed ? (
-                  <button
-                    type="button"
-                    className={styles.primaryBtn}
-                    onClick={() => setScene('permissions')}
-                  >
-                    Continue to permissions
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className={styles.primaryBtn}
-                    onClick={() => void handlePullModel()}
-                    disabled={pullingModel}
-                  >
-                    {pullingModel
-                      ? `Downloading (${modelProgress}%)…`
-                      : 'Download local vision model'}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-
-          {scene === 'permissions' && (
-            <>
-              <ul className={styles.permList}>
-                <li className={styles.permRow}>
-                  <div>
-                    <span className={styles.permName}>Screen Recording</span>
-                    <span className={styles.permDesc}>
-                      Lets Jarvis inspect only the windows you approve.
-                    </span>
-                  </div>
-                  <div className={styles.permRight}>
-                    <span className={perms?.screen_recording ? styles.pillOk : styles.pillWait}>
-                      {perms?.screen_recording ? 'granted' : 'needed'}
-                    </span>
-                    {!perms?.screen_recording && (
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        onClick={() => void handleOpenPermission('screen')}
-                      >
-                        Grant
-                      </button>
-                    )}
-                  </div>
-                </li>
-                <li className={styles.permRow}>
-                  <div>
-                    <span className={styles.permName}>Accessibility</span>
-                    <span className={styles.permDesc}>
-                      Lets Jarvis move the cursor and type while you hold the leash.
-                    </span>
-                  </div>
-                  <div className={styles.permRight}>
-                    <span className={perms?.accessibility ? styles.pillOk : styles.pillWait}>
-                      {perms?.accessibility ? 'granted' : 'needed'}
-                    </span>
-                    {!perms?.accessibility && (
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        onClick={() => void handleOpenPermission('accessibility')}
-                      >
-                        Open settings
-                      </button>
-                    )}
-                  </div>
-                </li>
-                <li className={styles.permRow}>
-                  <div>
-                    <span className={styles.permName}>Microphone and speech</span>
-                    <span className={styles.permDesc}>
-                      Optional hands-free wake word on Apple Silicon.
-                    </span>
-                  </div>
-                  <div className={styles.permRight}>
-                    <span className={styles.pillOk}>ready</span>
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => void handleOpenPermission('microphone')}
-                    >
-                      Settings
-                    </button>
-                  </div>
-                </li>
-              </ul>
-              <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() => void loadJarvisStatus()}
-                >
-                  Check again
-                </button>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  onClick={() => setScene('ready')}
-                >
-                  Continue
-                </button>
-              </div>
-            </>
-          )}
-
-          {scene === 'ready' && (
-            <>
-              <div className={styles.panelCopy}>
-                <p className={styles.panelLead}>
-                  Jarvis is on watch. Whenever Hachi runs a desktop task, your screen rim lights up
-                  in Liquid Glass and you can take control back at any moment with Esc twice.
-                </p>
-              </div>
-              <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  onClick={() => void handlePreviewHud()}
-                  disabled={previewing || !status?.installed}
-                >
-                  {previewing ? 'Playing preview…' : 'Preview Liquid Glass takeover'}
-                </button>
-                <button type="button" className={styles.primaryBtn} onClick={close}>
-                  Done
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+        {body}
+      </JarvisSetupLayout>
+    </Modal>
   );
 }

@@ -184,8 +184,8 @@ class _SPAStaticFiles(StaticFiles):
     not a file) must return ``index.html`` or every refresh and every direct link
     is a 404.
 
-    API prefixes are excluded so a missing endpoint still reports 404
-    rather than a confusing HTML body.
+    API prefixes and ``assets/`` are excluded so a missing endpoint or script reports 404
+    rather than a confusing HTML body (BB-1482).
     """
 
     _NON_SPA_PREFIXES = ("api/", "v1/", "sessions/", "config/", "setup/", "memory/", "jobs/")
@@ -200,9 +200,11 @@ class _SPAStaticFiles(StaticFiles):
             is_api = posix_path.startswith(self._NON_SPA_PREFIXES) or bool(
                 scope.get(API_PREFIXED_SCOPE_KEY)
             )
-            if exc.status_code != 404 or is_api:
+            if exc.status_code != 404 or is_api or posix_path.startswith("assets/"):
                 raise
-            return await super().get_response("index.html", scope)
+            page = await super().get_response("index.html", scope)
+            page.headers["Cache-Control"] = "no-cache"
+            return page
 
 
 def create_gateway_app(

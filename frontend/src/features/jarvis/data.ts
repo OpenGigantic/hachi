@@ -1,7 +1,12 @@
 import { apiGet, apiSend } from '../../lib/data/client';
 import { streamSSE } from '../../lib/data/sse';
 import { useStore } from '../../lib/store/store';
-import type { JarvisPermissions, JarvisPreviewResult, JarvisStatus } from './store';
+import type {
+  JarvisPermissions,
+  JarvisPreviewResult,
+  JarvisSettingsPane,
+  JarvisStatus,
+} from './store';
 
 export interface JarvisInstallProgress {
   event: string;
@@ -73,7 +78,7 @@ export async function streamJarvisInstall(
 
 export async function requestJarvisPermissions(opts?: {
   requestPrompt?: boolean;
-  openSettings?: 'screen' | 'accessibility' | 'microphone';
+  openSettings?: JarvisSettingsPane;
 }): Promise<JarvisPermissions | null> {
   try {
     const perms = await apiSend<JarvisPermissions>('POST', '/jarvis/permissions', {

@@ -40,7 +40,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from hachi.core.config import ONLY_THE_USER_INSTALLS, install_command
+from hachi.core.config import ONLY_THE_USER_INSTALLS, how_to_add
 from hachi.core.security import validate_outbound_url as _net_guard_validate
 
 _INSTALL_CHROMIUM = f"{shlex.quote(sys.executable)} -m playwright install chromium"
@@ -182,9 +182,10 @@ class BrowserController:
             page = context.new_page()
             page.set_default_timeout(self._nav_timeout)
         except ImportError:
+            steps = f"It takes `{{command}}`, then `{_INSTALL_CHROMIUM}`, and a restart of Hachi"
             launch_error = BrowserUnavailable(
-                f"The browser needs Playwright. It takes `{install_command('browser')}`, then "
-                f"`{_INSTALL_CHROMIUM}`, and a restart of Hachi. {ONLY_THE_USER_INSTALLS}"
+                f"The browser needs Playwright. {how_to_add('browser', steps)}. "
+                f"{ONLY_THE_USER_INSTALLS}"
             )
         except Exception as exc:  # browser binary missing, sandbox denied launch, etc.
             launch_error = BrowserUnavailable(
