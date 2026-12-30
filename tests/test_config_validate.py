@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typer.testing import CliRunner
 
 from hachi.cli.main import app
-from hachi.core.config import validate_config
+from hachi.core.config import check_max_active_tokens_env, validate_config
 
 runner = CliRunner()
 
@@ -191,6 +191,21 @@ def test_validate_config_max_active_tokens_env() -> None:
         report = validate_config(_cfg(), max_active_tokens_env=good)
         assert report["ok"] is True
         assert all(c["name"] != "max_active_tokens_env" for c in report["checks"])
+
+
+def test_the_budget_check_agrees_with_the_runtime_parser() -> None:
+    """The config check cannot import memory, so keep its rule tied to the runtime one."""
+    from hachi.core.errors import ConfigError
+    from hachi.core.memory import parse_active_token_budget
+
+    values = ("24k", "0", "-5", "12.5", "   ", "24000", "24_000", "+24000", " 24000 ", "٢٤٠٠٠")
+    for value in values:
+        try:
+            parse_active_token_budget(value)
+            runtime_ok = True
+        except ConfigError:
+            runtime_ok = False
+        assert (check_max_active_tokens_env(value) is None) is runtime_ok, value
 
 
 def test_cli_config_validate_reports_invalid_max_active_tokens(monkeypatch) -> None:

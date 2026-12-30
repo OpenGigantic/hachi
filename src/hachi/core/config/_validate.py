@@ -24,19 +24,23 @@ def check_max_active_tokens_env(raw_value: str | None) -> dict[str, Any] | None:
     """Return a failing check dict when ``HACHI_MAX_ACTIVE_TOKENS`` is unusable.
 
     Unset, empty, and valid overrides return ``None`` so valid and default
-    environments stay quiet. The value goes through the runtime parser, so the
-    check reports exactly the values that ``MemoryManager`` rejects.
+    environments stay quiet. The rule is the one in ``parse_active_token_budget``
+    in ``hachi.core.memory``; a test keeps the two in step, since ``config``
+    cannot import ``memory`` without breaking the ``og_engine`` purity contract.
     """
     if raw_value is None or raw_value == "":
         return None
-    from hachi.core.errors import ConfigError
-    from hachi.core.memory import parse_active_token_budget
-
-    try:
-        parse_active_token_budget(raw_value)
-    except ConfigError as exc:
-        return _check("max_active_tokens_env", ok=False, detail=str(exc))
-    return None
+    text = raw_value.strip()
+    if text.isascii() and text.isdigit() and int(text) > 0:
+        return None
+    return _check(
+        "max_active_tokens_env",
+        ok=False,
+        detail=(
+            "HACHI_MAX_ACTIVE_TOKENS must be a positive whole number of tokens; "
+            f"got {raw_value!r}. Set it to a whole number such as 24000, or remove it."
+        ),
+    )
 
 
 def validate_config(
