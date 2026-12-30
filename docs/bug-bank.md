@@ -11872,6 +11872,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: A date alone names no instant.
   Attach the user's time zone before you turn it into one.
 - Locked by: `tests/unit/integrations/google/test_calendar_day_bounds.py`.
+### BB-1507: The Slack channel list was empty in a workspace with channels
+
+- Symptom: `slack_list_channels` answered "No channels found" when the first channels of the workspace were archived.
+- Root cause: Slack filters a page after cutting it, and the code read one page.
+- Fix: It follows `next_cursor` until it has enough channels, and says when it stopped early.
+- Avoid: A short or empty page isn't the last page.
+  Only an empty cursor is.
+- Locked by: `tests/unit/integrations/slack/test_slack_channels.py`.
 ### BB-1504: Text inside a table was missing from a Google document
 
 - Symptom: `google_read_doc` returned a document without its tables, and didn't say so.
