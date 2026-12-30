@@ -13,6 +13,7 @@ import { useBodyScrollLock } from '../lib/hooks/useBodyScrollLock';
 import { useGatewayHeartbeat } from '../lib/hooks/useGatewayHeartbeat';
 import { useIsMobile } from '../lib/hooks/useMediaQuery';
 import { useStore } from '../lib/store/store';
+import { applyTheme } from '../lib/ui/theme';
 
 const loadAgain = () => void bootstrapLiveData();
 // Start over with the token, so nothing on the page is left from before.
@@ -46,13 +47,7 @@ function RootLayout() {
     (el as unknown as { inert: boolean }).inert = anyOverlayOpen;
   }, [anyOverlayOpen]);
 
-  useEffect(() => {
-    if (theme === 'auto') {
-      document.documentElement.removeAttribute('data-theme');
-    } else {
-      document.documentElement.setAttribute('data-theme', theme);
-    }
-  }, [theme]);
+  useEffect(() => applyTheme(theme), [theme]);
 
   // Hydrate eager domains (config, sessions, spend, status) from the gateway on mount.
   // Each loader degrades to seeded fixtures on failure, so this never blanks the UI.

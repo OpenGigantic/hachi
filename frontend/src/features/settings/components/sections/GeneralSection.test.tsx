@@ -1,7 +1,7 @@
 // T14: Tier radiogroup must commit only on activation (Space/Enter/click), not on arrow navigation.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
 import { useStore } from '../../../../lib/store/store';
 
 vi.mock('../../../../components/icons/Icon', () => ({ Icon: () => null }));
@@ -55,46 +55,38 @@ afterEach(() => {
 });
 
 describe('General settings switches', () => {
-  it('toggles operator view and dark mode by clicking their visible labels', async () => {
+  it('toggles operator view by clicking its visible label', async () => {
     const { default: GeneralSection } = await import('./GeneralSection');
     render(<GeneralSection />);
 
-    for (const name of ['Operator view', 'Dark mode']) {
-      const control = screen.getByRole('switch', { name });
-      fireEvent.click(screen.getByText(name));
-      expect(control).toHaveProperty('checked', true);
-    }
+    const control = screen.getByRole('switch', { name: 'Operator view' });
+    fireEvent.click(screen.getByText('Operator view'));
+    expect(control).toHaveProperty('checked', true);
   });
 });
 
-describe('Dark mode switch', () => {
-  it('follows the system while the settings are open (BB-1475)', async () => {
-    const usual = window.matchMedia;
-    let isDark = false;
-    type Listener = (event: { matches: boolean }) => void;
-    const listeners = new Set<Listener>();
-    Object.defineProperty(window, 'matchMedia', {
-      writable: true,
-      value: () => ({
-        get matches() {
-          return isDark;
-        },
-        addEventListener: (_type: string, listener: Listener) => listeners.add(listener),
-        removeEventListener: (_type: string, listener: Listener) => listeners.delete(listener),
-      }),
-    });
+describe('Theme choice', () => {
+  it('shows the saved theme, and saves another one you pick', async () => {
+    const { default: GeneralSection } = await import('./GeneralSection');
+    useStore.getState().setTheme('dark');
+    render(<GeneralSection />);
+    const group = within(screen.getByRole('group', { name: 'Theme' }));
+    expect(group.getByRole('radio', { name: 'Dark' })).toHaveProperty('checked', true);
+
+    fireEvent.click(group.getByRole('radio', { name: 'Light' }));
+    expect(useStore.getState().theme).toBe('light');
+    expect(group.getByRole('radio', { name: 'Light' })).toHaveProperty('checked', true);
+  });
+
+  it('keeps showing "Same as system" when the system changes (BB-1475)', async () => {
     const { default: GeneralSection } = await import('./GeneralSection');
     render(<GeneralSection />);
-    const control = screen.getByRole('switch', { name: 'Dark mode' });
-    expect(control).toHaveProperty('checked', false);
+    const group = within(screen.getByRole('group', { name: 'Theme' }));
 
-    act(() => {
-      isDark = true;
-      for (const listener of listeners) listener({ matches: true });
-    });
+    fireEvent.click(group.getByRole('radio', { name: 'Same as system' }));
 
-    expect(control).toHaveProperty('checked', true);
-    window.matchMedia = usual;
+    expect(useStore.getState().theme).toBe('auto');
+    expect(group.getByRole('radio', { name: 'Same as system' })).toHaveProperty('checked', true);
   });
 });
 

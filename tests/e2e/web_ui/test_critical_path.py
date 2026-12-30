@@ -110,11 +110,9 @@ def walk_critical_path(person: Person, web_ui: ServedWebUi, outside: Path) -> No
     for link, heading in PAGES.items():
         person.clicks("link", link)
         person.finds("heading", heading)
-    # In the app, the page starts with the theme of the Mac.
-    first_theme = person.theme()
-    person.clicks("switch", "Dark mode")
-    person.wait_until("the other theme", lambda: person.theme() != first_theme)
-    chosen_theme = person.theme()
+    assert person.theme() == "dark"
+    person.clicks("radio", "Light")
+    person.wait_until("the light theme", lambda: person.theme() == "light")
     person.clicks("link", "Home")
 
     end = threading.Event()
@@ -163,7 +161,7 @@ def walk_critical_path(person: Person, web_ui: ServedWebUi, outside: Path) -> No
     person.sees("The file is there.")
     person.clicks("link", "Settings")
     person.finds("heading", "Settings")
-    assert person.theme() == chosen_theme
+    assert person.theme() == "light"
 
 
 def test_the_critical_path_works_in_an_engine(browser: Browser, tmp_path: Path) -> None:

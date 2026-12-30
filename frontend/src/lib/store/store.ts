@@ -10,6 +10,7 @@ import { type ConversationHistory, initialHistory } from '../../features/convers
 import { type ShellStatus, initialShellStatus } from '../../components/shell/store';
 import { type JarvisSlice, initialJarvisSlice } from '../../features/jarvis/store';
 import { watchDurableRun } from '../../features/run/data';
+import { DEFAULT_THEME, SAVED_VERSION, type Theme, migrateSaved } from '../ui/theme';
 import { USE_MOCKS, registerReconnectCallback } from '../data/client';
 import {
   allowLeashLive,
@@ -118,7 +119,7 @@ interface RunQueueItem {
 interface State extends ConversationHistory, ShellStatus, JarvisSlice {
   // persisted
   operator: boolean;
-  theme: 'light' | 'dark' | 'auto';
+  theme: Theme;
   // data source: "live" calls the gateway; "mock" keeps seeded fixtures.
   dataMode: 'mock' | 'live';
   // budget
@@ -261,8 +262,7 @@ interface Actions {
   setReconnecting: (v: boolean) => void;
   // operator / theme
   setOperator: (v: boolean) => void;
-  setTheme: (t: 'light' | 'dark' | 'auto') => void;
-  toggleTheme: () => void;
+  setTheme: (t: Theme) => void;
   toggleOperator: () => void;
   // toast
   showToast: (message: string, tone?: Toast['tone'], action?: Toast['action']) => void;
@@ -723,7 +723,7 @@ export const useStore = create<State & Actions>()(
         ...domainDefaults(),
         // persisted defaults (will be overridden by storage)
         operator: false,
-        theme: 'auto',
+        theme: DEFAULT_THEME,
 
         // live-data hydration (foundation)
         hydrate: (patch) => {
@@ -741,24 +741,7 @@ export const useStore = create<State & Actions>()(
 
         // operator / theme
         setOperator: (v) => set({ operator: v }),
-        setTheme: (t) => {
-          if (t === 'auto') {
-            document.documentElement.removeAttribute('data-theme');
-          } else {
-            document.documentElement.setAttribute('data-theme', t);
-          }
-          set({ theme: t });
-        },
-        toggleTheme: () => {
-          const current = get().theme;
-          const systemDark =
-            typeof window !== 'undefined' &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches;
-          const effectiveDark = current === 'dark' || (current === 'auto' && systemDark);
-          const t = effectiveDark ? 'light' : 'dark';
-          document.documentElement.setAttribute('data-theme', t);
-          set({ theme: t });
-        },
+        setTheme: (t) => set({ theme: t }),
         toggleOperator: () => set((s) => ({ operator: !s.operator })),
 
         // toast
@@ -1755,6 +1738,9 @@ export const useStore = create<State & Actions>()(
     },
     {
       name: 'hachi-store',
+      version: SAVED_VERSION,
+      migrate: (saved, version) =>
+        migrateSaved(saved as Pick<State, 'operator' | 'theme'>, version),
       storage: createPersistStorage(),
       partialize: (state) => ({
         operator: state.operator,

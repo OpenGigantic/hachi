@@ -4609,9 +4609,9 @@ for (const logo of logos) {
 
 - Symptom: With the settings open and no theme chosen, the page turned dark with macOS, but the "Dark mode" switch stayed off until you opened the settings again.
 - Root cause: `GeneralSection` read `prefers-color-scheme` once per render, and nothing made it render again when the answer changed.
-- Fix: It reads it with `useMediaQuery`, which follows the changes.
+- Fix: The switch is now a choice of dark, light, or "Same as system", and the stylesheet alone follows the system.
 - Avoid: Read a media query in a component with `useMediaQuery`, never with `matchMedia(...).matches`.
-- Locked by: `frontend/src/features/settings/components/sections/GeneralSection.test.tsx`, and `test_the_dark_mode_switch_follows_the_system` in `tests/e2e/web_ui/test_shell.py`.
+- Locked by: `frontend/src/features/settings/components/sections/GeneralSection.test.tsx`, and `test_same_as_system_follows_the_system` in `tests/e2e/web_ui/test_shell.py`.
 
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.

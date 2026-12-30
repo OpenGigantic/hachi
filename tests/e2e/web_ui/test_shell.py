@@ -106,52 +106,51 @@ def test_the_arrow_keys_move_through_the_palette(page: Page, web_ui: ServedWebUi
     expect(options.last).to_have_attribute("aria-selected", "true")
 
 
-def test_the_theme_follows_the_system_until_you_choose(page: Page, web_ui: ServedWebUi) -> None:
-    page.emulate_media(color_scheme="dark")
-    open_page(page, web_ui, "/settings")
-    assert background(page) == DARK
-    page.emulate_media(color_scheme="light")
-    assert background(page) == LIGHT
-    page.reload()
-
-    switch = page.get_by_role("switch", name="Dark mode")
-    label = page.locator("label", has_text="Dark mode")
-    label.click()
-    expect(switch).to_be_checked()
-    assert background(page) == DARK
-
-    page.reload()
-    expect(switch).to_be_checked()
-    assert background(page) == DARK
-    label.click()
-    expect(switch).not_to_be_checked()
-    assert background(page) == LIGHT
+def choose_theme(page: Page, name: str) -> None:
+    """Pick a theme in the settings by clicking its label, as you do."""
+    group = page.get_by_role("group", name="Theme")
+    group.locator("label", has_text=name).click()
+    expect(group.get_by_role("radio", name=name)).to_be_checked()
 
 
-def test_dark_mode_can_be_turned_off_when_the_system_is_dark(
-    page: Page, web_ui: ServedWebUi
-) -> None:
-    page.emulate_media(color_scheme="dark")
-    open_page(page, web_ui, "/settings")
-    switch = page.get_by_role("switch", name="Dark mode")
-    label = page.locator("label", has_text="Dark mode")
-    expect(switch).to_be_checked()
-
-    label.click()
-
-    expect(switch).not_to_be_checked()
-    assert background(page) == LIGHT
-
-
-def test_the_dark_mode_switch_follows_the_system(page: Page, web_ui: ServedWebUi) -> None:
+def test_the_web_ui_is_dark_until_you_choose(page: Page, web_ui: ServedWebUi) -> None:
     page.emulate_media(color_scheme="light")
     open_page(page, web_ui, "/settings")
-    switch = page.get_by_role("switch", name="Dark mode")
-    expect(switch).not_to_be_checked()
+    dark = page.get_by_role("group", name="Theme").get_by_role("radio", name="Dark")
+    expect(dark).to_be_checked()
+    assert background(page) == DARK
+
+    choose_theme(page, "Light")
+    assert background(page) == LIGHT
+
+    page.reload()
+    light = page.get_by_role("group", name="Theme").get_by_role("radio", name="Light")
+    expect(light).to_be_checked()
+    assert background(page) == LIGHT
+
+
+def test_light_stays_light_when_the_system_is_dark(page: Page, web_ui: ServedWebUi) -> None:
+    page.emulate_media(color_scheme="dark")
+    open_page(page, web_ui, "/settings")
+
+    choose_theme(page, "Light")
+
+    assert background(page) == LIGHT
+
+
+def test_same_as_system_follows_the_system(page: Page, web_ui: ServedWebUi) -> None:
+    page.emulate_media(color_scheme="light")
+    open_page(page, web_ui, "/settings")
+    choose_theme(page, "Same as system")
+    assert background(page) == LIGHT
 
     page.emulate_media(color_scheme="dark")
+    assert background(page) == DARK
 
-    expect(switch).to_be_checked()
+    page.reload()
+    system = page.get_by_role("group", name="Theme").get_by_role("radio", name="Same as system")
+    expect(system).to_be_checked()
+    assert background(page) == DARK
 
 
 def test_the_first_visit_offers_a_tour(browser: Browser, tmp_path: Path) -> None:
