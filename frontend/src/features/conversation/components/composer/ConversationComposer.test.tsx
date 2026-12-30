@@ -1,9 +1,10 @@
 // Keyboard behavior of the composer: the slash-command menu and sending with Enter.
 
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { useStore } from '../../../../lib/store/store';
 import { ConversationComposer } from './ConversationComposer';
+import { pickSlashItem, SLASH_ITEMS } from './useSlashMenu';
 
 const original = useStore.getState();
 let startTask: Mock<(text: string) => void>;
@@ -110,6 +111,12 @@ describe('ConversationComposer: slash commands', () => {
     press(box, 'Enter');
     expect(useStore.getState().composer).toBe('/memory ');
     expect(startTask).not.toHaveBeenCalled();
+  });
+
+  it('picks the first command when Enter arrives before the highlight is set', () => {
+    expect(pickSlashItem(SLASH_ITEMS, -1)).toBe(SLASH_ITEMS[0]);
+    expect(pickSlashItem(SLASH_ITEMS, 1)).toBe(SLASH_ITEMS[1]);
+    expect(pickSlashItem([], 0)).toBeUndefined();
   });
 
   it('moves the highlight with the arrow keys', () => {
