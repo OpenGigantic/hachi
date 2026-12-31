@@ -11972,6 +11972,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Don't expect a program that you start on Windows to do its work in the same process.
 - Locked by: `desktop/tests/gateway_launcher.rs`.
 
+### BB-1521: Container sandbox returned unbounded stdout and stderr into the LLM context
+
+- Symptom: A script printing megabytes of text inside `ContainerSandboxExecutor.execute()` returned the entire stdout and stderr verbatim in `SandboxResult`, inflating prompt context and memory usage.
+- Root cause: `ContainerSandboxExecutor.execute()` copied `process.stdout` and `process.stderr` straight into `SandboxResult` without applying a per-stream character cap.
+- Fix: Cap `stdout` and `stderr` at 64 KiB (`_MAX_CONTAINER_OUTPUT_CHARS`) via `_cap_output()` in `src/hachi/core/security/_sandbox.py`, appending an explicit omission notice when truncated.
+- Avoid: Always bound captured stdout and stderr from subprocesses before returning them to the agent loop.
+- Locked by: `tests/test_sandbox_backend.py::TestContainerSandboxExecutor::test_large_stdout_and_stderr_are_capped`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
