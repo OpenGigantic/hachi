@@ -286,6 +286,18 @@ class SandboxExecutor(SandboxBackend):
 # ---------------------------------------------------------------------------
 
 
+# Maximum stdout/stderr characters kept per stream from a container run (BB-1521).
+_MAX_CONTAINER_OUTPUT_CHARS = 64 * 1024
+
+
+def _cap_output(text: str, limit: int = _MAX_CONTAINER_OUTPUT_CHARS) -> str:
+    """Truncate *text* to *limit* characters with an explicit omission notice."""
+    if len(text) <= limit:
+        return text
+    omitted = len(text) - limit
+    return f"{text[:limit]}\n[output truncated: {omitted} more characters omitted]"
+
+
 class ContainerSandboxExecutor(SandboxBackend):
     """Hardened Docker-backed sandbox executor.
 
@@ -442,8 +454,8 @@ class ContainerSandboxExecutor(SandboxBackend):
                 )
                 duration = time.time() - start_time
                 return SandboxResult(
-                    stdout=process.stdout,
-                    stderr=process.stderr,
+                    stdout=_cap_output(process.stdout),
+                    stderr=_cap_output(process.stderr),
                     exit_code=process.returncode,
                     duration_sec=duration,
                     execution_dir=execution_dir_str,
