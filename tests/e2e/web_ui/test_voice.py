@@ -305,6 +305,7 @@ def test_leaving_the_voice_row_sends_nothing(
 
 
 def test_a_microphone_that_is_not_allowed_says_so(page: Page, web_ui: ServedWebUi) -> None:
+    skip_without_recorder(page)
     page.add_init_script(NO_MICROPHONE + NO_RECOGNITION)
     start_chat(page, web_ui)
 
