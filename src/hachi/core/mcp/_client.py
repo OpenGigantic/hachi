@@ -1989,6 +1989,12 @@ class MCPManager:
         """Total number of tools across all MCP servers."""
         return sum(len(s.tools) for s in self._servers.values())
 
+    def health_check(self) -> list[Any]:
+        """Probe every registered MCP server connection with JSON-RPC ping."""
+        from hachi.core.mcp._health import check_servers_health
+
+        return check_servers_health(self._servers)
+
     def shutdown(self) -> None:
         """Terminate all MCP server connections."""
         for _name, server in self._servers.items():

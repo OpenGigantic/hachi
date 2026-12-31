@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import shlex
+from dataclasses import asdict, replace
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -10,7 +13,7 @@ from rich.markup import escape
 
 from hachi.cli.first_run import _load_usable_settings
 from hachi.core.config import SettingsFileError, get_hachi_paths, remove_mcp_server_setting
-from hachi.core.mcp import configured_servers
+from hachi.core.mcp import MCPHealthStatus, MCPManager, MCPServerConfig, configured_servers
 from hachi.core.storage import deleting
 
 console = Console()
@@ -206,3 +209,128 @@ def mcp_remove(
         f"[green]Removed[/green] {name} from {' and '.join(places)}\n"
         "[dim]Chats that are open keep it until you restart Hachi.[/dim]"
     )
+
+
+def _node_to_server_config(node: object, timeout: float) -> MCPServerConfig:
+    """Build an :class:`MCPServerConfig` from an ``.og`` node with ``role=mcp``."""
+    cfg_raw = getattr(node, "config", None)
+    cfg_map: dict[str, object] = dict(cfg_raw) if isinstance(cfg_raw, dict) else {}
+    transport_raw = str(cfg_map.get("transport", "stdio")).strip().lower()
+    args_raw = str(cfg_map.get("args", "")).strip()
+    env = {k.removeprefix("env_"): str(v) for k, v in cfg_map.items() if k.startswith("env_")}
+    headers = {
+        k.removeprefix("header_"): str(v) for k, v in cfg_map.items() if k.startswith("header_")
+    }
+    entry: dict[str, Any] = {
+        "transport": transport_raw if transport_raw in ("stdio", "sse", "http") else "stdio",
+        "command": str(cfg_map.get("command", "")),
+        "args": shlex.split(args_raw) if args_raw else [],
+        "url": str(cfg_map.get("url", "")),
+        "env": env,
+        "headers": headers,
+        "boot_timeout_seconds": timeout,
+        "request_timeout_seconds": timeout,
+    }
+    return MCPServerConfig.from_toml_entry(str(getattr(node, "name", "")), entry)
+
+
+def _collect_enabled_configs(timeout: float) -> list[MCPServerConfig]:
+    """Collect enabled MCP server configs from `.og` nodes and `settings.toml`."""
+    from hachi.gateway.workspace import get_skills_dir
+    from hachi.og_engine.engine import SkillEngine
+
+    engine = SkillEngine()
+    engine.load_directory(get_skills_dir())
+    settings = _load_usable_settings(errors)
+    nodes = list(engine.get_nodes_by_role("mcp"))
+
+    configs: list[MCPServerConfig] = []
+    seen_names: set[str] = set()
+    for node in nodes:
+        seen_names.add(node.name)
+        if settings.mcp_servers.get(node.name, {}).get("enabled") is False:
+            continue
+        configs.append(_node_to_server_config(node, timeout))
+
+    for name, entry in settings.mcp_servers.items():
+        if name in seen_names or entry.get("enabled") is False:
+            continue
+        if not (entry.get("command") or entry.get("url")):
+            continue
+        cfg = MCPServerConfig.from_toml_entry(name, entry)
+        configs.append(replace(cfg, boot_timeout_seconds=timeout, request_timeout_seconds=timeout))
+    return configs
+
+
+def _render_health_report(statuses: list[MCPHealthStatus], *, as_json: bool) -> None:
+    """Render MCP health check results to stdout as JSON or Rich text."""
+    if as_json:
+        payload = {
+            "servers": [asdict(status) for status in statuses],
+            "healthy": all(status.healthy for status in statuses),
+        }
+        print(json.dumps(payload, indent=2))
+        return
+
+    console.print(f"[bold]MCP Health[/bold]  ({len(statuses)} checked)\n")
+    for status in statuses:
+        badge = "[green]healthy[/green]" if status.healthy else "[red]unhealthy[/red]"
+        detail = (
+            f"{status.latency_ms:.1f}ms, {status.tool_count} tool(s)"
+            if status.healthy
+            else escape(status.error or "unreachable")
+        )
+        console.print(
+            f"  [bold cyan]{status.name}[/bold cyan]  {badge}  "
+            f"[dim]({status.transport}) {detail}[/dim]",
+            soft_wrap=True,
+        )
+
+
+@mcp_app.command("health")
+def mcp_health(
+    server: str | None = typer.Option(
+        None, "--server", "-s", help="Check only the named MCP server."
+    ),
+    timeout: float = typer.Option(
+        5.0, "--timeout", min=0.5, help="Per-server boot and ping timeout in seconds."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit health results as JSON."),
+) -> None:
+    """Connect to enabled MCP servers and probe each with a JSON-RPC ping.
+
+    Exits with status 0 when all checked servers respond healthy, or 1 if any server
+    fails to start or fails the ping probe.
+    """
+    configs = _collect_enabled_configs(timeout)
+    if server is not None:
+        configs = [cfg for cfg in configs if cfg.name == server]
+        if not configs:
+            if as_json:
+                print(
+                    json.dumps(
+                        {"servers": [], "healthy": False, "error": f"Unknown server: {server}"}
+                    )
+                )
+            else:
+                console.print(f"[red]Not found or disabled:[/red] {escape(server)}")
+            raise typer.Exit(1)
+
+    if not configs:
+        if as_json:
+            print(json.dumps({"servers": [], "healthy": True}, indent=2))
+        else:
+            console.print("[dim]No enabled MCP servers configured.[/dim]")
+        return
+
+    manager = MCPManager()
+    try:
+        for cfg in configs:
+            manager.setup_from_config(cfg)
+        statuses = manager.health_check()
+    finally:
+        manager.shutdown()
+
+    _render_health_report(statuses, as_json=as_json)
+    if any(not status.healthy for status in statuses):
+        raise typer.Exit(1)
