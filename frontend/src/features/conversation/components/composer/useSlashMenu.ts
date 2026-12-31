@@ -35,6 +35,14 @@ export interface SlashMenu {
   handleMenuKey: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
 }
 
+/** Return the item Enter should pick, falling back to the first before the highlight is set. */
+export function pickSlashItem(
+  filtered: SlashItemData[],
+  slashIdx: number,
+): SlashItemData | undefined {
+  return filtered[slashIdx] ?? filtered[0];
+}
+
 export function useSlashMenu({
   composer,
   slashOpen,
@@ -92,7 +100,8 @@ export function useSlashMenu({
     }
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (filtered[slashIdx]) handleSlashPick(filtered[slashIdx].cmd);
+      const pick = pickSlashItem(filtered, slashIdx);
+      if (pick) handleSlashPick(pick.cmd);
       return true;
     }
     if (e.key === 'Escape') {

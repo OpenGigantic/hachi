@@ -105,6 +105,22 @@ def test_no_chunk_follows_right_after_another() -> None:
     assert min(later - earlier for earlier, later in pairwise(times)) > 0.02
 
 
+def test_a_comment_follows_the_last_events_of_a_turn_that_goes_quiet() -> None:
+    """BB-1518: WebKit on Linux can hold back the last chunk until another one arrives."""
+    plane = _Plane([[_event(1)], [_event(2)], [], [], [], GatewayProtocolError("closed")])
+
+    with plane.running_turns.answer({"sess-1"}, None):
+        chunks = _stream(plane)
+
+    assert [chunk.split("\n")[0] for chunk in chunks] == [
+        ": connected",
+        "id: 1",
+        "id: 2",
+        ": keepalive",
+        "event: closed",
+    ]
+
+
 def test_an_idle_session_gets_keepalives_until_the_idle_limit() -> None:
     chunks = _stream(_Plane([]), idle=3)
 
