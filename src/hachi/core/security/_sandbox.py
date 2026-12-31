@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hachi.core.config import read_env
+from hachi.core.security import truncate_guarded
 from hachi.core.security._process_containment import run_contained
 
 
@@ -295,7 +296,8 @@ def _cap_output(text: str, limit: int = _MAX_CONTAINER_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
     omitted = len(text) - limit
-    return f"{text[:limit]}\n[output truncated: {omitted} more characters omitted]"
+    note = f"[output truncated: {omitted} more characters omitted]"
+    return truncate_guarded(text, limit, note=note)
 
 
 class ContainerSandboxExecutor(SandboxBackend):
