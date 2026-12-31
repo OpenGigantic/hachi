@@ -15,6 +15,8 @@ _DEFAULT_ROOT = Path("tests")
 _IGNORED_DIRS = frozenset(
     {"__pycache__", ".git", ".pytest_cache", ".venv", "build", "dist", "node_modules"}
 )
+# Subtrees excluded by conftest.py pytest_ignore_collect during default `pytest` runs.
+_EXCLUDED_SUBTREES: tuple[tuple[str, ...], ...] = (("e2e", "web_ui"),)
 
 
 def discover_test_files(root: Path = _DEFAULT_ROOT) -> list[Path]:
@@ -33,6 +35,9 @@ def discover_test_files(root: Path = _DEFAULT_ROOT) -> list[Path]:
     found: list[Path] = []
     for path in root.rglob("*.py"):
         if any(part in _IGNORED_DIRS for part in path.parts):
+            continue
+        rel_parts = path.relative_to(root).parts
+        if any(rel_parts[: len(prefix)] == prefix for prefix in _EXCLUDED_SUBTREES):
             continue
         name = path.name
         if name.startswith("test_") or name.endswith("_test.py"):

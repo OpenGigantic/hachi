@@ -15,6 +15,9 @@ def test_discover_and_partition_covers_every_test_file_once(tmp_path: Path) -> N
     (tmp_path / "helpers.py").write_text("# not a test\n", encoding="utf-8")
     (tmp_path / "__pycache__").mkdir()
     (tmp_path / "__pycache__" / "test_ignored.py").write_text("pass\n", encoding="utf-8")
+    web_ui_dir = tmp_path / "e2e" / "web_ui"
+    web_ui_dir.mkdir(parents=True)
+    (web_ui_dir / "test_browser_only.py").write_text("pass\n", encoding="utf-8")
 
     expected: set[Path] = set()
     for idx in range(12):
