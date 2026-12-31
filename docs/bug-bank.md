@@ -11962,6 +11962,16 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Never implement semver compatibility as plain tuple `>=`, because a higher major version breaks compatibility.
 - Locked by: `tests/test_sdk_completeness.py::test_is_compatible_rejects_mismatched_major_version` and `::test_is_compatible_rejects_malformed_version_strings`.
 
+### BB-1520: On Windows, the desktop app of a checkout stopped its own gateway
+
+- Symptom: `cargo run` in `desktop` showed "Hachi can't start" with exit code 1, although the log of the gateway had no error.
+- Root cause: The `python.exe` of a virtual environment on Windows runs the real Python as a second process.
+  The supervisor compared the process that listens on the port with the one it had started, took the second process for a stranger, and ended both.
+  The installed app has its own Python, which is one process.
+- Fix: A listener that the started process started counts as the app's own.
+- Avoid: Don't expect a program that you start on Windows to do its work in the same process.
+- Locked by: `desktop/tests/gateway_launcher.rs`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

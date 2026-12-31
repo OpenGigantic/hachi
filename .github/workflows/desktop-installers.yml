@@ -53,7 +53,7 @@ jobs:
 
       - name: Test
         working-directory: desktop
-        run: cargo test --locked --lib
+        run: cargo test --locked --lib --test gateway_launcher
 
       - name: Build the runtime
         run: uv run desktop/scripts/bundle_runtime.py build

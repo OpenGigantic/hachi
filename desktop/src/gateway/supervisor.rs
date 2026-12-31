@@ -215,7 +215,10 @@ impl Supervisor {
         }
         let result = self.wait_until_it_answers(&mut child);
         let is_running = matches!(child.try_wait(), Ok(None));
-        let listens = find_own_listeners(self.options.port).is_none_or(|pids| pids.contains(&pid));
+        let listens = find_own_listeners(self.options.port).is_none_or(|pids| {
+            pids.into_iter()
+                .any(|listener| process::belongs_to(listener, pid))
+        });
         if result.is_ok() && is_running && listens {
             lock(&self.state).watched = Some(pid);
             let supervisor = Arc::clone(self);
