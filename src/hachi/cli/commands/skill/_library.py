@@ -242,6 +242,9 @@ def skill_show(
 
 def skill_search(
     query: str = typer.Argument(..., help="Keywords / natural-language query to route on."),
+    top_k: int | None = typer.Option(
+        None, "--top-k", min=1, help="Maximum number of ranked matches to show."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit matches as JSON."),
 ) -> None:
     """Test Pass-1 routing: which skills match a query by keyword.
@@ -250,7 +253,8 @@ def skill_search(
     doing O(1) routing.
     """
     engine = load_library()
-    matches = sorted(engine.search(query), key=lambda m: m["name"])
+    raw_matches = engine.search(query, top_k=top_k)
+    matches = raw_matches if top_k is not None else sorted(raw_matches, key=lambda m: m["name"])
 
     if as_json:
         print(json.dumps({"query": query, "matches": matches}, indent=2))
