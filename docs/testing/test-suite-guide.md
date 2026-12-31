@@ -97,7 +97,8 @@ uv run --extra dev --extra browser pytest -q tests/e2e/web_ui
 ```
 
 No window opens.
-CI doesn't run them yet.
+They don't run on Windows.
+CI runs them on Linux when a pull request changes the web UI or the Python code.
 
 The desktop app has its own tests, which `cargo test` in `desktop` runs.
 [Its README](../../desktop/README.md) also says how to run the ones that open windows.

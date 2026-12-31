@@ -4,11 +4,12 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { useStore } from '../../../../lib/store/store';
 import {
-  startRecognition,
-  recordAndTranscribe,
   browserSpeechSupported,
+  canRecordSound,
   type RecognizerHandle,
   type RecordController,
+  recordAndTranscribe,
+  startRecognition,
 } from '../../../../lib/voice/speech';
 
 type ComposerVoiceMode = null | 'push' | 'dictate';
@@ -138,6 +139,10 @@ export function useComposerVoice({
     }
     // Fallback: gateway record → transcribe (no live preview).
     if (gatewayReady) {
+      if (!canRecordSound()) {
+        showToast("This browser can't record sound", 'blocked');
+        return;
+      }
       setVoiceMode('dictate');
       recordAndTranscribe()
         .then((ctrl) => {
@@ -199,6 +204,10 @@ export function useComposerVoice({
       return;
     }
     if (gatewayReady) {
+      if (!canRecordSound()) {
+        showToast("This browser can't record sound", 'blocked');
+        return;
+      }
       setPushRecording(true);
       recordAndTranscribe()
         .then((ctrl) => {

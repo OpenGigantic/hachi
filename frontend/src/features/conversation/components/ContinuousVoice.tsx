@@ -17,18 +17,18 @@
 // component watches that to know when to speak and resume listening.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon } from '../../../components/icons/Icon';
 import { HachiMark } from '../../../components/brand/HachiMark';
-import { speakText } from '../../../lib/data/domains/voice';
+import { Icon } from '../../../components/icons/Icon';
+import { speakText, transcribeAudio } from '../../../lib/data/domains/voice';
 import {
-  startRecognition,
   browserSpeak,
-  cancelBrowserSpeak,
   browserSpeechSupported,
+  cancelBrowserSpeak,
+  canRecordSound,
   pickAudioMime,
   type RecognizerHandle,
+  startRecognition,
 } from '../../../lib/voice/speech';
-import { transcribeAudio } from '../../../lib/data/domains/voice';
 import styles from './ContinuousVoice.module.css';
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
@@ -275,6 +275,12 @@ export default function ContinuousVoice({
 
   const startGatewayListening = useCallback(async () => {
     if (acquisitionRef.current || mediaRecorderRef.current?.state === 'recording') return;
+    if (!canRecordSound()) {
+      setPhase('idle');
+      setStatusText('Voice mode unavailable');
+      setErrorText("This browser can't record sound");
+      return;
+    }
     const acquisition = Symbol();
     acquisitionRef.current = acquisition;
     chunksRef.current = [];

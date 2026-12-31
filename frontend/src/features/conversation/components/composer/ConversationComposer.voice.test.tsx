@@ -1,8 +1,8 @@
 // Voice modes of the composer: the "Talk to Hachi" menu, push-to-talk, and dictation.
 // A fake browser SpeechRecognition stands in for the Web Speech API.
 
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { useStore } from '../../../../lib/store/store';
 import { ConversationComposer } from './ConversationComposer';
 
@@ -44,12 +44,12 @@ let startTask: Mock<(text: string) => void>;
 let showToast: Mock<(text: string, tone?: string) => void>;
 let startContinuous: Mock<() => void>;
 
-function renderComposer() {
+function renderComposer(gatewayReady = false) {
   render(
     <ConversationComposer
       onOpenSessionsPicker={() => {}}
       onStartContinuous={startContinuous}
-      gatewayReady={false}
+      gatewayReady={gatewayReady}
     />,
   );
 }
@@ -75,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   delete win.SpeechRecognition;
   useStore.setState({ startTask: original.startTask, showToast: original.showToast });
   useStore.getState().setComposer('');
@@ -170,5 +171,19 @@ describe('ConversationComposer: dictation', () => {
       'blocked',
     );
     expect(screen.queryByText('Dictating…')).toBeNull();
+  });
+
+  it('says the browser cannot record sound before asking the microphone', () => {
+    delete win.SpeechRecognition;
+    vi.stubGlobal('MediaRecorder', undefined);
+    renderComposer(true);
+    pick('Dictate');
+    expect(showToast).toHaveBeenCalledWith("This browser can't record sound", 'blocked');
+    expect(screen.queryByText('Dictating…')).toBeNull();
+
+    pick('Push to talk');
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Hold to talk' }));
+    expect(screen.queryByRole('button', { name: 'Release to send' })).toBeNull();
+    expect(showToast).toHaveBeenCalledWith("This browser can't record sound", 'blocked');
   });
 });

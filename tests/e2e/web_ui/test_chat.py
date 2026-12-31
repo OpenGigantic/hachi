@@ -151,6 +151,8 @@ def test_the_slash_menu_fills_in_a_command(page: Page, web_ui: ServedWebUi) -> N
     box.fill("")
     box.press_sequentially("/re")
     expect(menu.get_by_role("option")).to_have_text([re.compile("^/remember")])
+    expect(box).to_have_attribute("aria-activedescendant", "slash-item-0")
+    box.focus()
     box.press("Enter")
     expect(box).to_have_value("/remember ")
     box.press_sequentially("the bins go out on Monday")

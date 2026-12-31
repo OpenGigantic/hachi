@@ -21,6 +21,12 @@ _ARMED = re.compile("Press again to confirm$")
 
 def open_page(page: Page, web_ui: ServedWebUi, path: str = "/") -> None:
     """Open a page signed in, and wait until it has reached the gateway."""
+    if path.startswith("/settings"):
+        # The settings don't show the connection, but they load the config.
+        with page.expect_response(lambda answer: answer.url.endswith("/api/config") and answer.ok):
+            page.goto(web_ui.address(path))
+        expect(page.get_by_role("navigation", name="Settings sections")).to_be_visible()
+        return
     page.goto(web_ui.address(path))
     expect(page.get_by_text("connected", exact=True)).to_be_visible()
 

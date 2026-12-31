@@ -199,7 +199,8 @@ def test_the_page_heals_when_the_gateway_comes_back(browser: Browser, tmp_path: 
 def rename_assets(build: Path) -> None:
     """Give every script and stylesheet another name, as a build of a new version does."""
     assets = list((build / "assets").iterdir())
-    for path in [build / "index.html", *assets]:
+    names_assets = [path for path in assets if path.suffix in {".css", ".js"}]
+    for path in [build / "index.html", *names_assets]:
         text = path.read_text("utf-8")
         for asset in assets:
             text = text.replace(asset.name, f"new-{asset.name}")
