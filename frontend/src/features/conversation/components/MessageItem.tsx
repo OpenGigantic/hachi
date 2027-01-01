@@ -3,20 +3,20 @@
 // Wrapped in React.memo so that updating the last streaming message text does
 // NOT re-render every prior (stable) message in the list.
 
-import { memo, useState, useCallback, useEffect, useRef } from 'react';
-import { Icon } from '../../../components/icons/Icon';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { HachiMark } from '../../../components/brand/HachiMark';
+import { Icon } from '../../../components/icons/Icon';
 import { Markdown } from '../../../components/ui/Markdown';
 import type { ChatMessage } from '../../../lib/data/types';
-import { attMeta } from '../attachments';
-import { TtsButton } from './TtsButton';
-import { StreamingCursor } from './StreamingText';
-import { ActionCardRow } from './ActionCardRow';
-import { RoutineCard } from './RoutineCard';
-import { MessageEditor } from './MessageEditor';
-import { fmtRelative } from '../../../lib/ui/format';
 import { copyText } from '../../../lib/ui/clipboard';
+import { fmtRelative } from '../../../lib/ui/format';
+import { attMeta } from '../attachments';
+import { MessageEditor } from './MessageEditor';
 import styles from './MessageItem.module.css';
+import { RoutineCard } from './RoutineCard';
+import { StreamingCursor } from './StreamingText';
+import { TtsButton } from './TtsButton';
+import { TurnActivitySummary } from './TurnActivitySummary';
 
 interface MessageItemProps {
   msg: ChatMessage;
@@ -166,6 +166,9 @@ export const MessageItem = memo(function MessageItem({
 
         {/* message body */}
         <div className={styles.body}>
+          {/* live "Working..." / "Worked for XXs" summary and collapsible tool steps */}
+          <TurnActivitySummary msg={msg} isStreaming={showCursor} operator={operator} />
+
           {/* text + blinking cursor */}
           <div
             className={[styles.text, isError && !reason ? styles.textError : styles.textNormal]
@@ -201,11 +204,6 @@ export const MessageItem = memo(function MessageItem({
               Retry
             </button>
           )}
-
-          {/* action cards */}
-          {msg.cards.map((card) => (
-            <ActionCardRow key={card.key} card={card} msgId={msg.id} operator={operator} />
-          ))}
 
           {/* routine proposal card */}
           {hasRoutine && msg.routine && <RoutineCard routine={msg.routine} msgId={msg.id} />}
