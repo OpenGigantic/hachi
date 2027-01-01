@@ -55,13 +55,21 @@ def test_google_client_revoked_or_expired_scope_failure_propagates(monkeypatch) 
         _ = client._get_headers()
 
 
+class _AllowAllApprover:
+    """Minimal ActionApprover double for error-path tests."""
+
+    def require(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
+        del action, summary, detail
+        return (True, "allowed in test")
+
+
 def test_slack_chat_handles_rate_limit_failure(monkeypatch) -> None:
     monkeypatch.setattr(
         "hachi.core.security._credential_vault.CredentialVault",
         lambda: _FakeVaultNoTokens(),
     )
 
-    chat = SlackChat()
+    chat = SlackChat(approver=_AllowAllApprover())
     monkeypatch.setattr(
         chat, "_post", lambda *_a, **_k: (_ for _ in ()).throw(Exception("429 rate_limited"))
     )

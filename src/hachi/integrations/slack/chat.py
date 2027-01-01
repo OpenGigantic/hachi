@@ -43,8 +43,16 @@ class SlackChat(SlackService):
         return safe, note
 
     def send_message(self, channel_id: str, text: str) -> str:
-        """Sends a message to a Slack channel or user."""
+        """Send a message to a Slack channel or user after approval."""
         text, guard_note = self._guard_outbound(text)
+        approved, reason = self.require_approval(
+            action="slack_send_message",
+            summary=f"Send Slack message to {channel_id}",
+            detail=text[:400],
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
         payload = {"channel": channel_id, "text": text}
 
         try:
@@ -55,13 +63,21 @@ class SlackChat(SlackService):
             return f"Failed to send Slack message: {e!s}"
 
     def upload_file(self, channel_id: str, file_path: str, initial_comment: str = "") -> str:
-        """Uploads a local file to a Slack channel using the v2 upload API."""
+        """Upload a local file to a Slack channel using the v2 upload API after approval."""
         path = Path(file_path)
-        if not path.exists():
-            return f"File not found: {file_path}"
-
         if initial_comment:
             initial_comment, _note = self._guard_outbound(initial_comment)
+
+        approved, reason = self.require_approval(
+            action="slack_upload_file",
+            summary=f"Upload file '{path.name}' to Slack channel {channel_id}",
+            detail=initial_comment[:400],
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
+        if not path.exists():
+            return f"File not found: {file_path}"
 
         try:
             # Step 1: Get upload URL
@@ -129,8 +145,17 @@ class SlackChat(SlackService):
             return f"Failed to read Slack thread: {e!s}"
 
     def add_reaction(self, channel_id: str, timestamp: str, emoji_name: str) -> str:
-        """Adds an emoji reaction to a message."""
-        payload = {"channel": channel_id, "timestamp": timestamp, "name": emoji_name.strip(":")}
+        """Add an emoji reaction to a message after approval."""
+        clean_emoji = emoji_name.strip(":")
+        approved, reason = self.require_approval(
+            action="slack_add_reaction",
+            summary=f"Add :{clean_emoji}: reaction in Slack channel {channel_id}",
+            detail=f"message timestamp {timestamp}",
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
+        payload = {"channel": channel_id, "timestamp": timestamp, "name": clean_emoji}
 
         try:
             self._post("/reactions.add", json_data=payload)
