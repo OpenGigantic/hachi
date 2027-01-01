@@ -78,6 +78,17 @@ class CheckpointManager:
             self._save_index(index)
             return snap_id
 
+    def peek(self, path: str | Path | None = None) -> dict[str, Any] | None:
+        """Return the most recent matching checkpoint record without consuming it."""
+        with self._lock:
+            index = self._load_index()
+            target_resolved = str(Path(path).resolve()) if path is not None else None
+            for record in reversed(index):
+                if target_resolved is not None and record["path"] != target_resolved:
+                    continue
+                return dict(record)
+        return None
+
     def rollback(self, path: str | Path | None = None) -> dict[str, Any]:
         """Restore (and consume) the most recent snapshot, optionally for one path."""
         with self._lock:
