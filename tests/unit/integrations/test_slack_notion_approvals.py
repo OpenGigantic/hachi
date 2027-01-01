@@ -32,9 +32,9 @@ class _StubVault:
     """Vault double that supplies test tokens without touching the OS keyring."""
 
     _TOKENS: dict[str, str] = {
-        "slack_bot_token": "xoxb-test-token",
-        "slack_user_token": "xoxp-test-token",
-        "notion_api_key": "secret_test_key",
+        "slack_bot_token": "stub-slack-bot-credential",
+        "slack_user_token": "stub-slack-user-credential",
+        "notion_api_key": "stub-notion-credential",
     }
 
     def get_token(self, key: str, *, prompt_if_missing: bool = True) -> str:
