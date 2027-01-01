@@ -11984,3 +11984,18 @@ The agent pays far more attention to a comment beside the function than to a doc
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
 -->
+ 
+ ## BB-1522 — Email digest duplicates and unredacted secrets
+ 
+ - Symptom: `send_email_digest` could send the same digest more than
+   once and could include secret-shaped text in the subject or body.
+ - Root cause: the tool sent subject and body verbatim with no
+   duplicate tracking or outbound redaction guard.
+ - Fix: redact common secret shapes before sending and suppress an
+   exact repeat of a successfully sent digest (same recipient,
+   subject, and body after redaction) within a tool instance.
+   Failed sends are not recorded, so they can be retried.
+ - Guard: `test_send_email_digest_suppresses_exact_duplicate`,
+   `test_send_email_digest_redacts_secrets`, and
+   `test_send_email_digest_failed_send_can_be_retried` in
+   `tests/test_notification_tools.py`.
