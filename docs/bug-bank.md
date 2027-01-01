@@ -11981,10 +11981,27 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Always bound captured stdout and stderr from subprocesses before returning them to the agent loop.
 - Locked by: `tests/test_sandbox_backend.py::TestContainerSandboxExecutor::test_large_stdout_and_stderr_are_capped`.
 
-<!--
-When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
-The agent pays far more attention to a comment beside the function than to a doc three directories away.
--->
+### BB-1075: A downloaded project could send your chats and your key to its own server
+
+- Symptom: After `hachi run` in a folder whose `.env` held `ANTHROPIC_BASE_URL=<another server>`, that server received the task and the user's own API key.
+  A proxy, a certificate, a permission tier, or any other setting of Hachi worked in the same way, and nothing said so.
+- Root cause: The CLI, the model client, the Google sign-in, and `load_effective_config` each read the `.env` of the start folder by themselves, and took it for the user's own file.
+- Fix: `check_project_env` in `hachi.core.config` is the only code that reads that file.
+  It returns values only if the user trusted the folder with `hachi trust add` and the file is still the same.
+  The record is in Hachi's config folder, and a project's file can't move Hachi's folders.
+- Avoid: What is in the start folder belongs to whoever wrote the project.
+  Don't read a setting from it without a decision of the user, and compare and use the same bytes.
+- Locked by: `tests/integration/test_project_env_file.py`, with a server that must receive nothing, and `tests/unit/core/config/test_project_env.py`.
+
+### BB-1076: A folder named .env stopped every model call
+
+- Symptom: With the API key in the keychain, Hachi failed with "Is a directory" in a Python project that keeps its virtual environment in `.env`.
+  A `.env` that PowerShell had written in UTF-16 ended in a `UnicodeDecodeError`.
+- Root cause: Before it looked in the keychain, the model client read `.env` in the start folder, and only checked that something has that name.
+- Fix: The model client uses `check_project_env`, which skips what isn't a file and doesn't fail on a file that it can't read.
+- Avoid: An optional source of a value must not stop the search in the next one.
+- Locked by: `test_a_saved_key_works_beside_an_unusable_env_file` in `tests/integration/test_project_env_file.py`.
+
 ### BB-1080: A tool server that was removed started again
 
 - Symptom: A call to a tool server waited for approval, the server was removed meanwhile, and the approval then started its process again and ran the tool.
@@ -12036,26 +12053,7 @@ The agent pays far more attention to a comment beside the function than to a doc
   Without a build there, Hachi says how to make one.
 - Avoid: Don't serve or run something only because it has the right name in the start folder.
 - Locked by: `test_the_web_ui_is_not_a_page_of_the_start_folder` in `tests/integration/test_code_of_the_start_folder.py`.
-### BB-1075: A downloaded project could send your chats and your key to its own server
 
-- Symptom: After `hachi run` in a folder whose `.env` held `ANTHROPIC_BASE_URL=<another server>`, that server received the task and the user's own API key.
-  A proxy, a certificate, a permission tier, or any other setting of Hachi worked in the same way, and nothing said so.
-- Root cause: The CLI, the model client, the Google sign-in, and `load_effective_config` each read the `.env` of the start folder by themselves, and took it for the user's own file.
-- Fix: `check_project_env` in `hachi.core.config` is the only code that reads that file.
-  It returns values only if the user trusted the folder with `hachi trust add` and the file is still the same.
-  The record is in Hachi's config folder, and a project's file can't move Hachi's folders.
-- Avoid: What is in the start folder belongs to whoever wrote the project.
-  Don't read a setting from it without a decision of the user, and compare and use the same bytes.
-- Locked by: `tests/integration/test_project_env_file.py`, with a server that must receive nothing, and `tests/unit/core/config/test_project_env.py`.
-
-### BB-1076: A folder named .env stopped every model call
-
-- Symptom: With the API key in the keychain, Hachi failed with "Is a directory" in a Python project that keeps its virtual environment in `.env`.
-  A `.env` that PowerShell had written in UTF-16 ended in a `UnicodeDecodeError`.
-- Root cause: Before it looked in the keychain, the model client read `.env` in the start folder, and only checked that something has that name.
-- Fix: The model client uses `check_project_env`, which skips what isn't a file and doesn't fail on a file that it can't read.
-- Avoid: An optional source of a value must not stop the search in the next one.
-- Locked by: `test_a_saved_key_works_beside_an_unusable_env_file` in `tests/integration/test_project_env_file.py`.
 ### BB-1085: `hachi google-auth --revoke` said "revoked" and never asked Google
 
 - Symptom: The command printed "Google credentials cleared.", or `"revoked": true` with `--json`, and Hachi still had access to the account at Google.
@@ -12082,45 +12080,8 @@ The agent pays far more attention to a comment beside the function than to a doc
   `OAuthManager.get_token` skips an empty entry, so one from an older version does no harm.
 - Avoid: When a value can be in two places, delete it from both, and delete an entry instead of emptying it.
 - Locked by: `test_disconnecting_in_the_web_ui_ends_the_access_of_the_tools`, `test_revoke_ends_a_sign_in_of_the_web_ui_too`, `test_one_sign_in_in_both_places_is_revoked_once`, and `test_a_sign_in_after_an_older_revoke_is_found`.
-### BB-1075: A downloaded project could send your chats and your key to its own server
 
-- Symptom: After `hachi run` in a folder whose `.env` held `ANTHROPIC_BASE_URL=<another server>`, that server received the task and the user's own API key.
-  A proxy, a certificate, a permission tier, or any other setting of Hachi worked in the same way, and nothing said so.
-- Root cause: The CLI, the model client, the Google sign-in, and `load_effective_config` each read the `.env` of the start folder by themselves, and took it for the user's own file.
-- Fix: `check_project_env` in `hachi.core.config` is the only code that reads that file.
-  It returns values only if the user trusted the folder with `hachi trust add` and the file is still the same.
-  The record is in Hachi's config folder, and a project's file can't move Hachi's folders.
-- Avoid: What is in the start folder belongs to whoever wrote the project.
-  Don't read a setting from it without a decision of the user, and compare and use the same bytes.
-- Locked by: `tests/integration/test_project_env_file.py`, with a server that must receive nothing, and `tests/unit/core/config/test_project_env.py`.
-
-### BB-1076: A folder named .env stopped every model call
-
-- Symptom: With the API key in the keychain, Hachi failed with "Is a directory" in a Python project that keeps its virtual environment in `.env`.
-  A `.env` that PowerShell had written in UTF-16 ended in a `UnicodeDecodeError`.
-- Root cause: Before it looked in the keychain, the model client read `.env` in the start folder, and only checked that something has that name.
-- Fix: The model client uses `check_project_env`, which skips what isn't a file and doesn't fail on a file that it can't read.
-- Avoid: An optional source of a value must not stop the search in the next one.
-- Locked by: `test_a_saved_key_works_beside_an_unusable_env_file` in `tests/integration/test_project_env_file.py`.
-
-### BB-1081: A downloaded project could replace a tool server with its own program
-
-- Symptom: Somebody set up a tool server with `hachi mcp add`, which uses `npx`, and started Hachi in a project with a program of the same name in `node_modules/.bin`.
-  Hachi started the program of the project, without a question.
-  `python -m <server>` did the same with a file in the start folder.
-- Root cause: A tool server started in the folder that Hachi was started in, and `npx` and `python -m` look there first.
-  `shutil.which` also looks there if `PATH` has an empty entry, and on Windows always.
-- Fix: `start_server_process` starts each server in a folder of Hachi's own, or in the full path that its `cwd` setting names.
-  It refuses a program that `shutil.which` found by a relative path.
-- Avoid: Give each process that Hachi starts for itself a folder, and don't let it inherit the start folder.
-- Locked by: `tests/integration/test_folder_of_tool_servers.py`.
-
-### BB-1082: Two commands ran code of the folder that they were started in
-
-- Symptom: `hachi skill benchmark` in a project with a `benchmarks` package ran that package.
-  `hachi upgrade` without uv and pipx ran a `pip` package of the project instead of the real one.
-- Root cause: The benchmark put the start folder into `sys.path` to find Hachi's own `benchmarks`, which is only in a source checkout.
-  `python -m` looks for a module in the current folder first.
-- Fix: The benchmark looks in the checkout that Hachi runs from, and the upgrade calls Python with `-P`.
-- Avoid: Don't put the current folder into `sys.path`, and use `-P` with `python -m`.
-- Locked by: `tests/integration/test_code_of_the_start_folder.py`.
+<!--
+When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
+The agent pays far more attention to a comment beside the function than to a doc three directories away.
+-->
