@@ -38,6 +38,7 @@ from hachi.core.agent import ToolRegistry
 from hachi.core.config import read_env
 from hachi.core.errors import MCPError
 from hachi.core.mcp import _remote_guard, _tool_guard
+from hachi.core.mcp._health import MCPHealthStatus, check_servers_health
 from hachi.core.mcp._offered_tools import OfferedTools, note_tool_change, note_tool_change_in
 from hachi.core.mcp._tool_call import (
     SessionEndedError,
@@ -1623,94 +1624,27 @@ class MCPManager:
         Returns:
             True if the server started successfully.
         """
-        _node_transport = str(node.config.get("transport", "stdio"))
-        if _node_transport == "sse":
-            transport: TransportKind = "sse"
-        elif _node_transport == "http":
-            transport = "http"
-        else:
-            transport = "stdio"
+        from hachi.core.mcp._configured_servers import config_from_node
 
-        if transport in ("sse", "http"):
-            url = node.config.get("url", "")
-            if not url:
-                print(f"  [mcp] No url specified for {node.name} (transport={transport})")
-                return False
+        try:
+            cfg = config_from_node(node)
+        except ValueError as exc:
+            logger.warning("[mcp] %s: %s", getattr(node, "name", "unknown"), exc)
+            return False
 
-            headers: dict[str, str] = {}
-            for key, value in node.config.items():
-                if key.startswith("header_"):
-                    headers[key[7:]] = str(value)
-
-            env: dict[str, str] = {}
-            for key, value in node.config.items():
-                if key.startswith("env_"):
-                    env[key[4:]] = str(value)
-
-            boot_timeout = node.config.get("boot_timeout_seconds")
-            request_timeout = node.config.get("request_timeout_seconds")
-            kwargs: dict[str, Any] = {}
-            if boot_timeout is not None:
-                try:
-                    kwargs["boot_timeout_seconds"] = float(boot_timeout)
-                except (ValueError, TypeError):
-                    pass
-            if request_timeout is not None:
-                try:
-                    kwargs["request_timeout_seconds"] = float(request_timeout)
-                except (ValueError, TypeError):
-                    pass
-
-            server = MCPServerConnection(
-                name=node.name,
-                command="",
-                transport=transport,
-                url=url,
-                headers=headers,
-                env=env,
-                **kwargs,
-            )
-
-        else:
-            # stdio (default)
-            command = node.config.get("command", "")
-            if not command:
-                print(f"  [mcp] No command specified for {node.name}")
-                return False
-
-            args_raw = node.config.get("args", "")
-            args = _split_args(args_raw)
-
-            env = {}
-            for key, value in node.config.items():
-                if key.startswith("env_"):
-                    env[key[4:]] = str(value)
-
-            boot_timeout = node.config.get("boot_timeout_seconds")
-            request_timeout = node.config.get("request_timeout_seconds")
-            kwargs = {}
-            if boot_timeout is not None:
-                try:
-                    kwargs["boot_timeout_seconds"] = float(boot_timeout)
-                except (ValueError, TypeError):
-                    pass
-            if request_timeout is not None:
-                try:
-                    kwargs["request_timeout_seconds"] = float(request_timeout)
-                except (ValueError, TypeError):
-                    pass
-
-            server = MCPServerConnection(
-                name=node.name,
-                command=command,
-                args=args,
-                env=env,
-                transport="stdio",
-                **kwargs,
-            )
-
+        server = MCPServerConnection(
+            name=cfg.name,
+            command=cfg.command,
+            args=cfg.args,
+            env=cfg.env,
+            request_timeout_seconds=cfg.request_timeout_seconds,
+            boot_timeout_seconds=cfg.boot_timeout_seconds,
+            transport=cfg.transport,
+            url=cfg.url,
+            headers=cfg.headers,
+        )
         if server.start():
-            self._servers[node.name] = server
+            self._servers[cfg.name] = server
             return True
         return False
 
@@ -1989,10 +1923,8 @@ class MCPManager:
         """Total number of tools across all MCP servers."""
         return sum(len(s.tools) for s in self._servers.values())
 
-    def health_check(self) -> list[Any]:
+    def health_check(self) -> list[MCPHealthStatus]:
         """Probe every registered MCP server connection with JSON-RPC ping."""
-        from hachi.core.mcp._health import check_servers_health
-
         return check_servers_health(self._servers)
 
     def shutdown(self) -> None:

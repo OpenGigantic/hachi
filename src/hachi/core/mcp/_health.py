@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from hachi.core.mcp._client import MCPServerConnection
+
 _JSONRPC_METHOD_NOT_FOUND = -32601
 
 
@@ -24,11 +26,11 @@ class MCPHealthStatus:
     error: str | None = None
 
 
-def _evaluate_ping_response(response: object) -> tuple[bool, str | None]:
+def _evaluate_ping_response(response: dict[str, object] | None) -> tuple[bool, str | None]:
     """Interpret a JSON-RPC ``ping`` response as ``(healthy, error)``."""
     if response is None:
         return False, "ping timed out or returned no response"
-    if isinstance(response, dict) and "error" in response:
+    if "error" in response:
         err = response["error"]
         if isinstance(err, dict) and err.get("code") == _JSONRPC_METHOD_NOT_FOUND:
             # Server answered JSON-RPC but does not implement ping; it is reachable.
@@ -38,52 +40,37 @@ def _evaluate_ping_response(response: object) -> tuple[bool, str | None]:
     return True, None
 
 
-def ping_server(server: object) -> MCPHealthStatus:
+def ping_server(server: MCPServerConnection) -> MCPHealthStatus:
     """Probe one live MCP server connection using JSON-RPC ``ping``.
 
     Args:
-        server: An ``MCPServerConnection`` instance managed by :class:`MCPManager`.
+        server: An :class:`MCPServerConnection` managed by :class:`MCPManager`.
 
     Returns:
         An :class:`MCPHealthStatus` recording reachability, latency, and any error.
     """
-    name = str(getattr(server, "name", "unknown"))
-    transport = str(getattr(server, "transport_kind", "unknown"))
-    raw_tools = getattr(server, "tools", ())
-    tool_count = len(raw_tools) if isinstance(raw_tools, (list, tuple)) else 0
+    tool_count = len(server.tools)
 
-    if not bool(getattr(server, "is_alive", False)):
-        last_error = getattr(server, "_last_error", None)
+    if not server.is_alive:
         return MCPHealthStatus(
-            name=name,
+            name=server.name,
             healthy=False,
             latency_ms=0.0,
-            transport=transport,
+            transport=server.transport_kind,
             tool_count=tool_count,
-            error=str(last_error) if last_error else "server not connected",
-        )
-
-    send_fn = getattr(server, "_send_request", None)
-    if not callable(send_fn):
-        return MCPHealthStatus(
-            name=name,
-            healthy=False,
-            latency_ms=0.0,
-            transport=transport,
-            tool_count=tool_count,
-            error="transport does not expose JSON-RPC request dispatch",
+            error=server._last_error or "server not connected",
         )
 
     started = time.monotonic()
     try:
-        response = send_fn("ping", {})
+        response = server._send_request("ping", {})
     except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
         elapsed_ms = round((time.monotonic() - started) * 1000.0, 2)
         return MCPHealthStatus(
-            name=name,
+            name=server.name,
             healthy=False,
             latency_ms=elapsed_ms,
-            transport=transport,
+            transport=server.transport_kind,
             tool_count=tool_count,
             error=str(exc),
         )
@@ -91,15 +78,17 @@ def ping_server(server: object) -> MCPHealthStatus:
     elapsed_ms = round((time.monotonic() - started) * 1000.0, 2)
     healthy, error = _evaluate_ping_response(response)
     return MCPHealthStatus(
-        name=name,
+        name=server.name,
         healthy=healthy,
         latency_ms=elapsed_ms,
-        transport=transport,
+        transport=server.transport_kind,
         tool_count=tool_count,
         error=error,
     )
 
 
-def check_servers_health(servers: Mapping[str, object]) -> list[MCPHealthStatus]:
+def check_servers_health(
+    servers: Mapping[str, MCPServerConnection],
+) -> list[MCPHealthStatus]:
     """Probe every server in *servers* sorted by name."""
     return [ping_server(servers[name]) for name in sorted(servers)]

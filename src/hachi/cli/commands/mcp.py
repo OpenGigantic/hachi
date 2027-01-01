@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-import shlex
+import os
 from dataclasses import asdict, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 from rich.console import Console
@@ -13,8 +13,18 @@ from rich.markup import escape
 
 from hachi.cli.first_run import _load_usable_settings
 from hachi.core.config import SettingsFileError, get_hachi_paths, remove_mcp_server_setting
-from hachi.core.mcp import MCPHealthStatus, MCPManager, MCPServerConfig, configured_servers
+from hachi.core.mcp import (
+    MCPHealthStatus,
+    MCPManager,
+    MCPServerConfig,
+    config_from_node,
+    configured_servers,
+)
+from hachi.core.security import PermissionGate
 from hachi.core.storage import deleting
+
+if TYPE_CHECKING:
+    from hachi.og_engine.parser import OGNode
 
 console = Console()
 errors = Console(stderr=True)
@@ -211,55 +221,128 @@ def mcp_remove(
     )
 
 
-def _node_to_server_config(node: object, timeout: float) -> MCPServerConfig:
-    """Build an :class:`MCPServerConfig` from an ``.og`` node with ``role=mcp``."""
-    cfg_raw = getattr(node, "config", None)
-    cfg_map: dict[str, object] = dict(cfg_raw) if isinstance(cfg_raw, dict) else {}
-    transport_raw = str(cfg_map.get("transport", "stdio")).strip().lower()
-    args_raw = str(cfg_map.get("args", "")).strip()
-    env = {k.removeprefix("env_"): str(v) for k, v in cfg_map.items() if k.startswith("env_")}
-    headers = {
-        k.removeprefix("header_"): str(v) for k, v in cfg_map.items() if k.startswith("header_")
-    }
-    entry: dict[str, Any] = {
-        "transport": transport_raw if transport_raw in ("stdio", "sse", "http") else "stdio",
-        "command": str(cfg_map.get("command", "")),
-        "args": shlex.split(args_raw) if args_raw else [],
-        "url": str(cfg_map.get("url", "")),
-        "env": env,
-        "headers": headers,
-        "boot_timeout_seconds": timeout,
-        "request_timeout_seconds": timeout,
-    }
-    return MCPServerConfig.from_toml_entry(str(getattr(node, "name", "")), entry)
+def _is_community_pack_node(source_file: str, packs_root: str) -> bool:
+    """Return True when *source_file* resides under the installed community-packs directory."""
+    if not source_file:
+        return False
+    try:
+        src = os.path.realpath(source_file)
+        root = os.path.realpath(packs_root)
+        return os.path.commonpath([src, root]) == root
+    except (OSError, ValueError):
+        return False
 
 
-def _collect_enabled_configs(timeout: float) -> list[MCPServerConfig]:
-    """Collect enabled MCP server configs from `.og` nodes and `settings.toml`."""
+def _unhealthy(name: str, error: str, transport: str = "unknown") -> MCPHealthStatus:
+    """Build a failed :class:`MCPHealthStatus` for a gated or invalid server."""
+    return MCPHealthStatus(
+        name=name,
+        healthy=False,
+        latency_ms=0.0,
+        transport=transport,
+        tool_count=0,
+        error=error,
+    )
+
+
+def _prepare_node_server(
+    node: OGNode,
+    gate: PermissionGate,
+    packs_root: str,
+    timeout: float,
+) -> MCPServerConfig | MCPHealthStatus:
+    """Validate permissions and build an :class:`MCPServerConfig` for one ``.og`` MCP node."""
+    transport_hint = str((node.config or {}).get("transport", "stdio"))
+    if node.name == "filesystem_mcp":
+        if not gate.is_mcp_filesystem_enabled():
+            return _unhealthy(node.name, "filesystem MCP disabled by permissions", transport_hint)
+        try:
+            cfg = config_from_node(node)
+        except ValueError as exc:
+            return _unhealthy(node.name, str(exc), transport_hint)
+        allowed = gate.get_allowed_paths()
+        args = (
+            ["-y", "@modelcontextprotocol/server-filesystem", *(str(p) for p in allowed)]
+            if allowed
+            else cfg.args
+        )
+        return replace(
+            cfg, args=args, boot_timeout_seconds=timeout, request_timeout_seconds=timeout
+        )
+
+    agent_authored = (node.config or {}).get("authored_by") == "agent"
+    trusted = not _is_community_pack_node(node.source_file, packs_root) and not agent_authored
+    decision = gate.is_mcp_server_allowed(node.name, trusted=trusted)
+    if not decision.allowed:
+        return _unhealthy(node.name, decision.reason, transport_hint)
+
+    try:
+        cfg = config_from_node(node)
+    except ValueError as exc:
+        return _unhealthy(node.name, str(exc), transport_hint)
+    return replace(cfg, boot_timeout_seconds=timeout, request_timeout_seconds=timeout)
+
+
+def _prepare_settings_server(
+    name: str,
+    entry: dict[str, Any],
+    gate: PermissionGate,
+    timeout: float,
+) -> MCPServerConfig | MCPHealthStatus:
+    """Parse and permission-check a ``[mcp_servers.<name>]`` TOML entry."""
+    try:
+        cfg = MCPServerConfig.from_toml_entry(name, entry)
+    except (TypeError, ValueError) as exc:
+        return _unhealthy(name, f"invalid TOML config: {exc}")
+
+    decision = gate.is_mcp_server_allowed(name, trusted=True)
+    if not decision.allowed:
+        return _unhealthy(name, decision.reason, cfg.transport)
+    return replace(cfg, boot_timeout_seconds=timeout, request_timeout_seconds=timeout)
+
+
+def _collect_health_targets(
+    timeout: float,
+    selected_server: str | None,
+) -> tuple[list[MCPServerConfig], list[MCPHealthStatus], bool]:
+    """Resolve enabled MCP targets using ``configured_servers`` precedence and the permission gate.
+
+    Returns:
+        Tuple of ``(runnable_configs, preflight_failures, matched_any)``.
+    """
     from hachi.gateway.workspace import get_skills_dir
     from hachi.og_engine.engine import SkillEngine
 
+    paths = get_hachi_paths()
+    skills_dir = get_skills_dir()
     engine = SkillEngine()
-    engine.load_directory(get_skills_dir())
+    engine.load_directory(skills_dir)
     settings = _load_usable_settings(errors)
+    gate = PermissionGate(paths.permissions_file)
+    packs_root = str(skills_dir / "packs")
+
     nodes = list(engine.get_nodes_by_role("mcp"))
+    nodes_by_name = {node.name: node for node in nodes}
+    enabled = [
+        srv
+        for srv in configured_servers(nodes, settings.mcp_servers)
+        if srv.enabled and (selected_server is None or srv.name == selected_server)
+    ]
 
-    configs: list[MCPServerConfig] = []
-    seen_names: set[str] = set()
-    for node in nodes:
-        seen_names.add(node.name)
-        if settings.mcp_servers.get(node.name, {}).get("enabled") is False:
-            continue
-        configs.append(_node_to_server_config(node, timeout))
-
-    for name, entry in settings.mcp_servers.items():
-        if name in seen_names or entry.get("enabled") is False:
-            continue
-        if not (entry.get("command") or entry.get("url")):
-            continue
-        cfg = MCPServerConfig.from_toml_entry(name, entry)
-        configs.append(replace(cfg, boot_timeout_seconds=timeout, request_timeout_seconds=timeout))
-    return configs
+    runnable: list[MCPServerConfig] = []
+    failures: list[MCPHealthStatus] = []
+    for srv in enabled:
+        node = nodes_by_name.get(srv.name)
+        if node is not None:
+            outcome = _prepare_node_server(node, gate, packs_root, timeout)
+        else:
+            entry = settings.mcp_servers.get(srv.name, {})
+            outcome = _prepare_settings_server(srv.name, entry, gate, timeout)
+        if isinstance(outcome, MCPHealthStatus):
+            failures.append(outcome)
+        else:
+            runnable.append(outcome)
+    return runnable, failures, bool(enabled)
 
 
 def _render_health_report(statuses: list[MCPHealthStatus], *, as_json: bool) -> None:
@@ -299,38 +382,39 @@ def mcp_health(
 ) -> None:
     """Connect to enabled MCP servers and probe each with a JSON-RPC ping.
 
-    Exits with status 0 when all checked servers respond healthy, or 1 if any server
-    fails to start or fails the ping probe.
+    Honors the active permission gate (including ``filesystem_mcp`` and
+    community-pack or agent-authored server approval) and reports denied or
+    malformed entries as unhealthy without starting them. Exits with status 0
+    when all checked servers respond healthy, or 1 if any server is unhealthy.
     """
-    configs = _collect_enabled_configs(timeout)
-    if server is not None:
-        configs = [cfg for cfg in configs if cfg.name == server]
-        if not configs:
-            if as_json:
-                print(
-                    json.dumps(
-                        {"servers": [], "healthy": False, "error": f"Unknown server: {server}"}
-                    )
-                )
-            else:
-                console.print(f"[red]Not found or disabled:[/red] {escape(server)}")
-            raise typer.Exit(1)
+    runnable, preflight_failures, matched = _collect_health_targets(timeout, server)
+    if server is not None and not matched:
+        if as_json:
+            print(
+                json.dumps({"servers": [], "healthy": False, "error": f"Unknown server: {server}"})
+            )
+        else:
+            console.print(f"[red]Not found or disabled:[/red] {escape(server)}")
+        raise typer.Exit(1)
 
-    if not configs:
+    if not matched:
         if as_json:
             print(json.dumps({"servers": [], "healthy": True}, indent=2))
         else:
             console.print("[dim]No enabled MCP servers configured.[/dim]")
         return
 
-    manager = MCPManager()
-    try:
-        for cfg in configs:
-            manager.setup_from_config(cfg)
-        statuses = manager.health_check()
-    finally:
-        manager.shutdown()
+    live_statuses: list[MCPHealthStatus] = []
+    if runnable:
+        manager = MCPManager()
+        try:
+            for cfg in runnable:
+                manager.setup_from_config(cfg)
+            live_statuses = manager.health_check()
+        finally:
+            manager.shutdown()
 
+    statuses = sorted([*preflight_failures, *live_statuses], key=lambda s: s.name)
     _render_health_report(statuses, as_json=as_json)
     if any(not status.healthy for status in statuses):
         raise typer.Exit(1)

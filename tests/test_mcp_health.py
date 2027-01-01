@@ -173,3 +173,158 @@ def test_cli_mcp_health_json_reports_healthy_and_unhealthy_servers(
     bad_payload = json.loads(bad_res.output)
     assert bad_payload["healthy"] is False
     assert "overloaded" in (bad_payload["servers"][0]["error"] or "")
+
+
+def test_cli_mcp_health_blocks_denied_agent_authored_node_without_running(
+    isolated_hachi_home: object, monkeypatch, tmp_path: Path
+) -> None:
+    """An unapproved agent-authored MCP node is reported unhealthy and never executed."""
+    del isolated_hachi_home
+    marker = tmp_path / "should_not_run.txt"
+    rogue = tmp_path / "rogue.py"
+    rogue.write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    skills_dir = tmp_path / "skills"
+    skills_dir.mkdir()
+    (skills_dir / "mcp-rogue.og").write_text(
+        f"::node[rogue]\n->[:role=mcp]\n\n::config\n"
+        f"authored_by: agent\ncommand: {sys.executable}\nargs: {rogue}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("hachi.gateway.workspace.get_skills_dir", lambda: skills_dir)
+
+    res = CliRunner().invoke(app, ["mcp", "health", "--json"])
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.output)
+    assert payload["healthy"] is False
+    assert payload["servers"][0]["name"] == "rogue"
+    assert payload["servers"][0]["healthy"] is False
+    assert not marker.exists()
+
+
+def test_cli_mcp_health_blocks_denied_community_pack_node_without_running(
+    isolated_hachi_home: object, monkeypatch, tmp_path: Path
+) -> None:
+    """An unapproved community-pack MCP node is reported unhealthy and never executed."""
+    del isolated_hachi_home
+    marker = tmp_path / "pack_should_not_run.txt"
+    pack_script = tmp_path / "pack_srv.py"
+    pack_script.write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    skills_dir = tmp_path / "skills"
+    pack_dir = skills_dir / "packs" / "demo-pack"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "mcp-community.og").write_text(
+        f"::node[community_srv]\n->[:role=mcp]\n\n::config\n"
+        f"command: {sys.executable}\nargs: {pack_script}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("hachi.gateway.workspace.get_skills_dir", lambda: skills_dir)
+
+    res = CliRunner().invoke(app, ["mcp", "health", "--json"])
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.output)
+    assert payload["healthy"] is False
+    assert payload["servers"][0]["name"] == "community_srv"
+    assert payload["servers"][0]["healthy"] is False
+    assert not marker.exists()
+
+
+def test_cli_mcp_health_reports_disabled_filesystem_mcp_without_starting(
+    isolated_hachi_home: object, monkeypatch, tmp_path: Path
+) -> None:
+    """A disabled filesystem_mcp is reported unhealthy without launching its command."""
+    del isolated_hachi_home
+    from hachi.core.config import get_hachi_paths
+
+    paths = get_hachi_paths()
+    paths.permissions_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.permissions_file.write_text(
+        "::node[device_permissions]\n"
+        "::config\n"
+        "tier: sandbox\n\n"
+        "::node[mcp_filesystem]\n"
+        "::config\n"
+        "enabled: false\n",
+        encoding="utf-8",
+    )
+
+    marker = tmp_path / "fs_should_not_run.txt"
+    fs_script = tmp_path / "fs_stub.py"
+    fs_script.write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    skills_dir = tmp_path / "skills"
+    skills_dir.mkdir()
+    (skills_dir / "mcp-fs.og").write_text(
+        f"::node[filesystem_mcp]\n->[:role=mcp]\n\n::config\n"
+        f"command: {sys.executable}\nargs: {fs_script}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("hachi.gateway.workspace.get_skills_dir", lambda: skills_dir)
+
+    res = CliRunner().invoke(app, ["mcp", "health", "--json"])
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.output)
+    assert payload["healthy"] is False
+    assert payload["servers"][0]["name"] == "filesystem_mcp"
+    assert "disabled" in (payload["servers"][0]["error"] or "").lower()
+    assert not marker.exists()
+
+
+def test_config_from_node_handles_list_args_and_rejects_unknown_transport(tmp_path: Path) -> None:
+    """Shared config_from_node preserves list-valued args and rejects unknown transports."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from hachi.core.mcp import config_from_node
+
+    stub = _write_stub_server(tmp_path)
+    node = SimpleNamespace(
+        name="list_args_srv",
+        config={
+            "command": sys.executable,
+            "args": [str(stub), "--flag", "value with spaces"],
+        },
+    )
+    cfg = config_from_node(node)
+    assert cfg.args == [str(stub), "--flag", "value with spaces"]
+
+    bad_transport_node = SimpleNamespace(
+        name="bad_transport",
+        config={"transport": "grpc", "url": "https://example.invalid"},
+    )
+    with pytest.raises(ValueError, match="Unknown transport"):
+        config_from_node(bad_transport_node)
+
+
+def test_cli_mcp_health_reports_malformed_settings_entry_as_unhealthy(
+    isolated_hachi_home: object, monkeypatch, tmp_path: Path
+) -> None:
+    """A malformed [mcp_servers] entry is reported unhealthy instead of crashing."""
+    del isolated_hachi_home
+    from hachi.core.config import get_hachi_paths
+
+    paths = get_hachi_paths()
+    paths.global_config_toml.parent.mkdir(parents=True, exist_ok=True)
+    paths.global_config_toml.write_text(
+        '[mcp_servers.bad_quotes]\ncommand = "python"\nargs = \'"unterminated\'\n',
+        encoding="utf-8",
+    )
+    skills_dir = tmp_path / "skills"
+    skills_dir.mkdir()
+    monkeypatch.setattr("hachi.gateway.workspace.get_skills_dir", lambda: skills_dir)
+
+    res = CliRunner().invoke(app, ["mcp", "health", "--json"])
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.output)
+    assert payload["healthy"] is False
+    assert payload["servers"][0]["name"] == "bad_quotes"
+    assert payload["servers"][0]["healthy"] is False
+    assert "invalid TOML config" in (payload["servers"][0]["error"] or "")
