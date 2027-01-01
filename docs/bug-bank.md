@@ -11999,3 +11999,5 @@ The agent pays far more attention to a comment beside the function than to a doc
    `test_send_email_digest_redacts_secrets`, and
    `test_send_email_digest_failed_send_can_be_retried` in
    `tests/test_notification_tools.py`.
+ - Avoid: never send a digest subject or body verbatim; redact
+   secret shapes and check for an exact duplicate first.
