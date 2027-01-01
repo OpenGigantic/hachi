@@ -35,7 +35,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--hachi-accent);
+  background: var(--hachi-trust);
   flex-shrink: 0;
 }
 
