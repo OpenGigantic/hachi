@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../../lib/data/types';
 import { MessageItem } from './MessageItem';
 
@@ -177,5 +177,123 @@ describe('MessageItem edit', () => {
       />,
     );
     expect(screen.queryByRole('textbox', { name: 'Edited message' })).toBeNull();
+  });
+});
+
+const ratableReply: ChatMessage = {
+  ...hachiReply,
+  replyTurn: {
+    id: 'turn-42',
+    requestId: null,
+    state: 'ended',
+    earlierText: '',
+    text: hachiReply.text,
+    finalText: hachiReply.text,
+    notice: '',
+    isPlaced: true,
+    attachmentIds: [],
+  },
+};
+
+describe('MessageItem rating', () => {
+  it('shows icon-only Good response and Bad response buttons when a turn can be rated', () => {
+    render(
+      <MessageItem
+        msg={ratableReply}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        rating={null}
+        onRate={vi.fn()}
+      />,
+    );
+
+    for (const name of ['Good response', 'Bad response']) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveTextContent(/^$/);
+      expect(button).toHaveAttribute('aria-pressed', 'false');
+      expect(button.querySelector('svg')).not.toBeNull();
+    }
+  });
+
+  it('calls onRate with the turn id and chosen direction', () => {
+    const onRate = vi.fn();
+    render(
+      <MessageItem
+        msg={ratableReply}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        rating={null}
+        onRate={onRate}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Good response' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bad response' }));
+
+    expect(onRate).toHaveBeenNthCalledWith(1, 'turn-42', 'up');
+    expect(onRate).toHaveBeenNthCalledWith(2, 'turn-42', 'down');
+  });
+
+  it('reflects the active rating and skips duplicate clicks on the active side', () => {
+    const onRate = vi.fn();
+    render(
+      <MessageItem
+        msg={ratableReply}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        rating="up"
+        onRate={onRate}
+      />,
+    );
+
+    const up = screen.getByRole('button', { name: 'Good response' });
+    const down = screen.getByRole('button', { name: 'Bad response' });
+    expect(up).toHaveAttribute('aria-pressed', 'true');
+    expect(down).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(up);
+    expect(onRate).not.toHaveBeenCalled();
+
+    fireEvent.click(down);
+    expect(onRate).toHaveBeenCalledWith('turn-42', 'down');
+  });
+
+  it('hides rating buttons while streaming, on errors, or without a turn id', () => {
+    const onRate = vi.fn();
+    const { rerender } = render(
+      <MessageItem
+        msg={ratableReply}
+        isLast={true}
+        isStreaming={true}
+        operator={false}
+        onRate={onRate}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Good response' })).toBeNull();
+
+    rerender(
+      <MessageItem
+        msg={{ ...ratableReply, error: true }}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        onRate={onRate}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Good response' })).toBeNull();
+
+    rerender(
+      <MessageItem
+        msg={hachiReply}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        onRate={onRate}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Good response' })).toBeNull();
   });
 });

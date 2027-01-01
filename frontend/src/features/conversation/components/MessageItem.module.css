@@ -6,6 +6,16 @@
   color: var(--hachi-muted);
 }
 
+.ratingUpActive {
+  color: var(--hachi-success-fg);
+  background: var(--hachi-success-tint);
+}
+
+.ratingDownActive {
+  color: var(--hachi-danger-fg);
+  background: var(--hachi-danger-tint);
+}
+
 /* Message buttons show only an icon, with a name for screen readers. */
 .iconButton {
   display: inline-flex;
