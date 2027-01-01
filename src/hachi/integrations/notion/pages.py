@@ -152,11 +152,19 @@ class NotionPages(NotionService):
     """Create, read, append to, and archive Notion pages."""
 
     def create_page(self, parent_id: str, parent_type: str, title: str, content: str) -> str:
-        """Creates a new Notion page within a specific database or page.
+        """Create a new Notion page within a database or page after approval.
 
         Automatically converts simple text into a Notion paragraph block to shield the LLM
         from complex JSON.
         """
+        approved, reason = self.require_approval(
+            action="notion_create_page",
+            summary=f"Create Notion page '{title}' in {parent_type} {parent_id}",
+            detail=content[:400],
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
         if parent_type.lower() == "page":
             parent = {"page_id": parent_id}
             properties = {"title": {"title": [{"text": {"content": title}}]}}
@@ -244,7 +252,15 @@ class NotionPages(NotionService):
             return f"Failed to read Notion page: {e!s}"
 
     def append_to_page(self, page_id: str, content: str) -> str:
-        """Appends markdown content to an existing Notion page."""
+        """Append Markdown content to an existing Notion page after approval."""
+        approved, reason = self.require_approval(
+            action="notion_append_to_page",
+            summary=f"Append content to Notion page {page_id}",
+            detail=content[:400],
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
         blocks = self._parse_markdown_to_blocks(content)
 
         try:
@@ -254,7 +270,14 @@ class NotionPages(NotionService):
             return f"Failed to append to Notion page: {e!s}"
 
     def archive_page(self, page_id: str) -> str:
-        """Archives (deletes) a Notion page."""
+        """Archive (delete) a Notion page after approval."""
+        approved, reason = self.require_approval(
+            action="notion_archive_page",
+            summary=f"Archive Notion page {page_id}",
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
         payload = {"archived": True}
 
         try:

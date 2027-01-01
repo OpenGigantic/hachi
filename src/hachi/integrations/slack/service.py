@@ -21,6 +21,7 @@ from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
     from hachi.core.agent import ToolRegistry
+    from hachi.core.security import ActionApprover
 
 
 class SlackAPIError(HachiError):
@@ -52,10 +53,11 @@ class SlackService:
 
     BASE_URL = "https://slack.com/api"
 
-    def __init__(self) -> None:
+    def __init__(self, approver: ActionApprover | None = None) -> None:
         """Read the Slack tokens from the vault without prompting."""
         from hachi.core.security import CredentialVault
 
+        self._approver = approver
         self._vault = CredentialVault()
         # Avoid interactive stdin prompts during TUI boot. We resolve lazily per call.
         # get_token raises ValueError when the key is absent; swallow it so a missing credential
@@ -71,6 +73,21 @@ class SlackService:
             self.user_token = self._vault.get_token("slack_user_token", prompt_if_missing=False)
         except ValueError:
             self.user_token = None
+
+    def require_approval(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
+        """Gate a write action behind the session approver, failing safe when absent.
+
+        Args:
+            action: Canonical tool name (e.g. ``"slack_send_message"``).
+            summary: Short human-readable summary of the write operation.
+            detail: Optional extended context for the approval prompt.
+
+        Returns:
+            ``(True, reason)`` if approved; ``(False, reason)`` if denied.
+        """
+        if self._approver is not None:
+            return self._approver.require(action, summary, detail)
+        return (False, "No approver connected for this session; destructive action blocked.")
 
     def _ensure_token(self) -> None:
         """Ensure the bot token is available; raise with an actionable message if not."""

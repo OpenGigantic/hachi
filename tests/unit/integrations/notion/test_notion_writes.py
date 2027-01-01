@@ -65,8 +65,16 @@ def notion(monkeypatch: pytest.MonkeyPatch) -> _FakeNotion:
     return fake
 
 
+class _AllowApprover:
+    """Approver double for tests that exercise Notion write chunking after approval."""
+
+    def require(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
+        del action, summary, detail
+        return (True, "allowed in test")
+
+
 def _pages() -> NotionPages:
-    pages = NotionPages()
+    pages = NotionPages(approver=_AllowApprover())
     pages.api_key = "test-key"
     return pages
 

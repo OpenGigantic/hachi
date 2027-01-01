@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from hachi.core.agent import ToolRegistry
+    from hachi.core.security import ActionApprover
 
 
 # Notion allows about three requests a second, and says how long to wait after a 429.
@@ -42,10 +43,11 @@ class NotionService:
     # 2025-09-03 dropped POST /v1/databases/{id}/query; pin to a version that still supports it.
     NOTION_VERSION = "2022-06-28"
 
-    def __init__(self) -> None:
+    def __init__(self, approver: ActionApprover | None = None) -> None:
         """Read the Notion API key from the vault without prompting."""
         from hachi.core.security import CredentialVault
 
+        self._approver = approver
         self._vault = CredentialVault()
         # Avoid interactive stdin prompts during TUI boot. We resolve lazily per call.
         # get_token raises ValueError when the key is absent; catch so a missing Notion
@@ -55,6 +57,21 @@ class NotionService:
             self.api_key = self._vault.get_token("notion_api_key", prompt_if_missing=False)
         except ValueError:
             self.api_key = None
+
+    def require_approval(self, action: str, summary: str, detail: str = "") -> tuple[bool, str]:
+        """Gate a write action behind the session approver, failing safe when absent.
+
+        Args:
+            action: Canonical tool name (e.g. ``"notion_create_page"``).
+            summary: Short human-readable summary of the write operation.
+            detail: Optional extended context for the approval prompt.
+
+        Returns:
+            ``(True, reason)`` if approved; ``(False, reason)`` if denied.
+        """
+        if self._approver is not None:
+            return self._approver.require(action, summary, detail)
+        return (False, "No approver connected for this session; destructive action blocked.")
 
     def _ensure_api_key(self) -> None:
         if self.api_key:

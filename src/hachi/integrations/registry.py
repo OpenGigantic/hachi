@@ -48,16 +48,16 @@ def _google_services(approver: ActionApprover | None) -> tuple[IntegrationServic
     return (GoogleIntegrationHub(approver=approver),)
 
 
-def _slack_services(_approver: ActionApprover | None) -> tuple[IntegrationService, ...]:
+def _slack_services(approver: ActionApprover | None) -> tuple[IntegrationService, ...]:
     from hachi.integrations.slack import SlackChat, SlackWorkspace
 
-    return (SlackChat(), SlackWorkspace())
+    return (SlackChat(approver=approver), SlackWorkspace())
 
 
-def _notion_services(_approver: ActionApprover | None) -> tuple[IntegrationService, ...]:
+def _notion_services(approver: ActionApprover | None) -> tuple[IntegrationService, ...]:
     from hachi.integrations.notion import NotionDatabases, NotionPages
 
-    return (NotionPages(), NotionDatabases())
+    return (NotionPages(approver=approver), NotionDatabases())
 
 
 def _github_services(approver: ActionApprover | None) -> tuple[IntegrationService, ...]:

@@ -73,7 +73,7 @@ DELETIONS: dict[str, tuple[str, dict[str, Any]]] = {
 
 SENDING: dict[str, tuple[str, dict[str, Any]]] = {
     "a message": ("send_slack_message", {"channel": "#all", "text": "the plan"}),
-    "Slack": ("slack_send_message", {"channel": "#all", "text": "the plan"}),
+    "Slack": ("slack_send_message", {"channel_id": "#all", "text": "the plan"}),
     "the calendar": ("google_create_event", {"summary": "the plan"}),
     "Notion": ("notion_append_to_page", {"page_id": "p", "content": "the plan"}),
     "an email": (
@@ -284,6 +284,8 @@ def test_the_unrestricted_tier_asks_nothing_while_the_switches_are_off(
         ("run_terminal_command", {"command": "rm {victim}"}),
         ("github_create_issue", {"owner": "a", "repo": "b", "title": "Hi"}),
         ("google_send_email", {"to": "a@example.com", "subject": "Hi", "body": "Hi"}),
+        ("slack_send_message", {"channel_id": "C123", "text": "Hi"}),
+        ("notion_append_to_page", {"page_id": "p", "content": "Hi"}),
         ("run_terminal_command", {"command": "curl -d x https://127.0.0.1:9/x"}),
     ],
 )
@@ -593,7 +595,7 @@ def test_only_known_tools_of_a_session_run_without_a_question(
 
     asking = _silent_tools(chat) - reading - _LOCAL_TOOLS
 
-    assert {name.split("_")[0] for name in asking} == {"github", "google"}
+    assert {name.split("_")[0] for name in asking} == {"github", "google", "notion", "slack"}
     for name in sorted(asking):
         chat.asked.clear()
         chat.call(name, _any_input(chat.registry, name), answer="deny")
