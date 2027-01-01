@@ -1,4 +1,4 @@
-import { ApiError, apiGet, apiSend } from '../../lib/data/client';
+import { ApiError, apiGet, apiSend, USE_MOCKS } from '../../lib/data/client';
 import {
   getLiveSessionId,
   loadSessionMessages,
@@ -161,4 +161,38 @@ function restoreUnchanged(
   hydrate({ messages: restored, streaming: false });
   showToast(refusal ? refusal.message : SESSION_ENDED_MESSAGE, 'blocked');
   return true;
+}
+
+/**
+ * Fork a saved conversation up to a chosen turn, reload the session list, and switch to it.
+ *
+ * Returns the new session id on success, or null when the fork failed or mock mode is active.
+ */
+export async function forkConversation(
+  sessionId: string,
+  upToTurnId?: string,
+): Promise<string | null> {
+  const { showToast, switchSession } = useStore.getState();
+  if (USE_MOCKS) {
+    showToast('Conversation forking is available in live mode only', 'blocked');
+    return null;
+  }
+  try {
+    const body: components['schemas']['SessionForkRequest'] = {
+      up_to_turn_id: upToTurnId ?? null,
+    };
+    const forked = await apiSend<components['schemas']['SessionForkResponse']>(
+      'POST',
+      `${sessionPath(sessionId)}/fork`,
+      body,
+    );
+    await loadSessions();
+    switchSession(forked.session_id);
+    showToast('Conversation forked', 'success');
+    return forked.session_id;
+  } catch (err) {
+    const detail = err instanceof ApiError && err.message ? err.message : 'Could not fork chat';
+    showToast(detail, 'blocked');
+    return null;
+  }
 }

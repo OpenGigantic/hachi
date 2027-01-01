@@ -1370,6 +1370,67 @@
         ]
       }
     },
+    "/sessions/{session_id}/fork": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Fork Conversation",
+        "description": "Clone a session's history up to a turn into a new independent session.",
+        "operationId": "fork_conversation_sessions__session_id__fork_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionForkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionForkResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
     "/runtime/events": {
       "get": {
         "tags": [
@@ -7097,6 +7158,71 @@
         ],
         "title": "SessionEventsResponse",
         "description": "A page of session events, with the sequence number to read from next."
+      },
+      "SessionForkRequest": {
+        "properties": {
+          "up_to_turn_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up To Turn Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "title": "SessionForkRequest",
+        "description": "Body for POST /sessions/{session_id}/fork."
+      },
+      "SessionForkResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "source_session_id": {
+            "type": "string",
+            "title": "Source Session Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "message_count": {
+            "type": "integer",
+            "title": "Message Count"
+          },
+          "turn_count": {
+            "type": "integer",
+            "title": "Turn Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "source_session_id",
+          "title",
+          "message_count",
+          "turn_count"
+        ],
+        "title": "SessionForkResponse",
+        "description": "Response for POST /sessions/{session_id}/fork."
       },
       "SessionInterruptResponse": {
         "properties": {

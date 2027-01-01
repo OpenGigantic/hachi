@@ -123,3 +123,20 @@ class AlwaysAllowRequest(BaseModel):
 
     request: str
     action: str
+
+
+class SessionForkRequest(BaseModel):
+    """Body for POST /sessions/{session_id}/fork."""
+
+    up_to_turn_id: str | None = Field(default=None, pattern=TURN_ID_PATTERN)
+    title: str | None = Field(default=None, max_length=200)
+
+
+class SessionForkResponse(BaseModel):
+    """Response for POST /sessions/{session_id}/fork."""
+
+    session_id: str
+    source_session_id: str
+    title: str
+    message_count: int
+    turn_count: int

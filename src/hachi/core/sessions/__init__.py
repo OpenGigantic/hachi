@@ -15,6 +15,7 @@ from hachi.core._lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from hachi.core.sessions._forgotten import ERASED
+    from hachi.core.sessions._fork import ForkedSession, SessionForkError, fork_session
     from hachi.core.sessions._session_links import ReopenedSession, SavedSession
     from hachi.core.sessions._store import SessionStore
     from hachi.core.sessions._titler import fallback_title, generate_title
@@ -30,15 +31,18 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "ATTACHED_FILE": "_turn_search",
     "ERASED": "_forgotten",
+    "ForkedSession": "_fork",
     "RESUMED_TASK": "_turn_search",
     "Period": "_turn_search",
     "ReopenedSession": "_session_links",
     "SavedSession": "_session_links",
+    "SessionForkError": "_fork",
     "SessionStore": "_store",
     "Turn": "_turn_search",
     "TurnSpan": "_turn_spans",
     "TurnStore": "_turn_search",
     "fallback_title": "_titler",
+    "fork_session": "_fork",
     "generate_title": "_titler",
 }
 
@@ -46,14 +50,17 @@ __all__ = [
     "ATTACHED_FILE",
     "ERASED",
     "RESUMED_TASK",
+    "ForkedSession",
     "Period",
     "ReopenedSession",
     "SavedSession",
+    "SessionForkError",
     "SessionStore",
     "Turn",
     "TurnSpan",
     "TurnStore",
     "fallback_title",
+    "fork_session",
     "generate_title",
 ]
 
