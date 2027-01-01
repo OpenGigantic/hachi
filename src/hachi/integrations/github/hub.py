@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from hachi.integrations.github.actions import GitHubActions
 from hachi.integrations.github.issues import GitHubIssues
 from hachi.integrations.github.pull_requests import GitHubPullRequests
 from hachi.integrations.github.repositories import GitHubRepositories
@@ -24,6 +25,7 @@ class GitHubIntegrationHub:
             GitHubRepositories(approver=approver),
             GitHubPullRequests(approver=approver),
             GitHubIssues(approver=approver),
+            GitHubActions(approver=approver),
         ]
 
     def register_tools(self, registry: ToolRegistry) -> None:

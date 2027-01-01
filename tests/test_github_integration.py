@@ -648,13 +648,16 @@ class TestProviderServiceRegistration:
             "github_list_commits",
             "github_search_code",
             "github_create_branch",
+            "github_delete_branch",
             "github_create_or_update_file",
             "github_list_pull_requests",
             "github_get_pull_request",
             "github_list_pull_request_files",
             "github_list_pull_request_comments",
+            "github_get_pull_request_checks",
             "github_create_pull_request",
             "github_comment_on_pull_request",
+            "github_review_pull_request",
             "github_merge_pull_request",
             "github_list_issues",
             "github_get_issue",
@@ -662,6 +665,7 @@ class TestProviderServiceRegistration:
             "github_create_issue",
             "github_comment_on_issue",
             "github_update_issue",
+            "github_list_workflow_runs",
         }
 
     def test_gitlab_hub_registers_project_and_merge_request_tools(self) -> None:

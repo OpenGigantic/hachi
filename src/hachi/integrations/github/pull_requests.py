@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 _LIST_LIMIT = 100
 _PATCH_PREVIEW_CHARS = 2_000
 _MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
+_REVIEW_EVENTS = frozenset({"APPROVE", "REQUEST_CHANGES", "COMMENT"})
 
 
 class GitHubPullRequests(GitHubService):
@@ -113,6 +114,76 @@ class GitHubPullRequests(GitHubService):
             f"{item.get('body') or '(empty comment)'}"
             for item in payload
             if isinstance(item, dict)
+        )
+
+    def get_pull_request_checks(self, owner: str, repo: str, number: int, limit: int = 30) -> str:
+        """Read CI check runs for a pull request's head commit."""
+        if number < 1:
+            raise ValueError("number must be a positive pull-request number.")
+        slug = self.repository_slug(owner, repo)
+        pr_doc = self._require_object(self._get(f"/repos/{slug}/pulls/{number}"))
+        head = pr_doc.get("head")
+        head_sha = head.get("sha") if isinstance(head, dict) else None
+        if not isinstance(head_sha, str) or not head_sha:
+            raise RuntimeError(f"Could not determine head commit SHA for PR #{number}.")
+
+        limit = max(1, min(int(limit), _LIST_LIMIT))
+        payload = self._require_object(
+            self._get(
+                f"/repos/{slug}/commits/{head_sha}/check-runs",
+                {"per_page": limit, "page": 1},
+            )
+        )
+        runs = payload.get("check_runs")
+        if not isinstance(runs, list) or not runs:
+            return f"No check runs found for PR #{number} ({head_sha[:7]})."
+        lines = [f"Checks for PR #{number} ({head_sha[:7]}):"]
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            status = str(run.get("status") or "unknown")
+            conclusion = run.get("conclusion")
+            state = f"{status}/{conclusion}" if conclusion else status
+            url = run.get("html_url") or run.get("details_url") or ""
+            suffix = f" - {url}" if url else ""
+            lines.append(f"- {run.get('name', 'unnamed')} [{state}]{suffix}")
+        return "\n".join(lines)
+
+    def review_pull_request(
+        self,
+        owner: str,
+        repo: str,
+        number: int,
+        event: str,
+        body: str = "",
+    ) -> str:
+        """Submit a pull request review (approve, request changes, or comment) after approval."""
+        if number < 1:
+            raise ValueError("number must be a positive pull-request number.")
+        normalized_event = event.strip().upper()
+        if normalized_event not in _REVIEW_EVENTS:
+            raise ValueError("event must be APPROVE, REQUEST_CHANGES, or COMMENT.")
+        clean_body = body.strip()
+        if normalized_event in {"REQUEST_CHANGES", "COMMENT"} and not clean_body:
+            raise ValueError(f"body is required when submitting a {normalized_event} review.")
+        slug = self.repository_slug(owner, repo)
+
+        approved, reason = self.require_approval(
+            action="github_review_pull_request",
+            summary=f"Submit {normalized_event} review on PR #{number} in {slug}",
+            detail=clean_body[:400],
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
+        payload: dict[str, object] = {"event": normalized_event}
+        if clean_body:
+            payload["body"] = clean_body
+        created = self._post(f"/repos/{slug}/pulls/{number}/reviews", payload)
+        state = created.get("state") or normalized_event
+        html_url = created.get("html_url", "")
+        return f"Submitted {state} review on PR #{number} in {slug}." + (
+            f"\n{html_url}" if html_url else ""
         )
 
     def create_pull_request(  # noqa: PLR0913 - tool schema parameters map directly to handler kwargs
@@ -283,6 +354,25 @@ class GitHubPullRequests(GitHubService):
             },
             self.list_pull_request_comments,
         )
+        registry.register(
+            {
+                "name": "github_get_pull_request_checks",
+                "description": (
+                    "Read CI check-run statuses and conclusions for a GitHub pull request."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "number": {"type": "integer", "minimum": 1},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": _LIST_LIMIT},
+                    },
+                    "required": ["owner", "repo", "number"],
+                },
+            },
+            self.get_pull_request_checks,
+        )
 
     def _register_write_tools(self, registry: ToolRegistry) -> None:
         registry.register(
@@ -323,6 +413,30 @@ class GitHubPullRequests(GitHubService):
                 },
             },
             self.comment_on_pull_request,
+        )
+        registry.register(
+            {
+                "name": "github_review_pull_request",
+                "description": (
+                    "Submit a formal pull request review (APPROVE, REQUEST_CHANGES, or COMMENT) "
+                    "on GitHub. Requires user approval."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "number": {"type": "integer", "minimum": 1},
+                        "event": {
+                            "type": "string",
+                            "enum": ["APPROVE", "REQUEST_CHANGES", "COMMENT"],
+                        },
+                        "body": {"type": "string"},
+                    },
+                    "required": ["owner", "repo", "number", "event"],
+                },
+            },
+            self.review_pull_request,
         )
         registry.register(
             {

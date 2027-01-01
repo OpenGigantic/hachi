@@ -175,6 +175,10 @@ class GitHubService:
         """Send an authenticated PUT request and return the JSON object."""
         return self._require_object(self._request("PUT", endpoint, json_data=json_data))
 
+    def _delete(self, endpoint: str) -> dict[str, Any]:
+        """Send an authenticated DELETE request and return the JSON object (or empty dict)."""
+        return self._require_object(self._request("DELETE", endpoint))
+
     @staticmethod
     def _require_object(payload: dict[str, Any] | list[Any]) -> dict[str, Any]:
         """Ensure an API payload is a JSON object."""
