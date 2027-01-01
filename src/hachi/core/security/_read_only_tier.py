@@ -51,8 +51,9 @@ _READING_TOOLS = _words(
     "github_list_commits github_list_directory github_list_issue_comments github_list_issues "
     "github_list_pull_request_comments github_list_pull_request_files github_list_pull_requests "
     "github_list_repositories github_read_file github_search_code "
-    "gitlab_get_merge_request gitlab_get_project gitlab_list_branches gitlab_list_merge_requests "
-    "gitlab_list_projects gitlab_read_file "
+    "gitlab_get_issue gitlab_get_merge_request gitlab_get_project gitlab_list_branches "
+    "gitlab_list_issues gitlab_list_merge_request_changes gitlab_list_merge_request_notes "
+    "gitlab_list_merge_requests gitlab_list_pipelines gitlab_list_projects gitlab_read_file "
     "setup_google_capability setup_slack_capability setup_notion_capability "
     "setup_github_capability setup_gitlab_capability"
 )
