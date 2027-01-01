@@ -549,6 +549,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork Conversation
+         * @description Clone a session's history up to a turn into a new independent session.
+         */
+        post: operations["fork_conversation_sessions__session_id__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runtime/events": {
         parameters: {
             query?: never;
@@ -3044,6 +3064,32 @@ export interface components {
             next_sequence: number;
         };
         /**
+         * SessionForkRequest
+         * @description Body for POST /sessions/{session_id}/fork.
+         */
+        SessionForkRequest: {
+            /** Up To Turn Id */
+            up_to_turn_id?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * SessionForkResponse
+         * @description Response for POST /sessions/{session_id}/fork.
+         */
+        SessionForkResponse: {
+            /** Session Id */
+            session_id: string;
+            /** Source Session Id */
+            source_session_id: string;
+            /** Title */
+            title: string;
+            /** Message Count */
+            message_count: number;
+            /** Turn Count */
+            turn_count: number;
+        };
+        /**
          * SessionInterruptResponse
          * @description Response for POST /sessions/{session_id}/interrupt.
          */
@@ -4233,6 +4279,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_conversation_sessions__session_id__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionForkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionForkResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

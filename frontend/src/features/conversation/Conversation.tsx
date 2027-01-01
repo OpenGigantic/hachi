@@ -7,43 +7,43 @@
 // rows, ConversationComposer, and ContinuousVoice) live in ./components. This file
 // keeps only the screen's own state and layout.
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { useSearch, useNavigate } from '@tanstack/react-router';
-import { useStore } from '../../lib/store/store';
-import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
-import { useTaskStartBlocker } from '../../lib/hooks/useTaskStarter';
-import { useIsMobile } from '../../lib/hooks/useMediaQuery';
-import { Icon } from '../../components/icons/Icon';
-import { TopBarActions } from '../../components/shell/TopBarActions';
-import { RoundIconButton } from '../../components/ui/RoundIconButton';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { HachiMascot } from '../../components/brand/HachiMascot';
 import { LeashPrompt } from '../../components/brand/LeashPrompt';
-import type { Integration, Session } from '../../lib/data/types';
+import { Icon } from '../../components/icons/Icon';
+import { TopBarActions } from '../../components/shell/TopBarActions';
+import { JumpToLatest } from '../../components/ui/JumpToLatest';
+import { PendingCard } from '../../components/ui/PendingCard';
+import { RoundIconButton } from '../../components/ui/RoundIconButton';
 // Side-effect import: registers the "chat" loader with bootstrapLiveData()
 // and makes loadSessions available for the per-route refresh below.
 import {
-  loadSessions,
-  loadConversationHistory,
-  leaveConversationPageLive,
   cleanupEmptySessionsLive,
   getLiveSessionId,
+  leaveConversationPageLive,
+  loadConversationHistory,
+  loadSessions,
 } from '../../lib/data/domains/chat';
-import ContinuousVoice from './components/ContinuousVoice';
-import { getVoiceConfig } from '../../lib/data/domains/voice';
-import { DeleteConversationDialog } from './components/DeleteConversationDialog';
-import { SessionPicker } from './components/SessionPicker';
-import { MessageItem } from './components/MessageItem';
-import { StarterButton } from './components/StarterButton';
-import { ConversationComposer } from './components/composer/ConversationComposer';
-import { JumpToLatest } from '../../components/ui/JumpToLatest';
-import { PendingCard } from '../../components/ui/PendingCard';
 import { canResend, isUnfinished, isWorking } from '../../lib/data/domains/chatTranscript';
-import { editMessage, openPastConversation } from './data';
+import { getVoiceConfig } from '../../lib/data/domains/voice';
+import type { Integration, Session } from '../../lib/data/types';
+import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
+import { useIsMobile } from '../../lib/hooks/useMediaQuery';
+import { useTaskStartBlocker } from '../../lib/hooks/useTaskStarter';
+import { useStore } from '../../lib/store/store';
+import styles from './Conversation.module.css';
+import ContinuousVoice from './components/ContinuousVoice';
+import { ConversationComposer } from './components/composer/ConversationComposer';
+import { DeleteConversationDialog } from './components/DeleteConversationDialog';
+import { MessageItem } from './components/MessageItem';
+import { SessionPicker } from './components/SessionPicker';
+import { StarterButton } from './components/StarterButton';
+import { editMessage, forkConversation, openPastConversation } from './data';
 import { canEditMessage } from './editing';
 import { CHAT_STARTERS, FIRST_VISIT_STARTERS } from './starters';
 import { useChatMark } from './useChatMark';
 import { useFollowOutput } from './useFollowOutput';
-import styles from './Conversation.module.css';
 
 // ---- Conversation component ----------------------------------------
 
@@ -111,6 +111,25 @@ export function Conversation({
   const [lastAssistantText, setLastAssistantText] = useState('');
   // Track whether gateway voice is configured (for graceful fallback).
   const [gatewayVoiceReady, setGatewayVoiceReady] = useState<boolean | null>(null);
+  const [forking, setForking] = useState(false);
+  const forkSessionId = pastId ?? activeSessionId ?? getLiveSessionId();
+  const forkSessionRef = useRef(forkSessionId);
+  forkSessionRef.current = forkSessionId;
+  const forkingRef = useRef(forking);
+  forkingRef.current = forking;
+
+  const handleForkTurn = useCallback(
+    (turnId: string) => {
+      const targetId = forkSessionRef.current;
+      if (!targetId || forkingRef.current) return;
+      setForking(true);
+      void forkConversation(targetId, turnId).then((createdId) => {
+        setForking(false);
+        if (createdId && sessionParam) void navigate({ to: '/' });
+      });
+    },
+    [navigate, sessionParam],
+  );
 
   // The transcript is intentionally NOT virtualized. Messages are hard-capped at
   // 400 (store.capMessages), a safe DOM size, and a dynamic virtualizer's
@@ -414,6 +433,12 @@ export function Conversation({
                             : retryMessage
                         }
                         onEdit={editable ? editMessage : undefined}
+                        onFork={
+                          dataMode === 'live' && !streaming && forkSessionId
+                            ? handleForkTurn
+                            : undefined
+                        }
+                        forkPending={forking}
                       />
                     </div>
                   );

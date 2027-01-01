@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../../lib/data/types';
 import { MessageItem } from './MessageItem';
 
@@ -177,5 +177,78 @@ describe('MessageItem edit', () => {
       />,
     );
     expect(screen.queryByRole('textbox', { name: 'Edited message' })).toBeNull();
+  });
+});
+
+const forkableReply: ChatMessage = {
+  ...hachiReply,
+  replyTurn: {
+    id: 'abcd1234',
+    requestId: null,
+    state: 'ended',
+    earlierText: '',
+    text: hachiReply.text,
+    finalText: hachiReply.text,
+    notice: '',
+    isPlaced: true,
+    attachmentIds: [],
+  },
+};
+
+describe('MessageItem fork', () => {
+  it('shows an icon-only Fork conversation button that passes the turn id', () => {
+    const onFork = vi.fn();
+    render(
+      <MessageItem
+        msg={forkableReply}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        onFork={onFork}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: 'Fork conversation' });
+    expect(button).toHaveTextContent(/^$/);
+    expect(button.querySelector('svg')).not.toBeNull();
+
+    fireEvent.click(button);
+    expect(onFork).toHaveBeenCalledWith('abcd1234');
+  });
+
+  it('hides Fork while streaming, on errors, or without a turn id', () => {
+    const onFork = vi.fn();
+    const { rerender } = render(
+      <MessageItem
+        msg={forkableReply}
+        isLast={true}
+        isStreaming={true}
+        operator={false}
+        onFork={onFork}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Fork conversation' })).toBeNull();
+
+    rerender(
+      <MessageItem
+        msg={{ ...forkableReply, error: true }}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        onFork={onFork}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Fork conversation' })).toBeNull();
+
+    rerender(
+      <MessageItem
+        msg={hachiReply}
+        isLast={true}
+        isStreaming={false}
+        operator={false}
+        onFork={onFork}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Fork conversation' })).toBeNull();
   });
 });
