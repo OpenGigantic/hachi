@@ -1,0 +1,68 @@
+name: Web UI
+
+# The web UI on a real gateway, in WebKit and in Chromium (#1135). `tests/e2e/web_ui` is the only
+# place that drives the pages for real, and no job ran it, so a change to a page or to the gateway
+# could break it unseen. It has its own workflow because only a pull request that touches one of
+# the paths below should wait for two browsers to install.
+on:
+  pull_request:
+    paths:
+      - "frontend/**"
+      - "src/hachi/gateway/**"
+      - "src/hachi/webui/**"
+      - "src/hachi/cli/commands/gateway.py"
+      - "openapi/hachi-openapi.json"
+      - "tests/e2e/web_ui/**"
+      - "tests/integration/model_server.py"
+      - ".github/workflows/web-ui.yml"
+
+permissions:
+  contents: read
+
+env:
+  # Fail when uv.lock doesn't match pyproject.toml, instead of resolving new versions.
+  UV_LOCKED: "1"
+  # The tests replace HOME, where Playwright looks for its browsers by default.
+  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
+
+jobs:
+  web-ui:
+    # The pinned Playwright can't install a browser on Ubuntu 26.04, which is ubuntu-latest.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # Keep in lockstep with frontend/Dockerfile's build stage (node:22-alpine).
+          node-version: "22"
+
+      - name: Sync dependencies with every extra
+        run: uv sync --all-extras
+
+      # The tests serve the build, not the sources.
+      - name: Build the web UI
+        run: |
+          npm ci --prefix frontend
+          npm run --prefix frontend build
+
+      # WebKit is the engine of the desktop app; Chromium is the one in a browser.
+      - name: Install both engines
+        run: uv run playwright install --with-deps webkit chromium
+
+      - name: Run the web UI tests
+        env:
+          # The same as the shard job: no QA report from a run that is not a push to main.
+          HACHI_QA_METRICS: "0"
+        run: uv run pytest -q -rs tests/e2e/web_ui
