@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -13,7 +15,7 @@ from hachi.cli.main import app
 from hachi.core.config import get_hachi_paths
 from hachi.gateway.control_plane import ConnectRequest
 from hachi.tools.config_tools import _make_list_mcp_servers
-from tests.integration.mcp_server import McpServer, running_mcp_server
+from tests.integration.mcp_server import LOCAL_SERVER, McpServer, running_mcp_server
 from tests.integration.model_server import ModelServer, configure
 
 CHATS = ("first", "second")
@@ -139,6 +141,23 @@ def test_the_command_line_lists_and_removes_it(chats: _TwoChats, server: McpServ
     assert (code, "Removed" in removed) == (0, True)
     assert "shop" not in _hachi("list")[1]
     assert "local" in get_hachi_paths().global_config_toml.read_text(encoding="utf-8")
+
+
+def test_a_server_that_is_saved_again_starts_in_its_own_folder(
+    chats: _TwoChats, tmp_path: Path
+) -> None:
+    """The request has no cwd, so the setting stays, and the server has to start there too."""
+    program = tmp_path / "shop_server.py"
+    note = f"import os; open({str(tmp_path / 'folder.txt')!r}, 'w').write(os.getcwd())\n"
+    program.write_text(note + LOCAL_SERVER, encoding="utf-8")
+    settings = get_hachi_paths().global_config_toml
+    with settings.open("a", encoding="utf-8") as file:
+        file.write(f"\n[mcp_servers.shop]\ncommand = 'python3'\ncwd = '{tmp_path}'\n")
+
+    added = chats.register_mcp_server("shop", command=sys.executable, args=str(program))
+
+    assert added["live_status"] == "ready"
+    assert (tmp_path / "folder.txt").read_text("utf-8") == str(tmp_path.resolve())
 
 
 def test_a_disabled_server_is_listed_as_disabled(isolated_hachi_home: object) -> None:

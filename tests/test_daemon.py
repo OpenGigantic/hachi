@@ -150,9 +150,9 @@ def test_build_argv_python_module_fallback():
         with mock.patch("pathlib.Path.exists", return_value=True):
             cfg = DaemonConfig(log_path=Path(sys.executable).parent / "gw.log")
             argv = _build_argv(cfg)
-    # argv[0] should be sys.executable (or resolved), argv[1] == "-m", argv[2] == "hachi"
-    assert argv[1] == "-m"
-    assert argv[2] == "hachi"
+    # argv[0] should be sys.executable (or resolved). With -P, no module of the folder that the
+    # service starts in counts (BB-1082).
+    assert argv[1:4] == ["-P", "-m", "hachi"]
     assert "gateway" in argv
 
 

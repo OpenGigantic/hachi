@@ -4,7 +4,7 @@ Hachi reads configuration from four layers, lowest to highest precedence:
 
 1. Built-in defaults
 2. `settings.toml` in your Hachi config folder, such as `~/.config/hachi/settings.toml`
-3. Environment variables and a project `.env` file
+3. Environment variables, the `.env` file of a [project that you trust](#project-env-files), and the `.env` file in your Hachi config folder
 4. CLI flags
 
 Run `hachi doctor` to see the resolved paths.
@@ -23,11 +23,42 @@ It overrides the built-in defaults.
 Environment variables and `.env` files override the file, and CLI flags override everything.
 
 Hachi doesn't read a `.hachi/settings.toml` in a project folder.
-Hachi does read a `.env` file in the folder where you start it, and that file can name another address for your provider.
-Set `HACHI_DISABLE_DOTENV_AUTOLOAD=1` to turn that off.
+It loads a `.env` file in the folder where you start it only if you trust that folder.
 
 `.gitignore` lists the file.
 Use `settings.example.toml` (repo root) as a template: copy and rename it, and never commit the real file.
+
+## Project `.env` files
+
+A `.env` file can name another address for your provider, or a proxy.
+Your chats and your API key then go to that server.
+So Hachi doesn't load the `.env` file of a folder until you trust the folder, and says so in one line when you start it there.
+
+```bash
+cd ~/projects/website
+hachi trust add              # shows the names of the variables in .env, and asks
+hachi trust list             # the folders that you trust
+hachi trust remove           # stops trusting the current folder, or the one that you name
+```
+
+`hachi trust add` never shows a value.
+It marks the variables that can let your chats and keys go somewhere else, such as an address or a proxy, but one without a mark can matter too.
+With an API key of somebody else, for example, your chats go through that person's account.
+If you didn't write the file, read it before you trust it.
+
+- Trust is for one folder, not for the folders above or inside it.
+- Trust ends when the file changes in any way.
+  Run `hachi trust add` again after you edit it, or after an update of the project changed it.
+- Hachi keeps the list in `trusted-folders.json` in its config folder, with a hash of each file.
+- A project's file can't set `HOME`, `XDG_CONFIG_HOME`, or another variable that says where Hachi's own folders are, and it can't set `HACHI_DISABLE_DOTENV_AUTOLOAD`.
+  Hachi ignores such a line, also in a trusted folder.
+- When a variable is set in more than one place, the environment of the process wins, then the trusted project's file, then the `.env` file in your Hachi config folder.
+  Hachi always loads the last one.
+
+In a script, `hachi trust add --yes` doesn't ask.
+For a container, a CI job, or a service, set the variables in its environment instead.
+
+Set `HACHI_DISABLE_DOTENV_AUTOLOAD=1` to load neither file at the start.
 
 ## Automatic setup
 
@@ -486,12 +517,27 @@ Chats that are open keep a server that you removed in the terminal until you res
 | `url` | str | Address of an `http` or `sse` server |
 | `headers` | dict[str,str] | HTTP headers for each request to that address |
 | `env` | dict[str,str] | Extra environment variables |
+| `cwd` | str | Full path of the folder that a `stdio` server starts in (default: a folder that Hachi keeps for this server) |
 | `request_timeout_seconds` | float | How long Hachi waits for each answer (default: 30) |
 | `boot_timeout_seconds` | float | How long the server gets to start (default: 60) |
 | `enabled` | bool | Set to `false` to disable without removing the entry |
 
 A session starts its servers side by side and waits until each has started or failed.
 When a server takes longer than 8 seconds, `hachi run` names it on stderr.
+A server doesn't start in the folder where you started Hachi, because a project that you downloaded can contain a program with the server's name.
+Write full paths in `command` and `args`, or set `cwd`.
+If a server can't start because of that, `hachi run` and `hachi serve` name the argument.
+
+`hachi mcp add` writes a skill file, `mcp-<name>.og`, into Hachi's skills folder.
+There, `cwd` is a line under `::config`, without quotes, also if the path has spaces:
+
+```text
+::config
+command: npx
+args: -y my-server ./data
+cwd: /Users/me/my project
+```
+
 When a server announces that its tools changed, Hachi asks for the new list after the current tool call or at the start of the next turn.
 
 ## Quick-start example
@@ -516,7 +562,7 @@ See `settings.example.toml` in the repository root for a fully-commented templat
 ## Setting secrets on Windows
 
 On Windows, `.env` files are not auto-loaded by the OS or PowerShell.
-Hachi's CLI does parse a project-level `.env` in the current working directory (via `_load_dotenv_into_environ` in `cli/main.py`), but that only applies when you run `hachi` from inside the project folder.
+Hachi's CLI does parse a project-level `.env` in the current working directory, but only when you run `hachi` from inside the project folder and [trust that folder](#project-env-files).
 For reliable credential access, especially when running the gateway as a service, use one of the methods below.
 
 ### Option 1: Session-only (current PowerShell window)
@@ -572,10 +618,14 @@ ANTHROPIC_API_KEY=sk-ant-...
 HACHI_GATEWAY_API_TOKEN=your-token-here
 ```
 
+Then run `hachi trust add` in that directory, and again after each change of the file.
+Hachi doesn't load the file of a folder that you haven't trusted (see [Project `.env` files](#project-env-files)).
+
 Hachi merges this into `os.environ` on startup (existing env vars are not overwritten, so Option 1/2/3 take precedence).
 This is the closest Windows equivalent of the `export VAR=...` pattern used in Unix shell profiles.
 
-> Note: if you run the gateway as a Windows Task Scheduler service (`hachi daemon install`), neither the current session nor `.env` will apply.
+> Note: if you run the gateway as a Windows Task Scheduler service (`hachi daemon install`), neither the current session nor the `.env` of a project will apply.
+> The one in Hachi's config folder does.
 > Use Option 2 (persistent user env var) or the keyring vault so the service process inherits the credentials.
 
 ## Provider & model

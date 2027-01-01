@@ -139,7 +139,8 @@ To change the environment of the running process, such as to make a key the user
 `scripts/check_standard.py` fails when a change adds a use of `os.environ` or `os.getenv` outside `config/_loader.py`.
 Two kinds of use are allowed, with `# standard: ignore[env]` and a reason on the line:
 
-- the CLI entry point, which loads `.env` and checks `HACHI_DISABLE_DOTENV_AUTOLOAD` (BB-2)
+- the CLI entry point, which loads `.env` and checks `HACHI_DISABLE_DOTENV_AUTOLOAD` (BB-2).
+  Code that wants a value from a project's `.env` calls `check_project_env` from `hachi.core.config`, which returns nothing for a folder that the user doesn't trust (BB-1075).
 - code that builds the environment for a child process, such as the sandbox or an MCP server
 
 - A new setting is a field on a settings model, with a default and an entry in `docs/guides/configuration.md`.

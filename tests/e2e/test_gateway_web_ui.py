@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import socket
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from hachi.cli.frontend_build import find_frontend_dist
+from hachi.cli import frontend_build
 
 _TOKEN = "token-of-the-test"
 _START_SECONDS = 60
@@ -29,17 +30,20 @@ def _ready_home(isolated_hachi_home: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 @pytest.fixture
 def web_ui_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    """Build a small web UI in the working directory, and return the page to expect at `/`.
+    """Run a copy of Hachi that has a small web UI, as an installed one does, and return its page.
 
-    In a checkout with a web UI build of its own, Hachi finds that one first.
+    The page can't be in the start folder, because Hachi doesn't serve a page from there (BB-1083).
     """
-    dist = tmp_path / "frontend" / "dist"
-    dist.mkdir(parents=True)
-    (dist / "index.html").write_text("<!doctype html><title>Hachi</title>", encoding="utf-8")
+    source = Path(frontend_build.__file__).parents[1]
+    package = tmp_path / "installed" / "hachi"
+    shutil.copytree(source, package, ignore=shutil.ignore_patterns("__pycache__", "dist"))
+    page = "<!doctype html><title>Hachi</title>"
+    dist = package / "webui" / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text(page, encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(package.parent))
     monkeypatch.chdir(tmp_path)
-    found = find_frontend_dist()
-    assert found is not None
-    return (found / "index.html").read_text(encoding="utf-8")
+    return page
 
 
 def _free_port() -> int:

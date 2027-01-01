@@ -11,6 +11,8 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
+from hachi.core.config import outside_start_folder
+
 PACKAGE_NAME = "hachi-og"
 
 console = Console()
@@ -34,7 +36,7 @@ class UpgradePlan:
 
 def find_launcher() -> Path:
     """Return the path to the running Hachi launcher."""
-    found = shutil.which("hachi")
+    found = outside_start_folder(shutil.which("hachi"))
     if found:
         return Path(found).resolve()
     return Path(sys.argv[0]).resolve()
@@ -68,8 +70,9 @@ def detect_upgrade(
         return UpgradePlan(command=("uv", "tool", "upgrade", PACKAGE_NAME))
     if has_pipx:
         return UpgradePlan(command=("pipx", "upgrade", PACKAGE_NAME))
+    # With -P, Python doesn't take a pip from the folder that Hachi was started in (BB-1082).
     return UpgradePlan(
-        command=(sys.executable, "-m", "pip", "install", "--upgrade", PACKAGE_NAME)
+        command=(sys.executable, "-P", "-m", "pip", "install", "--upgrade", PACKAGE_NAME)
     )
 
 
@@ -90,8 +93,8 @@ def upgrade() -> None:
     """Upgrade Hachi to the latest published version."""
     launcher = find_launcher()
     target = resolve_launcher_target(launcher)
-    has_uv = shutil.which("uv") is not None
-    has_pipx = shutil.which("pipx") is not None
+    has_uv = outside_start_folder(shutil.which("uv")) is not None
+    has_pipx = outside_start_folder(shutil.which("pipx")) is not None
     plan = detect_upgrade(launcher, has_uv=has_uv, has_pipx=has_pipx, launcher_target=target)
     console.print(f"Upgrading Hachi with: {plan.display}")
     code = run_upgrade(plan)

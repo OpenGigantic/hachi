@@ -8,6 +8,7 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import Any, Self
 
+from hachi.cli.activity_log import NO_REASON, TURNED_OFF
 from hachi.core.events import (
     MCP_SERVER_FAILED,
     MCP_SERVER_READY,
@@ -97,14 +98,20 @@ class WaitingNotice:
         self._changed.notify()
 
     def _server_ended(self, event_type: str, data: dict[str, Any]) -> None:
-        """Stop waiting for a server, and say so if it was announced and then failed."""
+        """Stop waiting for a server, and say so if it failed and that isn't obvious.
+
+        That is the case after a wait that was announced, and if Hachi knows the cause.
+        """
         name = data["server"]
         if name in self._starting:
             self._starting.remove(name)
             if not self._starting:
                 self._waiting_since = None
-        if event_type == MCP_SERVER_FAILED and name in self._announced:
-            self._say(f"Hachi goes on without the MCP server '{name}': {data['reason']}.")
+        if event_type == MCP_SERVER_FAILED and (
+            name in self._announced or data["reason"] not in (NO_REASON, *TURNED_OFF)
+        ):
+            reason = str(data["reason"]).rstrip(".")
+            self._say(f"Hachi goes on without the MCP server '{name}': {reason}.")
 
     def _watch(self) -> None:
         with self._changed:

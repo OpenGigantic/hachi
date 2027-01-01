@@ -11,6 +11,8 @@ Commands:
 
 import os
 import sys
+from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 
 import typer
@@ -39,10 +41,11 @@ from hachi.cli.commands.run import register as register_run_commands
 from hachi.cli.commands.schedule import schedule_app
 from hachi.cli.commands.session import session_app
 from hachi.cli.commands.skill import skill_app
+from hachi.cli.commands.trust import print_untrusted_env_notice, trust_app
 from hachi.cli.commands.upgrade import register as register_upgrade_command
 from hachi.cli.damaged_databases import naming_damaged_databases
 from hachi.cli.launch import _launch_assistant
-from hachi.core.config import read_env
+from hachi.core.config import EnvTrust, check_project_env, parse_env_text, read_env
 
 app = typer.Typer(
     help="Hachi - The Autonomous Agent Engine powered by ObjectGraph",
@@ -61,8 +64,9 @@ app.add_typer(ogpack_app, name="pack")
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(eval_app, name="eval")
 
-# Registered here, so the keys and og groups keep their place in --help.
+# Registered here, so the keys, trust, and og groups keep their place in --help.
 app.add_typer(keys_app, name="keys")
+app.add_typer(trust_app, name="trust")
 app.add_typer(og_app, name="og")
 
 # On Windows the default console encoding is often cp1252, which cannot represent
@@ -84,7 +88,8 @@ def _load_dotenv_into_environ(dotenv_path: Path) -> None:
 
     This makes SMTP, Telegram, and Slack credentials set in .env visible to
     every tool that reads os.environ directly, in addition to the provider API-key
-    path in core/llm/_client.py, which has its own .env fallback.
+    path in core/llm/_client.py, which has its own .env fallback. The file of a project
+    goes through ``_load_project_env`` instead, because only a trusted one counts.
 
     Set ``HACHI_DISABLE_DOTENV_AUTOLOAD=1`` to skip the merge entirely. The pytest
     harness sets this in ``tests/conftest.py`` so the suite never pulls the
@@ -96,25 +101,37 @@ def _load_dotenv_into_environ(dotenv_path: Path) -> None:
         return
     if not dotenv_path.exists():
         return
-    try:
-        for line in dotenv_path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            key, value = stripped.split("=", 1)
-            key = key.strip()
-            value = value.strip().strip('"').strip("'")
-            if key and key not in os.environ:  # standard: ignore[env] .env load (BB-2)
-                os.environ[key] = value  # standard: ignore[env] .env load (BB-2)
-    except Exception:
-        pass  # .env parse errors must never abort the CLI
+    with suppress(Exception):  # .env parse errors must never abort the CLI
+        _add_to_environ(parse_env_text(dotenv_path.read_text(encoding="utf-8")))
 
 
-_load_dotenv_into_environ(Path.cwd() / ".env")
+def _add_to_environ(values: Mapping[str, str]) -> None:
+    for key, value in values.items():
+        if key not in os.environ:  # standard: ignore[env] .env load (BB-2)
+            os.environ[key] = value  # standard: ignore[env] .env load (BB-2)
+
+
+def _load_project_env() -> EnvTrust:
+    """Merge the .env of the start folder into os.environ, if the user trusts it (BB-1075).
+
+    Returns:
+        Whether Hachi may use the file. ``MISSING`` if there is none, or if
+        ``HACHI_DISABLE_DOTENV_AUTOLOAD=1`` turned the load off.
+    """
+    if read_env("HACHI_DISABLE_DOTENV_AUTOLOAD", "").strip() == "1":
+        return EnvTrust.MISSING
+    project = check_project_env()
+    with suppress(ValueError):  # A name that the system doesn't accept must not abort the CLI.
+        _add_to_environ(project.values)
+    return project.trust
+
+
+_project_env_trust = _load_project_env()
 # Also merge the user config-dir .env. That is where `hachi setup` persists API keys and
 # OAuth client ids. Without this, a credential configured via the wizard was written to disk
 # but never loaded on the next run (the loader only read cwd/.env), so Google and other
-# integrations reported "not configured" despite being set. cwd/.env above wins on conflicts.
+# integrations reported "not configured" despite being set. A trusted cwd/.env above wins on
+# conflicts.
 try:
     from hachi.core.config import get_hachi_paths as _get_hachi_paths
 
@@ -176,6 +193,8 @@ def _main(
     (run, setup, doctor, skill, ...) for everything else; `hachi -h` lists them.
     """
     ctx.with_resource(naming_damaged_databases())  # Also covers the subcommand.
+    if ctx.invoked_subcommand != "trust":  # That one says it at length.
+        print_untrusted_env_notice(_project_env_trust)
     if ctx.invoked_subcommand is not None:
         return
     _launch_assistant(repl=repl, resume=resume, continue_latest=continue_latest)

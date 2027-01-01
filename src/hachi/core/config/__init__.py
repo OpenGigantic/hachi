@@ -11,7 +11,9 @@ resolves Hachi's folders, ``_timezones`` resolves the user's timezone, ``_permis
 saves the permission tier and tells which one is in force, ``_onboarding`` runs
 first-run setup, ``_automatic_provider`` finds a provider that it may choose by itself,
 ``_first_start`` keeps it off a provider the user chose, ``_installation`` tells how Hachi
-was installed, and ``_suggestion_chips`` picks the starter prompts.
+was installed, ``_project_env`` reads the ``.env`` file of a project that the user trusts,
+``_traffic_variables`` tells which variables can name another server, and
+``_suggestion_chips`` picks the starter prompts.
 """
 
 from typing import TYPE_CHECKING
@@ -59,12 +61,30 @@ if TYPE_CHECKING:
         provider_requires_api_key,
         resolve_provider_model,
     )
-    from hachi.core.config._paths import HachiPaths, ensure_directories, get_hachi_paths
+    from hachi.core.config._paths import (
+        HachiPaths,
+        ensure_directories,
+        get_hachi_paths,
+        outside_start_folder,
+    )
     from hachi.core.config._permission_tier import (
         PermissionsInForce,
         permissions_in_force,
         save_permission_tier,
         write_missing_permissions,
+    )
+    from hachi.core.config._project_env import (
+        EnvPreview,
+        EnvTrust,
+        ProjectEnv,
+        ProjectEnvError,
+        check_project_env,
+        is_ignored_in_projects,
+        list_trusted_folders,
+        parse_env_text,
+        preview_project_env,
+        stop_trusting_folder,
+        trust_project_env,
     )
     from hachi.core.config._provider_answers import (
         HIDDEN_VALUE,
@@ -112,6 +132,7 @@ if TYPE_CHECKING:
     )
     from hachi.core.config._suggestion_chips import chips_for_context, render_chips_text
     from hachi.core.config._timezones import DEFAULT_TIMEZONE, resolve_timezone_name, resolve_tzinfo
+    from hachi.core.config._traffic_variables import can_redirect_traffic
     from hachi.core.config._validate import check_max_active_tokens_env, validate_config
 
 _EXPORTS = {
@@ -141,6 +162,17 @@ _EXPORTS = {
     "permissions_in_force": "_permission_tier",
     "save_permission_tier": "_permission_tier",
     "write_missing_permissions": "_permission_tier",
+    "EnvPreview": "_project_env",
+    "EnvTrust": "_project_env",
+    "ProjectEnv": "_project_env",
+    "ProjectEnvError": "_project_env",
+    "check_project_env": "_project_env",
+    "is_ignored_in_projects": "_project_env",
+    "list_trusted_folders": "_project_env",
+    "parse_env_text": "_project_env",
+    "preview_project_env": "_project_env",
+    "stop_trusting_folder": "_project_env",
+    "trust_project_env": "_project_env",
     "HIDDEN_VALUE": "_provider_answers",
     "apply_connection_answers": "_provider_answers",
     "fill_hidden_headers": "_provider_answers",
@@ -169,6 +201,7 @@ _EXPORTS = {
     "HachiPaths": "_paths",
     "ensure_directories": "_paths",
     "get_hachi_paths": "_paths",
+    "outside_start_folder": "_paths",
     "edit_saved_settings": "_saved_settings",
     "edit_settings_document": "_saved_settings",
     "lock_settings": "_saved_settings",
@@ -195,6 +228,7 @@ _EXPORTS = {
     "DEFAULT_TIMEZONE": "_timezones",
     "resolve_timezone_name": "_timezones",
     "resolve_tzinfo": "_timezones",
+    "can_redirect_traffic": "_traffic_variables",
     "check_max_active_tokens_env": "_validate",
     "validate_config": "_validate",
 }
@@ -206,6 +240,8 @@ __all__ = [
     "HIDDEN_VALUE",
     "ONLY_THE_USER_INSTALLS",
     "PROVIDER_KEY_URLS",
+    "EnvPreview",
+    "EnvTrust",
     "EvalReportSettings",
     "EventsSettings",
     "HachiPaths",
@@ -217,6 +253,8 @@ __all__ = [
     "OnboardingService",
     "PermissionTier",
     "PermissionsInForce",
+    "ProjectEnv",
+    "ProjectEnvError",
     "ProviderKind",
     "ProviderProbeResult",
     "ProviderSettings",
@@ -229,7 +267,9 @@ __all__ = [
     "SetupTier",
     "VoiceSettings",
     "apply_connection_answers",
+    "can_redirect_traffic",
     "check_max_active_tokens_env",
+    "check_project_env",
     "check_settings_text",
     "chips_for_context",
     "default_api_key_env_for",
@@ -247,9 +287,11 @@ __all__ = [
     "get_hachi_paths",
     "how_to_add",
     "install_command",
+    "is_ignored_in_projects",
     "is_own_server",
     "is_same_address",
     "key_variable_for",
+    "list_trusted_folders",
     "load_effective_config",
     "load_saved_settings",
     "load_usable_config",
@@ -257,10 +299,13 @@ __all__ = [
     "lock_settings",
     "looks_like_env_var_name",
     "other_anthropic_address",
+    "outside_start_folder",
     "parse_cost_cap",
+    "parse_env_text",
     "permissions_in_force",
     "persist_provider_api_key",
     "persist_provider_api_key_with_fallback",
+    "preview_project_env",
     "probe_provider_connection",
     "provider_requires_api_key",
     "read_env",
@@ -275,7 +320,9 @@ __all__ = [
     "sendable_key_variable",
     "set_env",
     "set_env_default",
+    "stop_trusting_folder",
     "takes_anthropic_key",
+    "trust_project_env",
     "unset_env",
     "use_provider_in_force",
     "validate_config",

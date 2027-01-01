@@ -203,45 +203,55 @@ def _refresh_token(connector: ConnectorDef, token_data: dict[str, Any]) -> dict[
     return merged
 
 
-def _revoke_token(connector: ConnectorDef, token_data: dict[str, Any]) -> None:
-    """Attempt to revoke the access token at the provider.  Best-effort: errors are logged."""
-    if not connector.revoke_url:
-        return
+def _pick_token_to_revoke(connector: ConnectorDef, token_data: dict[str, Any]) -> str:
+    """Return the token that ends the access when it's revoked, or "" if there is none.
 
-    access_token = token_data.get("access_token", "")
-    if not access_token:
-        return
+    Google refuses an access token that has expired, which is most of the time.
+    Its refresh token doesn't expire that way, and revoking it ends the whole access.
+    """
+    refresh_token = token_data.get("refresh_token") if connector.id == "google" else None
+    return str(refresh_token or token_data.get("access_token") or "")
 
+
+def _revoke_token(connector: ConnectorDef, token: str) -> int | None:
+    """Ask the provider to revoke *token*, and return the HTTP status of its answer.
+
+    The token goes into the request body, because ``httpx`` logs the address of a request.
+
+    Returns:
+        The status, or None if no answer came. Slack also refuses with status 200.
+    """
+    response: httpx.Response | None = None
     try:
         if connector.id == "google":
-            httpx.post(connector.revoke_url, params={"token": access_token})
+            response = httpx.post(connector.revoke_url, data={"token": token})
         elif connector.id == "slack":
-            httpx.post(
+            response = httpx.post(
                 connector.revoke_url,
-                data={"token": access_token},
-                headers={"Authorization": f"Bearer {access_token}"},
+                data={"token": token},
+                headers={"Authorization": f"Bearer {token}"},
             )
         elif connector.id == "discord":
             client_id = connector.client_id() or ""
             client_secret = connector.client_secret() or ""
-            httpx.post(
+            response = httpx.post(
                 connector.revoke_url,
-                data={"token": access_token},
+                data={"token": token},
                 auth=(client_id, client_secret),
             )
         elif connector.id == "gitlab":
             client_id = connector.client_id() or ""
             client_secret = connector.client_secret() or ""
-            httpx.post(
+            response = httpx.post(
                 connector.revoke_url,
                 data={
                     "client_id": client_id,
                     "client_secret": client_secret,
-                    "token": access_token,
+                    "token": token,
                 },
             )
-    except Exception:  # noqa: BLE001 - revocation is best-effort
-        # Revocation is best-effort: log but do not propagate.
-        _log.debug(
-            "Token revocation failed for connector=%s (best-effort)", connector.id, exc_info=True
-        )
+    except Exception as exc:  # noqa: BLE001 - the token is deleted here whatever happens there
+        # Only the type, because the message can hold a header with the token.
+        reason = type(exc).__name__
+        _log.debug("No answer to the revocation for connector=%s: %s", connector.id, reason)
+    return None if response is None else response.status_code

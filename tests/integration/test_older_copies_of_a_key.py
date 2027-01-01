@@ -18,6 +18,8 @@ from hachi.core.config import (
     forget_provider_api_key,
     get_hachi_paths,
     persist_provider_api_key_with_fallback,
+    preview_project_env,
+    trust_project_env,
 )
 from hachi.core.security import create_default_secret_store
 from tests.integration.gateway_restarts import run_gateway, run_world
@@ -358,10 +360,11 @@ def test_a_variable_of_the_shell_is_still_named(monkeypatch: pytest.MonkeyPatch)
 def test_a_line_in_the_env_file_of_the_folder_is_named_as_that(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, is_saved: bool
 ) -> None:
-    """BB-803: Hachi also loads the .env file of the folder that it starts in."""
+    """BB-803: Hachi also loads the .env file of a trusted folder that it starts in."""
     project = tmp_path / "project"
     project.mkdir()
     (project / ".env").write_text(f"{NAME}=sk-made-up-project\n", encoding="utf-8")
+    trust_project_env(preview_project_env(project))
     monkeypatch.chdir(project)
     monkeypatch.setenv(NAME, "sk-made-up-project")
     if is_saved:

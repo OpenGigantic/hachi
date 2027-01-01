@@ -42,7 +42,9 @@ def _google_hub_scopes() -> list[str]:
 def google_auth(
     as_json: bool = typer.Option(False, "--json", help="Emit result as JSON."),
     revoke: bool = typer.Option(
-        False, "--revoke", help="Clear stored Google credentials and exit."
+        False,
+        "--revoke",
+        help="End Hachi's access at Google, delete the saved sign-in, and exit.",
     ),
 ) -> None:
     """Authenticate with Google Workspace (Gmail, Calendar, Drive, …).
@@ -52,7 +54,14 @@ def google_auth(
 
     Requires GOOGLE_CLIENT_ID (and optionally GOOGLE_CLIENT_SECRET) to be set
     in your environment.  Run ``hachi doctor`` to check the current status.
+    ``--revoke`` needs neither, and ends with status 1 if Google doesn't confirm.
     """
+    if revoke:
+        from hachi.cli.commands._google_access import revoke_google_access
+
+        revoke_google_access(console, create_default_secret_store(), as_json=as_json)
+        return
+
     client_id = read_env("GOOGLE_CLIENT_ID", "")
     if not client_id:
         msg = (
@@ -69,14 +78,6 @@ def google_auth(
     from hachi.integrations.oauth import OAuthManager
 
     oauth = OAuthManager(secret_store=create_default_secret_store())
-
-    if revoke:
-        oauth.save_token("google", {})
-        if as_json:
-            print(json.dumps({"ok": True, "revoked": True}))
-            return
-        console.print("[green]Google credentials cleared.[/green]")
-        return
 
     all_scopes = _google_hub_scopes()
     if not as_json:

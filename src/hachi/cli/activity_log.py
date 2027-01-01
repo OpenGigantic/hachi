@@ -34,9 +34,18 @@ _REPEAT_SECONDS = 60.0
 _STOPPED_REPLIES = ("[CANCELLED]", "[BUDGET LIMIT REACHED]")
 
 # Why a server didn't start when the user chose that.
-_TURNED_OFF = ("disabled by operator", "filesystem MCP disabled by permissions")
+TURNED_OFF = ("disabled by operator", "filesystem MCP disabled by permissions")
+# The reason of a server that failed without a known cause.
+NO_REASON = "startup failed"
 
 _Describe = Callable[[dict[str, Any]], str]
+
+
+def _describe_failed_server(payload: Mapping[str, Any]) -> str:
+    reason = payload.get("reason", NO_REASON)
+    return f"Could not connect to {payload.get('server')}" + (
+        "" if reason == NO_REASON else f": {reason}"
+    )
 
 
 def _describe_retry(payload: Mapping[str, Any]) -> str:
@@ -64,7 +73,7 @@ _LINES: dict[str, tuple[str, str, _Describe]] = {
     ),
     LLM_RETRY: ("!", "yellow", _describe_retry),
     MCP_SERVER_READY: ("✓", "green", lambda p: f"Connected to {p.get('server')}"),
-    MCP_SERVER_FAILED: ("!", "yellow", lambda p: f"Could not connect to {p.get('server')}"),
+    MCP_SERVER_FAILED: ("!", "yellow", _describe_failed_server),
 }
 
 
@@ -102,7 +111,7 @@ class ActivityLog(logging.Handler):
 
     def on_event(self, name: str, payload: dict[str, Any]) -> None:
         """Print the line for a runtime event, unless it is minor or repeats the last tool."""
-        if name == MCP_SERVER_FAILED and payload.get("reason") in _TURNED_OFF:
+        if name == MCP_SERVER_FAILED and payload.get("reason") in TURNED_OFF:
             return
         if name == SESSION_CHAT_STARTED:
             with self._state_lock:

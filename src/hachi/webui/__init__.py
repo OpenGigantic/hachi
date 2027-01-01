@@ -21,12 +21,7 @@ _FRONTEND_DIRECTORY = "frontend"
 _INDEX_HTML = "index.html"
 
 
-def resolve_frontend_dist(
-    package_root: Traversable,
-    *,
-    checkout_root: Path,
-    working_directory: Path,
-) -> Path | None:
+def resolve_frontend_dist(package_root: Traversable, *, checkout_root: Path) -> Path | None:
     """Return the directory that holds the built web UI, or None when there is none.
 
     The build bundled in the installed package wins, because a wheel on a machine
@@ -34,10 +29,12 @@ def resolve_frontend_dist(
     ``frontend/dist`` after ``npm run build --prefix frontend``, which keeps the
     development flow unchanged.
 
+    The start folder isn't searched, because its page would get the token of the
+    gateway, and the folder can be a downloaded project (BB-1083).
+
     Args:
         package_root: The root directory of the installed ``hachi.webui`` package.
         checkout_root: The root of the source checkout, if the command runs in one.
-        working_directory: The directory ``hachi serve`` was started from.
 
     Returns:
         A directory whose ``index.html`` is a file, or None when no build is present.
@@ -49,8 +46,5 @@ def resolve_frontend_dist(
         # A wheel installs unpacked, so the package resource is a real directory
         # that the static file mount can serve.
         return Path(str(bundled))
-    for root in (checkout_root, working_directory):
-        build = root / _FRONTEND_DIRECTORY / _DIST_DIRECTORY
-        if build.joinpath(_INDEX_HTML).is_file():
-            return build
-    return None
+    build = checkout_root / _FRONTEND_DIRECTORY / _DIST_DIRECTORY
+    return build if build.joinpath(_INDEX_HTML).is_file() else None

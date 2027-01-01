@@ -10,6 +10,9 @@ from rich.panel import Panel
 
 console = Console()
 
+# The metrics are only in a source checkout. The start folder can be anybody's (BB-1082).
+_CHECKOUT = Path(__file__).resolve().parents[5]
+
 
 def skill_benchmark(
     dir_path: str | None = typer.Option(
@@ -91,7 +94,7 @@ def skill_benchmark(
 
         import sys as _sys3
 
-        _project_root = str(Path.cwd())
+        _project_root = str(_CHECKOUT)
         if _project_root not in _sys3.path:
             _sys3.path.insert(0, _project_root)
         try:
@@ -166,7 +169,7 @@ def skill_benchmark(
         except ImportError:
             import sys as _sys
 
-            _project_root = str(Path.cwd())
+            _project_root = str(_CHECKOUT)
             if _project_root not in _sys.path:
                 _sys.path.insert(0, _project_root)
             try:
@@ -226,7 +229,7 @@ def skill_benchmark(
         except ImportError:
             import sys as _sys2
 
-            _project_root2 = str(Path.cwd())
+            _project_root2 = str(_CHECKOUT)
             if _project_root2 not in _sys2.path:
                 _sys2.path.insert(0, _project_root2)
             try:

@@ -27,7 +27,6 @@ import json
 import logging
 import os
 import shlex
-import subprocess
 import threading
 import weakref
 from abc import ABC, abstractmethod
@@ -39,6 +38,11 @@ from hachi.core.config import read_env
 from hachi.core.errors import MCPError
 from hachi.core.mcp import _remote_guard, _tool_guard
 from hachi.core.mcp._offered_tools import OfferedTools, note_tool_change, note_tool_change_in
+from hachi.core.mcp._server_process import (
+    UNKNOWN_FAILURE,
+    explain_failure,
+    start_server_process,
+)
 from hachi.core.mcp._tool_call import (
     SessionEndedError,
     ToolFailedError,
@@ -48,6 +52,8 @@ from hachi.core.mcp._tool_call import (
 from hachi.core.resilience import HealthRecorder, RetryPolicy, resilient_call
 
 if TYPE_CHECKING:
+    import subprocess
+
     from hachi.core.security import ActionApprover
 
 logger = logging.getLogger(__name__)
@@ -181,7 +187,7 @@ class MCPServerConfig:
     """Transport-aware config for a single MCP server.
 
     Supports three transport kinds:
-      - ``stdio``: subprocess spawn; requires ``command`` and optional ``args``/``env``.
+      - ``stdio``: subprocess spawn; requires ``command`` and optional ``args``/``env``/``cwd``.
       - ``sse``: HTTP Server-Sent Events; requires ``url`` and optional ``headers``/``env``.
       - ``http``: Streamable-HTTP POST; requires ``url`` and optional ``headers``/``env``.
 
@@ -196,6 +202,7 @@ class MCPServerConfig:
     command: str = ""
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
+    cwd: str = ""
 
     # sse / http fields
     url: str = ""
@@ -282,6 +289,7 @@ class MCPServerConfig:
             command=str(entry.get("command", "")),
             args=args,
             env=env,
+            cwd=str(entry.get("cwd", "")),
             url=str(entry.get("url", "")),
             headers=headers,
             boot_timeout_seconds=boot_timeout,
@@ -392,6 +400,7 @@ class StdioTransport(MCPTransport):
     ) -> None:
         self._name = name
         self._command = command
+        self.cwd = ""  # The folder to start in. Empty for the one of Hachi.
         self._args = list(args or [])
         self._env = dict(env or {})
         self._request_timeout_seconds = max(1.0, float(request_timeout_seconds))
@@ -513,24 +522,8 @@ class StdioTransport(MCPTransport):
     def _start_inner(self) -> bool:
         """Perform the actual MCP server boot (runs inside a timed daemon thread)."""
         try:
-            import shutil
-
-            merged_env = self._build_subprocess_env()
-
-            resolved_command = shutil.which(self._command, path=read_env("PATH", ""))
-            if not resolved_command:
-                resolved_command = self._command
-
-            full_command = [resolved_command] + self._args
-
-            self._process = subprocess.Popen(
-                full_command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=merged_env,
-                shell=False,
-                bufsize=0,
+            self._process = start_server_process(
+                self._name, self._command, self._args, self._build_subprocess_env(), self.cwd
             )
 
             # FIX 2: Drain stderr in a daemon thread to prevent pipe-buffer deadlock.
@@ -559,6 +552,8 @@ class StdioTransport(MCPTransport):
             self._reader_thread.start()
             return True
 
+        except MCPError:
+            raise
         except FileNotFoundError:
             return False
         except Exception:
@@ -1120,8 +1115,15 @@ class MCPServerConnection:
         self._health_recorder: HealthRecorder = HealthRecorder(name, self._retry_policy)
         # Serialize reconnect attempts so parallel tool calls don't all reconnect.
         self._reconnect_lock: threading.Lock = threading.Lock()
+        self._is_stopped = False
+        self._cwd = ""
 
         self._transport: MCPTransport = self._make_transport()
+
+    def choose_folder(self, cwd: str) -> None:
+        """Set the full path of the folder that a local server starts in, before it starts."""
+        self._cwd = cwd
+        self._transport = self._make_transport()
 
     def _make_transport(self) -> MCPTransport:
         """Instantiate the correct transport based on ``transport_kind``."""
@@ -1145,7 +1147,7 @@ class MCPServerConnection:
                 boot_timeout_seconds=boot_t,
             )
         # Default: stdio
-        return StdioTransport(
+        transport = StdioTransport(
             name=self.name,
             command=self.command,
             args=self.args,
@@ -1153,6 +1155,8 @@ class MCPServerConnection:
             request_timeout_seconds=self._request_timeout_seconds,
             boot_timeout_seconds=boot_t,
         )
+        transport.cwd = self._cwd
+        return transport
 
     @staticmethod
     def _normalize_tools_payload(raw_tools: Any) -> list[dict[str, Any]]:
@@ -1223,7 +1227,7 @@ class MCPServerConnection:
 
         success = result_holder[0] if result_holder else False
         if not success and self._last_error is None:
-            self._last_error = "server failed to start (check command/url and server logs)"
+            self._last_error = explain_failure(self.args, self._cwd)
         return success
 
     def _start_inner(self) -> bool:
@@ -1236,7 +1240,7 @@ class MCPServerConnection:
         Returns:
             True if the server started and the tool list was fetched successfully.
         """
-        if not self._transport.start():
+        if self._is_stopped or not self._transport.start():
             return False
 
         # Send the MCP initialize request
@@ -1250,14 +1254,16 @@ class MCPServerConnection:
         )
 
         if not init_response or "error" in init_response:
-            self.stop()
+            self._transport.close()
             return False
 
         # Send initialized notification (fire-and-forget)
         self._send_notification("notifications/initialized", {})
 
         self._load_tools()
-        return True
+        if self._is_stopped:  # Before its process had started, so stop() couldn't end it.
+            self._transport.close()
+        return not self._is_stopped
 
     def _load_tools(self) -> None:
         """Ask the server for its tools, and keep the known ones if it doesn't answer."""
@@ -1274,7 +1280,8 @@ class MCPServerConnection:
             in_session(self._load_tools, self._try_reconnect)
 
     def stop(self) -> None:
-        """Shut down the transport."""
+        """Shut down the transport for good. A call that comes later doesn't start it again."""
+        self._is_stopped = True
         self._transport.close()
 
     @property
@@ -1376,8 +1383,8 @@ class MCPServerConnection:
         ``is_alive`` after acquiring the lock.
         """
         with self._reconnect_lock:
-            if self._transport.is_alive:
-                return  # Another thread already reconnected.
+            if self._is_stopped or self._transport.is_alive:
+                return  # The server was removed, or another thread already reconnected.
             logger.info("[mcp] %s: transport dead; attempting reconnect", self.name)
             try:
                 self._transport.close()
@@ -1615,6 +1622,7 @@ class MCPManager:
             command=npx
             args=-y @anthropic/mcp-gmail
             env_KEY=VALUE       # optional env vars, prefixed with ``env_``
+            cwd=/full/path      # optional; defaults to a folder of Hachi's own
             transport=stdio     # optional; defaults to stdio
 
         Args:
@@ -1708,11 +1716,9 @@ class MCPManager:
                 transport="stdio",
                 **kwargs,
             )
+            server.choose_folder(str(node.config.get("cwd", "")))
 
-        if server.start():
-            self._servers[node.name] = server
-            return True
-        return False
+        return self._start(server)
 
     def setup_from_config(self, cfg: MCPServerConfig) -> bool:
         """Create and start an MCP server from an ``MCPServerConfig``.
@@ -1773,19 +1779,17 @@ class MCPManager:
                 url=cfg.url,
                 headers=cfg.headers,
             )
-            # Mark as loading so inventory shows "starting" during boot.
-            server._loading = True
-            # Optimistically register so get_inventory returns an entry immediately.
-            self._servers[cfg.name] = server
-            try:
-                ok = server.start()
-            finally:
-                server._loading = False
-            if not ok:
-                # Keep the failed entry in _servers so get_inventory can surface the
-                # error; the gateway can call shutdown() to remove it if desired.
-                pass
-            return ok
+            server.choose_folder(cfg.cwd)
+            return self._start(server)
+
+    def _start(self, server: MCPServerConnection) -> bool:
+        """Start a server that is listed from now on, also while it starts and if it fails."""
+        server._loading = True
+        self._servers[server.name] = server
+        try:
+            return server.start()
+        finally:
+            server._loading = False
 
     def register_tools(
         self, registry: ToolRegistry, *, approver: ActionApprover | None = None
@@ -1911,6 +1915,11 @@ class MCPManager:
         if not server:
             return 0
         return len(server.tools)
+
+    def explain_failure(self, name: str) -> str:
+        """Return why a server didn't start, or "startup failed" if Hachi doesn't know."""
+        reason = getattr(self._servers.get(name), "_last_error", None) or UNKNOWN_FAILURE
+        return "startup failed" if reason == UNKNOWN_FAILURE else reason
 
     def register_boot_failure(self, name: str, reason: str) -> None:
         """Record a server that failed before entering _servers (e.g. bad config, gate denial).

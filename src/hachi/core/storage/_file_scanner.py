@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from typing import IO, TYPE_CHECKING, Literal
 
+from hachi.core.config import outside_start_folder
 from hachi.core.errors import HachiError
 
 if TYPE_CHECKING:
@@ -82,7 +83,7 @@ class ClamAVCommandScanner:
     @classmethod
     def from_path(cls) -> ClamAVCommandScanner:
         """Locate ``clamscan`` on ``PATH`` or fail closed."""
-        binary = shutil.which("clamscan")
+        binary = outside_start_folder(shutil.which("clamscan"))
         if not binary:
             raise ScannerConfigurationError(
                 "Configured files.scan_hook 'clamav' requires 'clamscan' on PATH"

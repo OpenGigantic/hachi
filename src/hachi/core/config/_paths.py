@@ -34,6 +34,11 @@ class HachiPaths:
         return self.config_dir / "device-permissions.og"
 
     @property
+    def trusted_folders_file(self) -> Path:
+        """The projects whose ``.env`` file Hachi may use."""
+        return self.config_dir / "trusted-folders.json"
+
+    @property
     def onboarding_state_file(self) -> Path:
         return self.state_dir / "onboarding_state.json"
 
@@ -61,6 +66,11 @@ class HachiPaths:
     @property
     def schedules_file(self) -> Path:
         return self.state_dir / "schedules.json"
+
+    @property
+    def tool_servers_dir(self) -> Path:
+        """Where local tool servers start, unless their settings name another folder."""
+        return self.state_dir / "tool-servers"
 
     @property
     def checkpoints_dir(self) -> Path:
@@ -191,3 +201,15 @@ def ensure_directories(paths: HachiPaths) -> None:
         paths.skills_dir,
     ):
         directory.mkdir(parents=True, exist_ok=True)
+
+
+def outside_start_folder(program: str | None) -> str | None:
+    """Return the path of a program that ``shutil.which`` found, unless the start folder has it.
+
+    An empty or relative entry of PATH means the folder that Hachi was started in, and Windows
+    looks there first. That folder can be a project that somebody else wrote (BB-1082).
+
+    Args:
+        program: What ``shutil.which`` returned. Only a full path is outside for certain.
+    """
+    return program if program is not None and Path(program).is_absolute() else None

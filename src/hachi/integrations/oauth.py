@@ -21,7 +21,7 @@ from typing import Any, Protocol, cast
 
 import httpx
 
-from hachi.core.config import read_env
+from hachi.core.config import check_project_env, read_env
 from hachi.core.security import SecretStore, create_default_secret_store
 
 logger = logging.getLogger(__name__)
@@ -47,28 +47,23 @@ def _read_dotenv_value(path: Path, key: str) -> str | None:
 def _resolve_env(name: str) -> str | None:
     """Resolve a credential env var **lazily, at call time**.
 
-    Order: the process environment first, then a project ``.env`` (the current working
-    directory, then the Hachi config dir). Resolving lazily, rather than capturing at
-    import time, is what makes a value configured in ``.env`` take effect. A module-level
-    ``os.environ.get(...)`` would run exactly once when this module is first imported, so
-    a ``.env`` merged into the environment *afterward* (or one living in the config dir,
-    or a different import order) would never be seen, and every Google tool would fail
-    with "Missing GOOGLE_CLIENT_ID" despite being correctly configured.
+    Order: the process environment first, then the ``.env`` of the current folder if the user
+    trusts it (BB-1075), then the one in the Hachi config dir. Resolving lazily, rather than
+    capturing at import time, is what makes a value configured in ``.env`` take effect. A
+    module-level ``os.environ.get(...)`` would run exactly once when this module is first
+    imported, so a ``.env`` merged into the environment *afterward* (or one living in the
+    config dir, or a different import order) would never be seen, and every Google tool would
+    fail with "Missing GOOGLE_CLIENT_ID" despite being correctly configured.
     """
-    val: str | None = read_env(name)
+    val: str | None = read_env(name) or check_project_env().values.get(name)
     if val:
         return val
-    candidates = [Path.cwd() / ".env"]
     try:
         from hachi.core.config import get_hachi_paths
 
-        candidates.append(get_hachi_paths().config_dir / ".env")
+        return _read_dotenv_value(get_hachi_paths().config_dir / ".env", name)
     except Exception:  # noqa: BLE001 - the config-dir .env is an optional fallback
         logger.debug("No Hachi config dir to read %s from", name, exc_info=True)
-    for path in candidates:
-        val = _read_dotenv_value(path, name)
-        if val:
-            return val
     return None
 
 
@@ -219,18 +214,25 @@ class OAuthManager:
         authenticated through the web UI is immediately visible to the agent
         without requiring a separate ``hachi google-auth`` run.
         """
-        raw = self._store.get(self._key(provider))
-        if not raw:
-            # BB-10: web UI stores tokens under "oauth2.<provider>"; fall back
-            # so web-authenticated sessions are visible to the agent.
-            raw = self._store.get(f"oauth2.{provider}")
+        # BB-10: web UI stores tokens under "oauth2.<provider>"; fall back
+        # so web-authenticated sessions are visible to the agent.
+        return self.get_own_token(provider) or self._load(provider, f"oauth2.{provider}")
+
+    def get_own_token(self, provider: str) -> dict[str, Any] | None:
+        """Load the agent's own token, without a look at the one from the web UI."""
+        return self._load(provider, self._key(provider))
+
+    def _load(self, provider: str, key: str) -> dict[str, Any] | None:
+        """Read the token under *key*. An empty entry, as older versions left it, is none."""
+        raw = self._store.get(key)
         if raw:
             try:
-                loaded: dict[str, Any] = json.loads(raw)
-                return loaded
+                loaded = json.loads(raw)
             except (ValueError, RecursionError):
                 logger.warning("Stored %s token is not valid JSON", provider)
                 return None
+            if isinstance(loaded, dict) and loaded:
+                return loaded
         return None
 
     def save_token(self, provider: str, token_data: dict[str, Any]) -> None:
@@ -246,6 +248,10 @@ class OAuthManager:
                 },
             },
         )
+
+    def delete_token(self, provider: str) -> None:
+        """Delete the agent's own token from secure storage."""
+        self._store.delete(self._key(provider))
 
     def get_google_credentials(self, scopes: list[str]) -> str:
         """Gets a valid Google access token.

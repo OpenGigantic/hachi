@@ -31,7 +31,7 @@ def test_detect_pip_fallback_when_no_tool_manager_is_available() -> None:
     launcher = Path("/usr/local/bin/hachi")
     plan = detect_upgrade(launcher, has_uv=False, has_pipx=False)
     assert plan == UpgradePlan(
-        command=(sys.executable, "-m", "pip", "install", "--upgrade", "hachi-og")
+        command=(sys.executable, "-P", "-m", "pip", "install", "--upgrade", "hachi-og")
     )
 
 

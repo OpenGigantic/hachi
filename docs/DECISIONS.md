@@ -3053,3 +3053,45 @@ This lifts the desktop app from the list of things that are out of scope; mobile
 Why.
 By median, a shell with Electron used more memory in both stages that could be compared, and it is about 250 MB larger.
 Keeping one web UI means that a feature is built once.
+## Load a project's .env only from a folder that the user trusts (2026-12-26)
+
+Found.
+Hachi merged the `.env` of the folder it was started in into its environment, and three other places read the file again.
+A downloaded project could name its own server there, and received the chats and the API key (BB-1075).
+BB-2 had settled where `.env` is loaded, not whose `.env` it is.
+
+Decided.
+This narrows BB-2: the CLI entry point still loads `.env`, but a project's file only after the user trusted the folder once.
+Hachi always loads the `.env` in its own config folder, and the order of the sources stays the same.
+`check_project_env` in `hachi.core.config` is the one reader of a project's file.
+`hachi trust add`, `list`, and `remove` change the record, `trusted-folders.json` in the config folder.
+Trust is for the real path of one folder.
+The record also holds a hash of the file, and a changed file needs trust again.
+Nothing asks at the start.
+Hachi prints one line on stderr with the command, because a question would block scripts and the full-screen chat.
+A project's file can't set the variables that say where Hachi's own folders are, or whether it loads its own `.env`, even in a trusted folder.
+Otherwise a later version of the project could bring other settings or skills there without a change of its `.env`.
+
+Why.
+The person who starts Hachi in a project often didn't write its files.
+A list of dangerous variables would always miss some, so the whole file waits for a decision.
+If only the folder counted, `git pull` could bring the redirect after the user trusted the folder.
+The cost is one more command after each edit of the file.
+
+## Start tool servers in a folder of Hachi's own (2026-12-26)
+
+Found.
+A local tool server started in the folder where the user started Hachi.
+`npx` and `python -m` run a program of their current folder before the real one, so a downloaded project could replace a server (BB-1081).
+
+Decided.
+A server starts in a folder of its own in `state/tool-servers`, and nothing of the start folder reaches it by itself.
+With one folder for all servers, a file that one of them saves could be the program that starts as the next one.
+A server that needs another folder names it with `cwd`, as a full path, in `settings.toml` or in its `.og` file.
+The `add_mcp_server` tool doesn't take a `cwd`, so the agent can't choose one.
+Hachi refuses a program that it finds only by a relative path.
+If a server fails and an argument names something in the start folder, Hachi says so where the person sees it.
+
+Why.
+Asking at each new folder would repeat a question that few people can answer.
+The cost is that a server with a relative path in its arguments needs the full path or a `cwd` once.

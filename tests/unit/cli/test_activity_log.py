@@ -122,6 +122,14 @@ def test_a_server_the_user_turned_off_is_not_a_failure() -> None:
     assert _lines(buf) == ["! Could not connect to notes"]
 
 
+def test_the_cause_of_a_failed_server_is_said_if_hachi_knows_it() -> None:
+    buf = StringIO()
+    log = ActivityLog(Console(file=buf, width=100))
+    log.on_event("mcp.server.failed", {"server": "notes", "reason": "The server needs a cwd"})
+
+    assert _lines(buf) == ["! Could not connect to notes: The server needs a cwd"]
+
+
 def test_a_key_in_an_error_is_not_printed() -> None:
     buf = StringIO()
     key = "sk-ant-" + "a1B2" * 12

@@ -10,14 +10,13 @@ import abc
 import logging
 from collections.abc import Generator, Mapping
 from functools import cached_property
-from pathlib import Path
 from typing import Annotated, Any
 
 import anthropic
 import httpx
 from pydantic import AfterValidator, BaseModel, Field
 
-from hachi.core.config import DEFAULT_MODEL, read_env
+from hachi.core.config import DEFAULT_MODEL, check_project_env, read_env
 from hachi.core.llm import _message_adapt as _msg_adapt
 from hachi.core.llm import _pictures, _provider_reply
 from hachi.core.llm import _tool_call_metadata as _tc_meta
@@ -33,23 +32,8 @@ from hachi.core.security import SecretStore
 logger = logging.getLogger(__name__)
 
 
-def _read_dotenv(path: Path) -> dict[str, str]:
-    """Parse a simple KEY=VALUE dotenv file into a dictionary."""
-    if not path.exists():
-        return {}
-
-    values: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
-
-
 def _resolve_api_key(api_key_env: str | None, explicit_api_key: str | None = None) -> str | None:
-    """Resolve provider API key from explicit value, env var, then local project .env."""
+    """Resolve provider API key from explicit value, env var, then a trusted project's .env."""
     if explicit_api_key:
         return explicit_api_key
     if not api_key_env:
@@ -61,8 +45,7 @@ def _resolve_api_key(api_key_env: str | None, explicit_api_key: str | None = Non
         return from_env
 
     # Fallback for local dev: allow project-level .env without requiring shell export.
-    dotenv_values = _read_dotenv(Path.cwd() / ".env")
-    return dotenv_values.get(env_name)
+    return check_project_env().values.get(env_name)
 
 
 class Message(BaseModel):

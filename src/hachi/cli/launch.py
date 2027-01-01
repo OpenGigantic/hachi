@@ -18,6 +18,7 @@ from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.text import Text
 
+from hachi.cli.commands.trust import describe_untrusted_env
 from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import (
     _apply_quick_setup_if_needed,
@@ -47,7 +48,13 @@ from hachi.core.agent import (
     turn_outcome,
     unquote_markers,
 )
-from hachi.core.config import ResolvedConfig, load_effective_config, permissions_in_force
+from hachi.core.config import (
+    ResolvedConfig,
+    check_project_env,
+    load_effective_config,
+    permissions_in_force,
+    read_env,
+)
 from hachi.core.events import BUDGET_UNENFORCED
 from hachi.core.llm import find_model_mistakes
 from hachi.core.sessions import SessionStore
@@ -364,6 +371,7 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
             leave_with_the_terminal(runtime.shutdown)
             # Without this, a search for facts can begin while the app closes (BB-589).
             cockpit = CockpitApp(base_url, token, resume_session_id, runtime.begin_shutdown)
+        cockpit.opening_notice = _describe_left_out_env()
         with finish_first(cockpit.leave_when_ready):
             if not stop.is_requested:
                 cockpit.run()
@@ -373,6 +381,13 @@ def _launch_cockpit(resume_session_id: str | None = None) -> None:
             runtime.shutdown()
         server.stop()
         _say_what_still_runs(threading.enumerate(), console.print)
+
+
+def _describe_left_out_env() -> str:
+    """Return the notice about the start folder's ``.env``, or an empty text without one."""
+    if read_env("HACHI_DISABLE_DOTENV_AUTOLOAD", "").strip() == "1":
+        return ""
+    return describe_untrusted_env(check_project_env().trust)
 
 
 def _say_what_still_runs(

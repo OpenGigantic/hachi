@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -146,6 +146,7 @@ class _MCPMixin(_RuntimeBase):
                     del existing[stale]
                 for key, value in server_entry.items():
                     existing[key] = value
+                cfg = replace(cfg, cwd=str(existing.get("cwd", "")))  # The request has none.
 
         # --- 2. Hot-reload: connect the server live in every open chat ---
         with self._agents_lock:

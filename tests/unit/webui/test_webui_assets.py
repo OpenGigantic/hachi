@@ -56,7 +56,6 @@ def test_an_installed_wheel_resolves_the_web_ui_from_package_data(tmp_path: Path
     resolved = resolve_frontend_dist(
         site_packages,
         checkout_root=_empty_directory(tmp_path, "checkout"),
-        working_directory=_empty_directory(tmp_path, "shell"),
     )
 
     assert resolved == bundled
@@ -72,7 +71,6 @@ def test_a_dist_without_index_html_falls_through_to_the_next_candidate(tmp_path:
     resolved = resolve_frontend_dist(
         site_packages,
         checkout_root=checkout,
-        working_directory=_empty_directory(tmp_path, "shell"),
     )
 
     assert resolved == built
@@ -84,13 +82,10 @@ def test_dist_directories_without_index_html_resolve_to_none(tmp_path: Path) -> 
     _dist_without_index_html(site_packages / "dist")
     checkout = _empty_directory(tmp_path, "checkout")
     _dist_without_index_html(checkout / "frontend" / "dist")
-    shell = _empty_directory(tmp_path, "shell")
-    _dist_without_index_html(shell / "frontend" / "dist")
 
     resolved = resolve_frontend_dist(
         site_packages,
         checkout_root=checkout,
-        working_directory=shell,
     )
 
     assert resolved is None
@@ -105,22 +100,6 @@ def test_a_checkout_without_a_bundle_still_serves_frontend_dist(tmp_path: Path) 
     resolved = resolve_frontend_dist(
         site_packages,
         checkout_root=checkout,
-        working_directory=_empty_directory(tmp_path, "shell"),
-    )
-
-    assert resolved == built
-
-
-def test_the_working_directory_serves_a_build_next_to_the_caller(tmp_path: Path) -> None:
-    """Running the command from a checkout that is not the installed one still works."""
-    site_packages = _empty_directory(tmp_path, "webui")
-    shell = _empty_directory(tmp_path, "shell")
-    built = _write_web_ui(shell / "frontend" / "dist")
-
-    resolved = resolve_frontend_dist(
-        site_packages,
-        checkout_root=_empty_directory(tmp_path, "checkout"),
-        working_directory=shell,
     )
 
     assert resolved == built
@@ -131,7 +110,6 @@ def test_an_install_with_no_build_anywhere_resolves_to_none(tmp_path: Path) -> N
     resolved = resolve_frontend_dist(
         _empty_directory(tmp_path, "webui"),
         checkout_root=_empty_directory(tmp_path, "checkout"),
-        working_directory=_empty_directory(tmp_path, "shell"),
     )
 
     assert resolved is None
@@ -144,7 +122,6 @@ def test_the_bundled_web_ui_serves_the_spa_shell(tmp_path: Path) -> None:
     resolved = resolve_frontend_dist(
         site_packages,
         checkout_root=_empty_directory(tmp_path, "checkout"),
-        working_directory=_empty_directory(tmp_path, "shell"),
     )
     assert resolved is not None
 
