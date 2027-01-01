@@ -3,20 +3,21 @@
 // Wrapped in React.memo so that updating the last streaming message text does
 // NOT re-render every prior (stable) message in the list.
 
-import { memo, useState, useCallback, useEffect, useRef } from 'react';
-import { Icon } from '../../../components/icons/Icon';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { HachiMark } from '../../../components/brand/HachiMark';
+import { Icon } from '../../../components/icons/Icon';
 import { Markdown } from '../../../components/ui/Markdown';
 import type { ChatMessage } from '../../../lib/data/types';
-import { attMeta } from '../attachments';
-import { TtsButton } from './TtsButton';
-import { StreamingCursor } from './StreamingText';
-import { ActionCardRow } from './ActionCardRow';
-import { RoutineCard } from './RoutineCard';
-import { MessageEditor } from './MessageEditor';
-import { fmtRelative } from '../../../lib/ui/format';
 import { copyText } from '../../../lib/ui/clipboard';
+import { fmtRelative } from '../../../lib/ui/format';
+import { attMeta } from '../attachments';
+import type { TurnRating } from '../data';
+import { ActionCardRow } from './ActionCardRow';
+import { MessageEditor } from './MessageEditor';
 import styles from './MessageItem.module.css';
+import { RoutineCard } from './RoutineCard';
+import { StreamingCursor } from './StreamingText';
+import { TtsButton } from './TtsButton';
 
 interface MessageItemProps {
   msg: ChatMessage;
@@ -26,6 +27,12 @@ interface MessageItemProps {
   onRetry?: (messageId: number) => void;
   /** Set when you can edit this message; called with the edited text. */
   onEdit?: (messageId: number, text: string) => void;
+  /** Current saved rating for this reply's turn, when ratable. */
+  rating?: TurnRating | null;
+  /** True while a rating save is in flight for this reply. */
+  ratingPending?: boolean;
+  /** Called with this reply's turn id and rating when the user rates it. */
+  onRate?: (turnId: string, rating: TurnRating) => void;
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -69,6 +76,9 @@ export const MessageItem = memo(function MessageItem({
   operator,
   onRetry,
   onEdit,
+  rating,
+  ratingPending = false,
+  onRate,
 }: MessageItemProps) {
   const [editing, setEditing] = useState(false);
   // When Edit stops being offered (Hachi starts replying), the open editor closes for good.
@@ -156,6 +166,8 @@ export const MessageItem = memo(function MessageItem({
     // A turn can fail after Hachi has written something, which is still an answer.
     const reason = isError ? (msg.replyTurn?.notice ?? '') : '';
     const answer = reason ? msg.text.slice(0, -reason.length).trimEnd() : msg.text;
+    const rateTurnId = msg.replyTurn?.id ?? null;
+    const canRate = Boolean(onRate && rateTurnId);
 
     return (
       <div className={styles.hachiMessage}>
@@ -177,11 +189,53 @@ export const MessageItem = memo(function MessageItem({
             {showCursor && <StreamingCursor />}
           </div>
 
-          {/* action row: [Copy] [Listen] · timestamp */}
+          {/* action row: [Copy] [Listen] [Good] [Bad] · timestamp */}
           {!showCursor && msg.text && !isError && (
             <div className={styles.actions}>
               <CopyButton text={msg.text} />
               <TtsButton text={msg.text} className={styles.iconButton} />
+              {canRate && rateTurnId && onRate && (
+                <>
+                  <button
+                    type="button"
+                    className={[
+                      'hachi-ghost-icon-btn-bg',
+                      styles.iconButton,
+                      rating === 'up' ? styles.ratingUpActive : styles.copyButtonIdle,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    disabled={ratingPending}
+                    aria-label="Good response"
+                    title="Good response"
+                    aria-pressed={rating === 'up'}
+                    onClick={() => {
+                      if (rating !== 'up') onRate(rateTurnId, 'up');
+                    }}
+                  >
+                    <Icon name="thumbs-up" size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className={[
+                      'hachi-ghost-icon-btn-bg',
+                      styles.iconButton,
+                      rating === 'down' ? styles.ratingDownActive : styles.copyButtonIdle,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    disabled={ratingPending}
+                    aria-label="Bad response"
+                    title="Bad response"
+                    aria-pressed={rating === 'down'}
+                    onClick={() => {
+                      if (rating !== 'down') onRate(rateTurnId, 'down');
+                    }}
+                  >
+                    <Icon name="thumbs-down" size={16} />
+                  </button>
+                </>
+              )}
               {msg.ts && (
                 <time
                   dateTime={new Date(msg.ts).toISOString()}

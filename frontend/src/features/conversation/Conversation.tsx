@@ -7,43 +7,50 @@
 // rows, ConversationComposer, and ContinuousVoice) live in ./components. This file
 // keeps only the screen's own state and layout.
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { useSearch, useNavigate } from '@tanstack/react-router';
-import { useStore } from '../../lib/store/store';
-import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
-import { useTaskStartBlocker } from '../../lib/hooks/useTaskStarter';
-import { useIsMobile } from '../../lib/hooks/useMediaQuery';
-import { Icon } from '../../components/icons/Icon';
-import { TopBarActions } from '../../components/shell/TopBarActions';
-import { RoundIconButton } from '../../components/ui/RoundIconButton';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { HachiMascot } from '../../components/brand/HachiMascot';
 import { LeashPrompt } from '../../components/brand/LeashPrompt';
-import type { Integration, Session } from '../../lib/data/types';
+import { Icon } from '../../components/icons/Icon';
+import { TopBarActions } from '../../components/shell/TopBarActions';
+import { JumpToLatest } from '../../components/ui/JumpToLatest';
+import { PendingCard } from '../../components/ui/PendingCard';
+import { RoundIconButton } from '../../components/ui/RoundIconButton';
 // Side-effect import: registers the "chat" loader with bootstrapLiveData()
 // and makes loadSessions available for the per-route refresh below.
 import {
-  loadSessions,
-  loadConversationHistory,
-  leaveConversationPageLive,
   cleanupEmptySessionsLive,
   getLiveSessionId,
+  leaveConversationPageLive,
+  loadConversationHistory,
+  loadSessions,
 } from '../../lib/data/domains/chat';
-import ContinuousVoice from './components/ContinuousVoice';
-import { getVoiceConfig } from '../../lib/data/domains/voice';
-import { DeleteConversationDialog } from './components/DeleteConversationDialog';
-import { SessionPicker } from './components/SessionPicker';
-import { MessageItem } from './components/MessageItem';
-import { StarterButton } from './components/StarterButton';
-import { ConversationComposer } from './components/composer/ConversationComposer';
-import { JumpToLatest } from '../../components/ui/JumpToLatest';
-import { PendingCard } from '../../components/ui/PendingCard';
 import { canResend, isUnfinished, isWorking } from '../../lib/data/domains/chatTranscript';
-import { editMessage, openPastConversation } from './data';
+import { getVoiceConfig } from '../../lib/data/domains/voice';
+import type { Integration, Session } from '../../lib/data/types';
+import { useHachiStatus } from '../../lib/hooks/useHachiStatus';
+import { useIsMobile } from '../../lib/hooks/useMediaQuery';
+import { useTaskStartBlocker } from '../../lib/hooks/useTaskStarter';
+import { useStore } from '../../lib/store/store';
+import styles from './Conversation.module.css';
+import ContinuousVoice from './components/ContinuousVoice';
+import { ConversationComposer } from './components/composer/ConversationComposer';
+import { DeleteConversationDialog } from './components/DeleteConversationDialog';
+import { MessageItem } from './components/MessageItem';
+import { SessionPicker } from './components/SessionPicker';
+import { StarterButton } from './components/StarterButton';
+import {
+  editMessage,
+  loadSessionTurnRatings,
+  openPastConversation,
+  rateTurnInteraction,
+  type TurnInteraction,
+  type TurnRating,
+} from './data';
 import { canEditMessage } from './editing';
 import { CHAT_STARTERS, FIRST_VISIT_STARTERS } from './starters';
 import { useChatMark } from './useChatMark';
 import { useFollowOutput } from './useFollowOutput';
-import styles from './Conversation.module.css';
 
 // ---- Conversation component ----------------------------------------
 
@@ -111,6 +118,12 @@ export function Conversation({
   const [lastAssistantText, setLastAssistantText] = useState('');
   // Track whether gateway voice is configured (for graceful fallback).
   const [gatewayVoiceReady, setGatewayVoiceReady] = useState<boolean | null>(null);
+  // Saved thumbs-up / thumbs-down ratings for the current conversation, keyed by turn id.
+  const [turnRatings, setTurnRatings] = useState<Record<string, TurnInteraction>>({});
+  const [pendingRatings, setPendingRatings] = useState<ReadonlySet<string>>(() => new Set());
+  const turnRatingsRef = useRef(turnRatings);
+  turnRatingsRef.current = turnRatings;
+  const ratingSessionId = pastId ?? activeSessionId ?? null;
 
   // The transcript is intentionally NOT virtualized. Messages are hard-capped at
   // 400 (store.capMessages), a safe DOM size, and a dynamic virtualizer's
@@ -189,6 +202,49 @@ export function Conversation({
   }, [pastId, navigate]);
 
   useEffect(() => leaveConversationPageLive, []);
+
+  // Load saved ratings for the displayed conversation once streaming settles.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloads when the session changes or a turn finishes
+  useEffect(() => {
+    if (!ratingSessionId) {
+      setTurnRatings({});
+      return;
+    }
+    if (streaming) return;
+    let cancelled = false;
+    void loadSessionTurnRatings(ratingSessionId).then((loaded) => {
+      if (!cancelled) setTurnRatings(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ratingSessionId, streaming, messages.length]);
+
+  const handleRateTurn = useCallback((turnId: string, rating: TurnRating) => {
+    const entry = turnRatingsRef.current[turnId];
+    if (!entry || entry.rating === rating) return;
+    setPendingRatings((prev) => {
+      if (prev.has(turnId)) return prev;
+      const next = new Set(prev);
+      next.add(turnId);
+      return next;
+    });
+    void rateTurnInteraction(entry.id, rating).then((ok) => {
+      if (ok) {
+        setTurnRatings((prev) => {
+          const current = prev[turnId];
+          if (!current) return prev;
+          return { ...prev, [turnId]: { ...current, rating } };
+        });
+      }
+      setPendingRatings((prev) => {
+        if (!prev.has(turnId)) return prev;
+        const next = new Set(prev);
+        next.delete(turnId);
+        return next;
+      });
+    });
+  }, []);
 
   // An empty assistant bubble after a failed send does not mean Hachi is working.
   const { state } = useHachiStatus();
@@ -397,6 +453,8 @@ export function Conversation({
                   const editable = canEditMessage(msg, editView);
                   const isLast = idx === messages.length - 1;
                   const streamingThis = msg.replyTurn ? isWorking(msg) : isLast && isStreamingLast;
+                  const rateTurnId = msg.role === 'hachi' ? (msg.replyTurn?.id ?? null) : null;
+                  const turnRating = rateTurnId ? turnRatings[rateTurnId] : undefined;
                   return (
                     // `contain: content` on the streaming row bounds its reflow/paint
                     // so the growing text never re-lays-out the messages above it.
@@ -414,6 +472,9 @@ export function Conversation({
                             : retryMessage
                         }
                         onEdit={editable ? editMessage : undefined}
+                        rating={turnRating?.rating ?? null}
+                        ratingPending={rateTurnId ? pendingRatings.has(rateTurnId) : false}
+                        onRate={turnRating ? handleRateTurn : undefined}
                       />
                     </div>
                   );

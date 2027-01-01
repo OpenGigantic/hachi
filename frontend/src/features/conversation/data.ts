@@ -1,4 +1,4 @@
-import { ApiError, apiGet, apiSend } from '../../lib/data/client';
+import { ApiError, apiGet, apiSend, USE_MOCKS } from '../../lib/data/client';
 import {
   getLiveSessionId,
   loadSessionMessages,
@@ -161,4 +161,60 @@ function restoreUnchanged(
   hydrate({ messages: restored, streaming: false });
   showToast(refusal ? refusal.message : SESSION_ENDED_MESSAGE, 'blocked');
   return true;
+}
+
+export type TurnRating = 'up' | 'down';
+
+export interface TurnInteraction {
+  id: string;
+  rating: TurnRating | null;
+}
+
+/**
+ * Load the interaction id and saved rating for each turn of a conversation, keyed by turn id.
+ * Returns an empty map in mock mode or when the gateway cannot be reached.
+ */
+export async function loadSessionTurnRatings(
+  sessionId: string,
+): Promise<Record<string, TurnInteraction>> {
+  if (USE_MOCKS) return {};
+  try {
+    const raw = await apiGet<components['schemas']['InteractionListResponse']>('/interactions', {
+      session_id: sessionId,
+      limit: 500,
+    });
+    const byTurn: Record<string, TurnInteraction> = {};
+    for (const ix of raw.interactions ?? []) {
+      if (!ix.turn_id) continue;
+      const rating: TurnRating | null =
+        ix.rating === 'up' ? 'up' : ix.rating === 'down' ? 'down' : null;
+      byTurn[ix.turn_id] = { id: ix.id, rating };
+    }
+    return byTurn;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Save a thumbs-up or thumbs-down rating for one agent turn via PUT /interactions/{id}/rating.
+ * Returns whether the gateway confirmed the update.
+ */
+export async function rateTurnInteraction(
+  interactionId: string,
+  rating: TurnRating,
+): Promise<boolean> {
+  if (USE_MOCKS) return true;
+  try {
+    await apiSend<components['schemas']['RatingResponse']>(
+      'PUT',
+      `/interactions/${encodeURIComponent(interactionId)}/rating`,
+      { rating },
+    );
+    useStore.getState().showToast('Rating saved', 'success');
+    return true;
+  } catch {
+    useStore.getState().showToast('Failed to save rating', 'info');
+    return false;
+  }
 }
