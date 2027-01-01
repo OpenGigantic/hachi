@@ -1,0 +1,61 @@
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 2px 6px 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--hachi-muted);
+  font: 500 12px var(--font-body);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.toggle:hover {
+  color: var(--hachi-ink);
+}
+
+.staticLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--hachi-muted);
+  font: 500 12px var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.liveDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hachi-accent);
+  flex-shrink: 0;
+}
+
+.activeTool {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--hachi-ink);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chevron {
+  display: inline-flex;
+  transition: transform var(--dur) var(--ease);
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

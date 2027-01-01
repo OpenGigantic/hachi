@@ -2,9 +2,9 @@
 // Hachi message.
 
 import React, { useEffect, useState } from 'react';
-import { useStore } from '../../../lib/store/store';
 import { Icon } from '../../../components/icons/Icon';
 import type { ActionCard } from '../../../lib/data/types';
+import { useStore } from '../../../lib/store/store';
 import { fmtUSD } from '../../../lib/ui/format';
 import { statusMeta } from '../../../lib/ui/status';
 import styles from './ActionCardRow.module.css';
@@ -13,6 +13,14 @@ interface ActionCardRowProps {
   card: ActionCard;
   msgId: number;
   operator: boolean;
+}
+
+function formatCardDuration(startedAt?: number, endedAt?: number): string {
+  if (startedAt === undefined || endedAt === undefined) return '';
+  const ms = Math.max(0, endedAt - startedAt);
+  if (ms < 1000) return '<1s';
+  const secs = ms / 1000;
+  return secs < 10 ? `${secs.toFixed(1)}s` : `${Math.round(secs)}s`;
 }
 
 export const ActionCardRow = React.memo(function ActionCardRow({
@@ -31,6 +39,7 @@ export const ActionCardRow = React.memo(function ActionCardRow({
   }, [card.expanded, operator]);
 
   const sm = statusMeta(card.status);
+  const duration = formatCardDuration(card.startedAt, card.endedAt);
   const isExpanded = localExpanded;
   const rot = isExpanded ? 180 : 0;
 
@@ -47,10 +56,13 @@ export const ActionCardRow = React.memo(function ActionCardRow({
           <Icon name={card.icon} size={16} />
         </span>
 
-        {/* title + operator tool sig */}
+        {/* title + tool input summary / operator tool sig */}
         <div className={styles.heading}>
           <div className={styles.title}>{card.title}</div>
-          {operator && card.tool && <div className={styles.toolName}>{card.tool}</div>}
+          {card.inputSummary && <div className={styles.toolName}>{card.inputSummary}</div>}
+          {!card.inputSummary && operator && card.tool && (
+            <div className={styles.toolName}>{card.tool}</div>
+          )}
         </div>
 
         {/* status pill */}
@@ -58,6 +70,9 @@ export const ActionCardRow = React.memo(function ActionCardRow({
           <span className={styles.statusDot} style={{ background: sm.dot }} />
           {sm.text}
         </span>
+
+        {/* duration */}
+        {duration && <span className={styles.cost}>{duration}</span>}
 
         {/* cost */}
         {card.cost > 0 && <span className={styles.cost}>{fmtUSD(card.cost)}</span>}

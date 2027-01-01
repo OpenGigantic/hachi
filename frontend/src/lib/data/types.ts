@@ -334,7 +334,13 @@ export interface ActionCard {
   status: 'done' | 'working' | 'pending' | 'blocked' | 'notice' | 'stopped';
   cost: number;
   tool?: string;
+  /** Compact summary of the tool's input arguments, shown under the tool title. */
+  inputSummary?: string;
   detail?: string;
+  /** Unix-ms timestamp when this tool call started. */
+  startedAt?: number;
+  /** Unix-ms timestamp when this tool call finished. */
+  endedAt?: number;
   expanded: boolean;
 }
 
@@ -394,6 +400,10 @@ export interface ReplyTurn {
   isPlaced: boolean;
   /** The files sent with the message, so that a retry sends them again. */
   attachmentIds: string[];
+  /** Unix-ms timestamp when the turn began working. */
+  startedAt?: number;
+  /** Unix-ms timestamp when the turn finished. */
+  endedAt?: number;
 }
 
 // ----- run pack (live run) -----

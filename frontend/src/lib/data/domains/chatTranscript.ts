@@ -288,8 +288,8 @@ class Transcript {
   }
 
   private add(event: TurnEvent, question: string | null, state: ReplyTurn['state']): Slot {
-    const sentAt = Date.parse(event.time ?? '');
-    const time = Number.isNaN(sentAt) ? {} : { ts: sentAt };
+    const sentAt = eventTimeMs(event);
+    const time = sentAt !== undefined ? { ts: sentAt } : {};
     if (question !== null) {
       const { text, attachments } = extractInjectedAttachments(question);
       const files = attachments.map(({ name }) => ({ name, mediaType: '', size: 0 }));
@@ -304,7 +304,13 @@ class Transcript {
       };
       this.placed.push({ message, isCopy: true });
     }
-    const turn = { ...NEW_TURN, id: event.turn_id ?? null, state, isPlaced: true };
+    const turn: ReplyTurn = {
+      ...NEW_TURN,
+      id: event.turn_id ?? null,
+      state,
+      isPlaced: true,
+      ...(sentAt !== undefined ? { startedAt: sentAt } : {}),
+    };
     const reply = { role: 'hachi' as const, text: '', cards: [], routine: null, replyTurn: turn };
     const slot: Slot = { message: { id: nextMessageId(), ...reply, ...time }, isCopy: true };
     this.placed.push(slot);
@@ -334,9 +340,12 @@ class Transcript {
     }
     const isDone = event.event_type === 'tool.call.completed' || turn.state === 'ended';
     const name = textOf(payload, 'name') || 'tool';
-    // The history has no results of tools, and a card that is here already may have one.
-    const shown = turn.state === 'ended' ? reply.message.cards : [];
-    const known = shown.find(({ key }) => key === `tool-${name}`)?.detail ?? '';
+    const stamp = eventTimeMs(event);
+    const existing = reply.message.cards.find(({ key }) => key === `tool-${name}`);
+    const knownDetail = turn.state === 'ended' ? (existing?.detail ?? '') : '';
+    const inputSummary = formatToolInput(payload.input) || existing?.inputSummary;
+    const startedAt = isDone ? existing?.startedAt : (stamp ?? existing?.startedAt ?? Date.now());
+    const endedAt = isDone ? (stamp ?? existing?.endedAt ?? Date.now()) : undefined;
     this.addCard(slot, {
       key: `tool-${name}`,
       icon: isDone ? 'circle-check' : 'play',
@@ -344,7 +353,10 @@ class Transcript {
       status: isDone ? 'done' : 'working',
       cost: 0,
       tool: name,
-      detail: textOf(payload, 'result_preview') || known,
+      ...(inputSummary ? { inputSummary } : {}),
+      detail: textOf(payload, 'result_preview') || knownDetail,
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(endedAt !== undefined ? { endedAt } : {}),
       expanded: false,
     });
   }
@@ -363,10 +375,16 @@ class Transcript {
     this.open.delete(slot);
     if (slot === this.saved) this.saved = undefined;
     const reply = this.edit(slot);
-    settleCards(reply.message, isFailure || notice !== '');
-    if (reply.turn.state === 'ended') return; // The answer to the request said it already.
+    const endedAt = eventTimeMs(event);
+    settleCards(reply.message, isFailure || notice !== '', endedAt);
+    if (reply.turn.state === 'ended') {
+      if (endedAt !== undefined && reply.turn.endedAt === undefined) reply.turn.endedAt = endedAt;
+      return; // The answer to the request said it already.
+    }
     reply.turn.state = 'ended';
     reply.turn.notice = notice;
+    if (endedAt !== undefined) reply.turn.endedAt = endedAt;
+    else if (reply.turn.startedAt !== undefined) reply.turn.endedAt = Date.now();
     if (isDeclined) reply.turn.finalText = '';
     reply.message.error = isFailure;
     showText(reply);
@@ -382,13 +400,34 @@ function resume(reply: Reply): void {
 }
 
 /** Settle the tool calls that nothing more is reported about, because their turn has ended. */
-function settleCards(message: ChatMessage, wasCutShort: boolean): void {
+function settleCards(message: ChatMessage, wasCutShort: boolean, endedAt?: number): void {
   const end = wasCutShort
     ? ({ status: 'stopped', icon: 'minus' } as const)
     : ({ status: 'done', icon: 'circle-check' } as const);
   message.cards = message.cards.map((card) =>
-    card.status === 'working' ? { ...card, ...end } : card,
+    card.status === 'working'
+      ? { ...card, ...end, ...(endedAt !== undefined ? { endedAt } : {}) }
+      : card,
   );
+}
+
+function eventTimeMs(event: TurnEvent): number | undefined {
+  const parsed = Date.parse(event.time ?? '');
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+function formatToolInput(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'string') return raw.trim().slice(0, 140);
+  if (typeof raw !== 'object' || Array.isArray(raw)) return '';
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined || value === null || value === '') continue;
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    parts.push(`${key}=${text}`);
+  }
+  const summary = parts.join(', ');
+  return summary.length > 140 ? `${summary.slice(0, 137)}...` : summary;
 }
 
 function textOf(payload: Record<string, unknown>, key: string): string {
@@ -436,7 +475,12 @@ export function awaitTurn(
         resume(reply);
         return;
       }
-      Object.assign(reply.turn, NEW_TURN, { requestId, attachmentIds });
+      Object.assign(reply.turn, NEW_TURN, {
+        requestId,
+        attachmentIds,
+        startedAt: Date.now(),
+        endedAt: undefined,
+      });
       Object.assign(reply.message, { text: '', error: false, cards: [] });
     },
   );
@@ -482,6 +526,7 @@ export function answerTurn(
       turn.id = turnId ?? turn.id;
       turn.state = 'ended';
       turn.notice = notice ?? '';
+      if (turn.startedAt !== undefined && turn.endedAt === undefined) turn.endedAt = Date.now();
       if (!notice && response) turn.finalText = response;
       if (outcome === DECLINED) turn.finalText = '';
       if (!turnId || twin >= 0) turn.isPlaced = true; // A slash command has no turn.
