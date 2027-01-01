@@ -313,7 +313,10 @@ def _make_edit_file(
     return edit_file
 
 
-def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
+def _make_rollback_changes(
+    checkpoints: Any,
+    gate: PermissionGate | InteractivePermissionGate | None = None,
+) -> Callable[..., str]:
     """Create the rollback tool that undoes the most recent file change."""
 
     def rollback_changes(path: str = "") -> str:
@@ -321,6 +324,16 @@ def _make_rollback_changes(checkpoints: Any) -> Callable[..., str]:
             target = _normalize_user_path(path) if path.strip() else None
         except UnusableNameError as exc:
             return f"Error: {exc}"
+        if gate is not None:
+            if target is None:
+                pending = checkpoints.peek()
+                if pending is None:
+                    return "Nothing to roll back."
+                target = Path(pending["path"])
+            # Check current folder permissions before mutating or consuming checkpoints (BB-1522).
+            verdict = gate.check_path(str(target), "write")
+            if not verdict.allowed:
+                return f"Permission Denied: {verdict.reason}"
         result = checkpoints.rollback(target)
         status = result.get("status")
         if status == "restored":
@@ -526,4 +539,4 @@ def register_os_tools(
 
     registry.register(EDIT_FILE_SCHEMA, _make_edit_file(gate, checkpoints))
     if checkpoints is not None:
-        registry.register(ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints))
+        registry.register(ROLLBACK_CHANGES_SCHEMA, _make_rollback_changes(checkpoints, gate))

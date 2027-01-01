@@ -11980,6 +11980,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Always bound captured stdout and stderr from subprocesses before returning them to the agent loop.
 - Locked by: `tests/test_sandbox_backend.py::TestContainerSandboxExecutor::test_large_stdout_and_stderr_are_capped`.
 
+### BB-1522: `rollback_changes` bypassed the permission gate after a folder was closed
+
+- Symptom: Closing or blocking a folder in `device-permissions.og` after Hachi wrote or created a file there still allowed `rollback_changes` to overwrite or remove that file.
+- Root cause: `_make_rollback_changes()` in `src/hachi/tools/os_tools.py` never received `gate` and called `checkpoints.rollback()` without checking `gate.check_path(..., "write")`.
+- Fix: Pass `gate` into `_make_rollback_changes()`, resolve the pending checkpoint path via `CheckpointManager.peek()` when `path` is omitted, and check `gate.check_path(str(target), "write")` before calling `checkpoints.rollback()` so denied rollbacks leave both the file and checkpoint untouched.
+- Avoid: Every mutating file tool, including undo/rollback paths, must check current permissions against the resolved target path before touching disk or consuming state.
+- Locked by: `tests/test_checkpoints.py::test_rollback_changes_refuses_when_folder_was_closed`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
