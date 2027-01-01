@@ -604,3 +604,61 @@ def test_flush_digest_tool_sends_and_reports() -> None:
 
     assert "2 item" in out
     assert buf.pending_count() == 0
+ 
+ 
+ class _RecordingEmailNotifier:
+     """Fake EmailNotifier recording outbound digests."""
+ 
+     configured = True
+ 
+     def __init__(self) -> None:
+         self.sent: list[dict[str, str]] = []
+ 
+     def send(self, subject: str, body: str, to: str = "") -> dict[str, str]:
+         self.sent.append({"subject": subject, "body": body, "to": to})
+         return {"to": to or "owner@example.com", "subject": subject}
+ 
+ 
+ def test_send_email_digest_suppresses_exact_duplicate() -> None:
+     notifier = _RecordingEmailNotifier()
+     send = _make_send_email_digest(notifier)  # type: ignore[arg-type]
+     first = send("Daily digest", "All quiet.", "owner@example.com")
+     second = send("Daily digest", "All quiet.", "owner@example.com")
+     third = send("Daily digest", "Something changed.", "owner@example.com")
+     assert first.startswith("Email sent to ")
+     assert "duplicate suppressed" in second
+     assert third.startswith("Email sent to ")
+     assert len(notifier.sent) == 2
+ 
+ 
+ def test_send_email_digest_redacts_secrets() -> None:
+     notifier = _RecordingEmailNotifier()
+     send = _make_send_email_digest(notifier)  # type: ignore[arg-type]
+     result = send(
+         "Digest api_key=supersecretvalue",
+         "key sk-1234567890abcdef and Bearer abcdefghijklmnop",
+         "owner@example.com",
+     )
+     sent = notifier.sent[0]
+     assert "supersecretvalue" not in sent["subject"]
+     assert "sk-1234567890abcdef" not in sent["body"]
+     assert "abcdefghijklmnop" not in sent["body"]
+     assert "[redacted]" in sent["subject"]
+     assert "[redacted]" in sent["body"]
+     assert "supersecretvalue" not in result
+ 
+ 
+ def test_send_email_digest_failed_send_can_be_retried() -> None:
+     class FlakyNotifier(_RecordingEmailNotifier):
+         def send(self, subject: str, body: str, to: str = "") -> dict[str, str]:
+             if not self.sent:
+                 self.sent.append({"subject": "failed", "body": "", "to": to})
+                 raise RuntimeError("SMTP unavailable")
+             return super().send(subject, body, to)
+ 
+     notifier = FlakyNotifier()
+     send = _make_send_email_digest(notifier)  # type: ignore[arg-type]
+     first = send("Daily digest", "All quiet.", "owner@example.com")
+     second = send("Daily digest", "All quiet.", "owner@example.com")
+     assert "failed" in first.lower()
+     assert second.startswith("Email sent to ")

@@ -109,7 +109,7 @@ SEND_EMAIL_DIGEST_SCHEMA = {
 }
 
 
-def _make_send_email_digest(
+def _make_send_email_digest_impl(
     email_notifier: EmailNotifier | None,
 ) -> Callable[[str, str, str], str]:
     """Build the send_email_digest tool function.
@@ -244,3 +244,56 @@ def register_notification_tools(
     registry.register(
         FLUSH_NOTIFICATION_DIGEST_SCHEMA, _make_flush_notification_digest(digest_buffer)
     )
+ 
+ 
+ # Outbound guard for send_email_digest: redact secrets and suppress
+ # exact duplicates within a tool instance (issue #1153).
+ def _redact_secrets(text: str) -> str:
+     """Replace common secret shapes with ``[redacted]``."""
+     import re
+ 
+     patterns = (
+         (r"\b(api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret)\s*[:=]\s*\S+", r"\1=[redacted]"),
+         (r"\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [redacted]"),
+         (r"\bsk-[A-Za-z0-9_-]{8,}\b", "[redacted]"),
+         (r"\bgh[pousr]_[A-Za-z0-9]{8,}\b", "[redacted]"),
+         (r"\bgithub_pat_[A-Za-z0-9_]{8,}\b", "[redacted]"),
+         (r"\bAKIA[A-Z0-9]{16}\b", "[redacted]"),
+         (r"\bxox[baprs]-[A-Za-z0-9-]{8,}\b", "[redacted]"),
+     )
+     redacted = text
+     for pattern, replacement in patterns:
+         redacted = re.sub(pattern, replacement, redacted, flags=re.IGNORECASE)
+     return redacted
+ 
+ 
+ def _digest_fingerprint(subject: str, body: str, to: str) -> str:
+     """Fingerprint a redacted digest for duplicate suppression."""
+     import hashlib
+ 
+     payload = "\n".join((to, subject, body))
+     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+ 
+ 
+ def _make_send_email_digest(
+     email_notifier: EmailNotifier | None,
+ ) -> Callable[[str, str, str], str]:
+     """Build send_email_digest with redaction and duplicate guard."""
+     inner = _make_send_email_digest_impl(email_notifier)
+     sent_fingerprints: set[str] = set()
+ 
+     def send_email_digest(subject: str, body: str, to: str = "") -> str:
+         safe_subject = _redact_secrets(subject)
+         safe_body = _redact_secrets(body)
+         fingerprint = _digest_fingerprint(safe_subject, safe_body, to)
+         if fingerprint in sent_fingerprints:
+             return (
+                 "Email digest already sent (duplicate suppressed): "
+                 f"{safe_subject}"
+             )
+         result = inner(safe_subject, safe_body, to)
+         if result.startswith("Email sent to "):
+             sent_fingerprints.add(fingerprint)
+         return result
+ 
+     return send_email_digest
