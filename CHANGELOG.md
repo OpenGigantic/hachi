@@ -6,6 +6,11 @@ Until 1.0, a minor version can include breaking changes.
 
 ## Unreleased
 
+### Fixed
+
+- On a Mac, a blocked folder that doesn't exist yet can't be created under another spelling of its name.
+  The data of a Git repository also stays closed when the name has invisible characters.
+
 ## 0.5.0 - 2026-12-30
 
 ### Added

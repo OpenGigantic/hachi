@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
+from hachi.core.security._names_on_disk import drop_ignored
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
@@ -540,7 +542,7 @@ def refuse_repository_write(path: Path, operation: str) -> str | None:
     if operation not in {"write", "delete"}:
         return None
     # Windows ignores trailing dots and spaces, and `:` starts a stream name there.
-    names = {part.partition(":")[0].rstrip(" .").lower() for part in path.parts}
+    names = {drop_ignored(part).partition(":")[0].rstrip(" .").lower() for part in path.parts}
     if names.isdisjoint(_GIT_DIRECTORY_NAMES):
         return None
     return (

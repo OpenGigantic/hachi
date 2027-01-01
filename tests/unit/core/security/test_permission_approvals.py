@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -148,6 +150,36 @@ def test_another_capitalization_of_a_blocked_folder_is_refused_without_asking(
     assert not gate.check_path(str(shouted / "key"), "read").allowed
     assert not gate.check_command(f"grep x {shouted}/key").allowed
     assert person.asked == []
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only a Mac takes these names for the same.")
+@pytest.mark.parametrize(
+    "spelling",
+    [unicodedata.normalize("NFD", "Verträge"), "VERTRÄGE", "Vert\u200cräge"],
+    ids=["decomposed", "capitals", "ignored character"],
+)
+def test_a_missing_blocked_folder_cannot_be_created_under_another_spelling(
+    tmp_path: Path, spelling: str
+) -> None:
+    person = _Person()
+    blocked = tmp_path / "allowed" / "Verträge"
+    gate = InteractivePermissionGate(
+        _base_gate(tmp_path, blocked_paths=str(blocked)), approval_handler=person
+    )
+
+    assert not gate.check_path(str(tmp_path / "allowed" / spelling / "key"), "write").allowed
+    assert person.asked == []
+
+
+@pytest.mark.parametrize("name", [".git", ".GIT", ".g\u200cit", ".git\ufeff"])
+def test_no_spelling_opens_the_data_of_a_repository(tmp_path: Path, name: str) -> None:
+    """A disk in the older format of the Mac ignores some characters in names, as Git knows."""
+    gate = _base_gate(tmp_path)
+
+    result = gate.check_path(str(tmp_path / "allowed" / name / "hooks" / "pre-commit"), "write")
+
+    assert not result.allowed
+    assert "Git repository" in result.reason
 
 
 def test_a_blocked_folder_written_from_the_home_folder_is_recognized(
