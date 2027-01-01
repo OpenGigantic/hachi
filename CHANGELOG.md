@@ -6,6 +6,53 @@ Until 1.0, a minor version can include breaking changes.
 
 ## Unreleased
 
+### Security
+
+- Hachi loads the `.env` file of a project only after you trust the folder.
+  Before, a downloaded project could name its own server in that file, and received your chats and your API key when you started Hachi in its folder.
+  This affects all earlier versions.
+
+  What you have to do, if you keep keys or settings for Hachi in the `.env` file of a project:
+
+  - Run `hachi trust add` once in each of these folders, and again whenever the file changes.
+    It shows the names of the variables and asks.
+    Without it, Hachi doesn't see these variables, and says so when it starts.
+  - The same is true for a `.env` file in your home folder, if you start Hachi there or run it as a service on Linux.
+  - In a container, a CI job, or a service, set the variables in its environment.
+    You can also move the lines to the `.env` file in Hachi's config folder, which it always loads.
+    `hachi config --paths` shows that folder.
+  - A line in a project's `.env` that makes Hachi stricter, such as `HACHI_PERMISSION_TIER=sandbox` or a spending cap, waits for your trust too.
+    Until then, the values in your own settings count.
+    Check `HACHI_CHANNEL_ALLOWLIST` first: without it, the gateway's channel webhook accepts messages from every sender that has the gateway's token.
+  - A line that sets `HOME`, `XDG_CONFIG_HOME`, or another variable for the place of Hachi's own folders in a project's `.env` no longer has an effect, and neither does `HACHI_DISABLE_DOTENV_AUTOLOAD`.
+    Set it in the shell.
+
+  If you started an earlier version in a project that you don't trust, look for an address, a proxy, or a certificate in its `.env`.
+  If there is one, replace your API key.
+
+- A local tool server no longer starts in the folder where you start Hachi, but in one of Hachi's own.
+  Before, a downloaded project that contained a program with the server's name could run it instead, without a question.
+  This affects all earlier versions, and every server that you added with `hachi mcp add`.
+
+  What you have to do, if a server uses a file or a folder by a relative path: write its full path, or add a `cwd` line with the full path of the folder to the server's settings.
+  `hachi run` and `hachi serve` name such a server if it can't start.
+- `hachi upgrade`, `hachi skill benchmark`, and the background service no longer run code of the folder where you start them.
+  If a program such as uv or Docker is only found there, Hachi doesn't use it.
+- `hachi security-audit --scan-tree` no longer runs a program that the Git settings of the project name.
+- `hachi serve` from a source checkout no longer shows the `frontend/dist` of the folder where you start it.
+
+### Fixed
+
+- A folder named `.env`, or a `.env` file in another encoding, no longer stops every model call when your key is in the keychain.
+- A call that waited for your approval while you removed its tool server no longer starts the server again.
+- `hachi google-auth --revoke` asks Google to end the access, and says "revoked" only when Google confirmed it.
+  Before, it only deleted the sign-in from your computer.
+  If you used it with an earlier version, open https://myaccount.google.com/permissions and remove the access there.
+- `hachi google-auth --revoke` works without `GOOGLE_CLIENT_ID`, and exits with status 1 when Google doesn't confirm.
+- `hachi google-auth --revoke` and Disconnect in the web UI both end every Google sign-in that Hachi saved.
+  Before, each left the one that the other had saved, and the Google tools could go on using it.
+- Disconnecting Google no longer puts a token into the address of a request, which the log can contain.
+
 ## 0.5.0 - 2026-12-30
 
 ### Added
