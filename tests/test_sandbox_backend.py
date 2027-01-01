@@ -178,6 +178,28 @@ class TestContainerSandboxExecutor:
         assert result.exit_code == 0
         assert result.success is True
 
+    def test_large_stdout_and_stderr_are_capped(self, tmp_path: Path) -> None:
+        """BB-1521: oversized container stdout/stderr must be truncated to a safe bound."""
+        executor = self._make_executor(tmp_path)
+        oversized_out = "x" * (128 * 1024)
+        oversized_err = "e" * (128 * 1024)
+
+        def fake_run(cmd: list[str], *args: Any, **kwargs: Any) -> MagicMock:
+            result = MagicMock()
+            result.stdout = oversized_out
+            result.stderr = oversized_err
+            result.returncode = 0
+            return result
+
+        with patch("hachi.core.security._sandbox.subprocess.run", side_effect=fake_run):
+            result = executor.execute("print('x' * 131072)")
+
+        assert result.success is True
+        assert len(result.stdout) < len(oversized_out)
+        assert "truncated" in result.stdout.lower()
+        assert len(result.stderr) < len(oversized_err)
+        assert "truncated" in result.stderr.lower()
+
     def test_failed_exit_code_maps_correctly(self, tmp_path: Path) -> None:
         executor = self._make_executor(tmp_path)
 

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hachi.core.config import read_env
+from hachi.core.security import truncate_guarded
 from hachi.core.security._process_containment import run_contained
 
 
@@ -286,6 +287,19 @@ class SandboxExecutor(SandboxBackend):
 # ---------------------------------------------------------------------------
 
 
+# Maximum stdout/stderr characters kept per stream from a container run (BB-1521).
+_MAX_CONTAINER_OUTPUT_CHARS = 64 * 1024
+
+
+def _cap_output(text: str, limit: int = _MAX_CONTAINER_OUTPUT_CHARS) -> str:
+    """Truncate *text* to *limit* characters with an explicit omission notice."""
+    if len(text) <= limit:
+        return text
+    omitted = len(text) - limit
+    note = f"[output truncated: {omitted} more characters omitted]"
+    return truncate_guarded(text, limit, note=note)
+
+
 class ContainerSandboxExecutor(SandboxBackend):
     """Hardened Docker-backed sandbox executor.
 
@@ -442,8 +456,8 @@ class ContainerSandboxExecutor(SandboxBackend):
                 )
                 duration = time.time() - start_time
                 return SandboxResult(
-                    stdout=process.stdout,
-                    stderr=process.stderr,
+                    stdout=_cap_output(process.stdout),
+                    stderr=_cap_output(process.stderr),
                     exit_code=process.returncode,
                     duration_sec=duration,
                     execution_dir=execution_dir_str,

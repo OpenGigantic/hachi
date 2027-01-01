@@ -15,14 +15,19 @@ env:
   UV_LOCKED: "1"
 
 jobs:
-  # The full Python suite on Linux, with the coverage floor from pyproject.toml.
-  # CI has no model provider key, so it catches bugs that a developer machine with a
-  # key hides, such as the keyless-boot bug (BB-96). macOS and Windows run the suite
-  # locally through scripts/preflight.py. The benchmark job removed on 2026-11-23
-  # stays removed; preflight runs the benchmark as an advisory step.
-  test:
+  # On pull requests, split the full Python suite across 4 parallel Linux runners so
+  # feedback lands in ~3-4 minutes instead of ~12+ minutes on a single 4-vCPU VM.
+  # Each shard uploads its raw coverage file; the `test` job merges them and enforces
+  # the coverage floor from pyproject.toml. Pushes to `main` skip sharding so `test`
+  # produces one consolidated QA HTML report for qa-dashboard.yml.
+  test-shard:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,9 +43,75 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev
 
-      - name: Run tests with coverage
+      - name: Run shard ${{ matrix.shard }} of 4 with coverage
+        shell: bash
         env:
-          HACHI_QA_METRICS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '0' }}
+          HACHI_QA_METRICS: "0"
+          COVERAGE_FILE: coverage-shard-${{ matrix.shard }}.dat
+        run: |
+          mapfile -t shard_files < <(uv run python scripts/ci_test_shards.py --shard "${{ matrix.shard }}" --total 4)
+          echo "Running ${#shard_files[@]} test files in shard ${{ matrix.shard }}/4"
+          uv run pytest -q -rs -n auto --maxprocesses=4 --cov --cov-report= --cov-fail-under=0 "${shard_files[@]}"
+
+      - name: Upload shard coverage data
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage-shard-${{ matrix.shard }}.dat
+          if-no-files-found: error
+          retention-days: 1
+
+  # The full Python suite on Linux, with the coverage floor from pyproject.toml.
+  # On pull requests this merges coverage from all `test-shard` runners and checks the
+  # floor. On pushes to `main` it runs the consolidated suite with HACHI_QA_METRICS=1
+  # so qa-dashboard.yml receives one complete report. CI has no model provider key, so it
+  # catches bugs that a developer machine with a key hides, such as the keyless-boot bug
+  # (BB-96). macOS and Windows run the suite locally through scripts/preflight.py.
+  test:
+    needs:
+      - test-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require all test shards to pass
+        if: >-
+          (github.event_name != 'push' || github.ref != 'refs/heads/main') &&
+          needs.test-shard.result != 'success'
+        run: exit 1
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Sync dependencies
+        run: uv sync --extra dev
+
+      - name: Download shard coverage data
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-shard-*
+          merge-multiple: true
+          path: coverage-shards
+
+      - name: Combine coverage and enforce floor
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        run: |
+          uv run coverage combine coverage-shards/coverage-shard-*.dat
+          uv run coverage report --skip-covered
+
+      - name: Run full tests with coverage and QA report (main push)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          HACHI_QA_METRICS: "1"
         run: uv run pytest -q -rs -n auto --maxprocesses=6 --cov --cov-report=term:skip-covered
 
       # qa-dashboard.yml publishes this report after the whole run passes.

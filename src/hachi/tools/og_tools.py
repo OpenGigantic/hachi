@@ -32,6 +32,9 @@ from hachi.core.skills import evaluate_assertions
 from hachi.og_engine.engine import SkillEngine
 from hachi.tools._tool_groups import describe_fitting_groups
 
+#: Default Pass-1 result cap for the ``search_skills`` tool.
+DEFAULT_SEARCH_TOP_K = 15
+
 
 def _make_search_skills(
     engine: SkillEngine, registry: ToolRegistry | None = None
@@ -43,8 +46,9 @@ def _make_search_skills(
         registry: The session's tools, if the model has to ask for some of them.
     """
 
-    def search_skills(query: str) -> str:
-        results = engine.search(query)
+    def search_skills(query: str, top_k: int | None = None) -> str:
+        limit = DEFAULT_SEARCH_TOP_K if top_k is None else top_k
+        results = engine.search(query, top_k=limit)
         skills = {node.name for node in engine.get_all_nodes()}
         tools = describe_fitting_groups(registry, query, skills) if registry else ""
         if results:
@@ -208,7 +212,14 @@ SEARCH_SKILLS_SCHEMA = {
                 "type": "string",
                 "description": "A natural language query or keywords to search for "
                 "(e.g., 'deploy production kubernetes').",
-            }
+            },
+            "top_k": {
+                "type": "integer",
+                "minimum": 1,
+                "description": (
+                    f"Maximum number of ranked matches to return (default {DEFAULT_SEARCH_TOP_K})."
+                ),
+            },
         },
         "required": ["query"],
     },
