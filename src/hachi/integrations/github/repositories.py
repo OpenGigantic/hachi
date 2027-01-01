@@ -151,7 +151,12 @@ class GitHubRepositories(GitHubService):
             raise ValueError("The requested file is not valid UTF-8 text.") from exc
         if len(text.encode("utf-8")) > _CONTENT_LIMIT:
             raise ValueError(f"File exceeds the {_CONTENT_LIMIT // 1000} KB read limit.")
-        return f"File: {payload.get('path', clean_path)}\nRef: {ref or 'default branch'}\n\n{text}"
+        blob_sha = payload.get("sha")
+        sha_line = f"\nSHA: {blob_sha}" if isinstance(blob_sha, str) and blob_sha else ""
+        return (
+            f"File: {payload.get('path', clean_path)}\n"
+            f"Ref: {ref or 'default branch'}{sha_line}\n\n{text}"
+        )
 
     def list_commits(  # noqa: PLR0913 - tool schema parameters map directly to handler kwargs
         self,
@@ -256,6 +261,22 @@ class GitHubRepositories(GitHubService):
         )
         ref_name = created.get("ref", f"refs/heads/{clean_branch}")
         return f"Created branch {clean_branch} ({ref_name}) at {sha[:7]} in {slug}."
+
+    def delete_branch(self, owner: str, repo: str, branch: str) -> str:
+        """Delete a branch from a repository after user approval."""
+        slug = _slug(owner, repo)
+        clean_branch = self.validate_ref(branch, label="branch")
+
+        approved, reason = self.require_approval(
+            action="github_delete_branch",
+            summary=f"Delete branch '{clean_branch}' in {slug}",
+            detail=f"refs/heads/{clean_branch}",
+        )
+        if not approved:
+            return f"Action not approved: {reason}"
+
+        self._delete(f"/repos/{slug}/git/refs/heads/{_encode_path(clean_branch)}")
+        return f"Deleted branch {clean_branch} in {slug}."
 
     def create_or_update_file(  # noqa: PLR0913 - tool schema parameters map directly to handler kwargs
         self,
@@ -451,6 +472,25 @@ class GitHubRepositories(GitHubService):
                 },
             },
             self.create_branch,
+        )
+        registry.register(
+            {
+                "name": "github_delete_branch",
+                "description": (
+                    "Delete a branch in a GitHub repository (for example, after a pull request "
+                    "is merged). Requires user approval."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "branch": {"type": "string"},
+                    },
+                    "required": ["owner", "repo", "branch"],
+                },
+            },
+            self.delete_branch,
         )
         registry.register(
             {
