@@ -61,3 +61,29 @@ def test_a_model_that_cannot_answer_tells_how_to_choose_another(status: int, rea
     assert reason in message
     assert "hachi models" in message
     assert "hachi config-set provider.model" in message
+
+
+def test_list_wrapped_429_error_preserves_model_and_quota_details() -> None:
+    """BB-1522: Google's OpenAI-compat endpoint wraps errors in a JSON list; extract the message."""
+    quota_message = (
+        "You exceeded your current quota, please check your plan and billing details. "
+        "For more information on this error, head to: "
+        "https://aistudio.google.com/docs/rate-limits. "
+        "To monitor your current usage, head to: https://aistudio.google.com/rate-limit.\n"
+        "* Quota exceeded for metric: generate_content_free_tier_requests, "
+        "limit: 0, model: gemini-4-neon."
+    )
+    request = httpx.Request(
+        "POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    )
+    response = httpx.Response(
+        429,
+        json=[{"error": {"code": 429, "message": quota_message, "status": "RESOURCE_EXHAUSTED"}}],
+        request=request,
+    )
+    error = httpx.HTTPStatusError("Too Many Requests", request=request, response=response)
+
+    message = failed_turn_message(error)
+
+    assert "limit: 0, model: gemini-4-neon" in message
+    assert '"error"' not in message
