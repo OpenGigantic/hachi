@@ -11980,6 +11980,23 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Always bound captured stdout and stderr from subprocesses before returning them to the agent loop.
 - Locked by: `tests/test_sandbox_backend.py::TestContainerSandboxExecutor::test_large_stdout_and_stderr_are_capped`.
 
+### BB-1078: A blocked folder that didn't exist yet could be created under another spelling
+
+- Symptom: On a Mac, Hachi could create a blocked folder such as `Verträge` by writing the `ä` as a letter and an accent, or with an invisible character in the name.
+- Root cause: The comparison of names only ignored capitals.
+  A folder that exists is also recognized by its identity on the disk, but a missing one has none.
+- Fix: `fold` in `src/hachi/core/security/_names_on_disk.py` compares names as the disks of a Mac do.
+- Avoid: Use `fold` to compare names of files for a permission, not `casefold` or `lower`.
+- Locked by: `test_a_missing_blocked_folder_cannot_be_created_under_another_spelling` in `tests/unit/core/security/test_permission_approvals.py`.
+
+### BB-1079: An invisible character in `.git` opened the data of a repository
+
+- Symptom: On a disk in the older format of the Mac (HFS+), Hachi could write a hook into `.git` when the name had a character that the disk ignores.
+- Root cause: `refuse_repository_write` compared the name without dropping these characters.
+- Fix: It drops the characters that Git itself refuses in such names.
+- Avoid: Don't compare a special name with `==` alone, because a disk can take other names for the same.
+- Locked by: `test_no_spelling_opens_the_data_of_a_repository` in `tests/unit/core/security/test_permission_approvals.py`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.

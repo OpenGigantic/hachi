@@ -10,16 +10,15 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hachi.core.security._command_policy import command_words
+from hachi.core.security._names_on_disk import fold
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-_CASE_INSENSITIVE = sys.platform in {"darwin", "win32"}
 _HOME_VARIABLES = re.compile(r"\$\{?HOME\}?(?!\w)|\$env:USERPROFILE|%USERPROFILE%", re.IGNORECASE)
 # Some programs read a file named after `@`, as in `curl -d @file`.
 _WORD_BREAKS = re.compile(r"[\s\"'`;&|()<>{},=:@]+")
@@ -29,11 +28,6 @@ _LISTING_STEMS = frozenset({"ls", "dir"})
 SEARCH_PROGRAMS = frozenset({"find", "tree"})
 _JOINED_OPTIONS = re.compile(r"-\w+")
 _MAX_JOINED_OPTIONS = 16
-
-
-def _fold(text: str) -> str:
-    """Return *text* the way the file system compares names."""
-    return text.casefold() if _CASE_INSENSITIVE else text
 
 
 def is_inside(path: Path, folder: Path) -> bool:
@@ -50,11 +44,11 @@ def find_folder_of(path: Path, folders: Iterable[Path]) -> Path | None:
     """
     resolved = path.resolve()
     lineage = (resolved, *resolved.parents)
-    names = {_fold(str(part)) for part in lineage}
+    names = {fold(str(part)) for part in lineage}
     identities: list[tuple[Path, os.stat_result]] | None = None
     for folder in folders:
         target = folder.resolve()
-        if _fold(str(target)) in names:
+        if fold(str(target)) in names:
             return folder
         if identities is None:
             identities = [(part, info) for part in lineage if (info := _stat(part)) is not None]
@@ -64,9 +58,9 @@ def find_folder_of(path: Path, folders: Iterable[Path]) -> Path | None:
             continue
         same = next((part for part, other in identities if os.path.samestat(other, info)), None)
         if same is not None:
-            missing = [_fold(name) for name in target.relative_to(place).parts]
+            missing = [fold(name) for name in target.relative_to(place).parts]
             below = resolved.relative_to(same).parts[: len(missing)]
-            if [_fold(name) for name in below] == missing:
+            if [fold(name) for name in below] == missing:
                 return folder
     return None
 
@@ -145,7 +139,7 @@ def _names_folder(text: str, folder: Path) -> bool:
     home = Path.home()
     if folder.is_relative_to(home):
         spellings.append(f"~/{folder.relative_to(home).as_posix()}")
-    return any(re.search(re.escape(_fold(item)) + r"(?![\w.-])", text) for item in spellings)
+    return any(re.search(re.escape(fold(item)) + r"(?![\w.-])", text) for item in spellings)
 
 
 def _resolved(words: Iterable[str], cwd: Path) -> list[Path]:
@@ -164,8 +158,8 @@ def _wildcard_matches(words: Iterable[str], cwd: Path, folder: Path) -> bool:
         if not re.search(r"[*?\[]", word):
             continue
         spelled = f"{Path.home()}{word[1:]}" if word[:2] in {"~", "~/"} else word
-        pattern = _fold(os.path.normpath(cwd / spelled))
-        for target in {_fold(str(folder)), _fold(str(folder.resolve()))}:
+        pattern = fold(os.path.normpath(cwd / spelled))
+        for target in {fold(str(folder)), fold(str(folder.resolve()))}:
             pairs = zip(Path(target).parts, Path(pattern).parts, strict=False)
             if all(fnmatch.fnmatchcase(name, part) for name, part in pairs):
                 return True
@@ -203,7 +197,7 @@ def blocked_folder_exposure(command: str, cwd: Path, folders: Iterable[Path]) ->
             f"Name the folder right after {Path(arguments[0]).stem}, or use find_files, which "
             "leaves blocked directories out."
         )
-    text = _fold(expanded)
+    text = fold(expanded)
     for folder in folders:
         is_contained = any(is_inside(folder, path) for path in containers)
         is_used = (
