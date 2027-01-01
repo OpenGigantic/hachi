@@ -14,6 +14,21 @@ if TYPE_CHECKING:
 
 _PROJECT_LIMIT = 100
 _CONTENT_LIMIT = 200_000
+_PIPELINE_STATUSES = frozenset(
+    {
+        "created",
+        "waiting_for_resource",
+        "preparing",
+        "pending",
+        "running",
+        "success",
+        "failed",
+        "canceled",
+        "skipped",
+        "manual",
+        "scheduled",
+    }
+)
 
 
 class GitLabProjects(GitLabService):
@@ -110,6 +125,41 @@ class GitLabProjects(GitLabService):
             raise ValueError(f"File exceeds the {_CONTENT_LIMIT // 1000} KB read limit.")
         return f"File: {file_path}\nRef: {ref or 'default branch'}\n\n{text}"
 
+    def list_pipelines(
+        self,
+        project: str,
+        ref: str = "",
+        status: str = "",
+        limit: int = 20,
+    ) -> str:
+        """List recent CI/CD pipelines for a GitLab project."""
+        limit = max(1, min(int(limit), _PROJECT_LIMIT))
+        params: dict[str, object] = {"per_page": limit, "page": 1}
+        if ref:
+            params["ref"] = self.validate_ref(ref, label="ref")
+        if status:
+            clean_status = status.strip().lower()
+            if clean_status not in _PIPELINE_STATUSES:
+                raise ValueError(f"Unsupported GitLab pipeline status: {status!r}.")
+            params["status"] = clean_status
+
+        payload = self._get(f"/projects/{self.project_id(project)}/pipelines", params)
+        if not isinstance(payload, list):
+            raise RuntimeError("GitLab returned an unexpected pipeline list.")
+        if not payload:
+            return "No pipelines found."
+        lines = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            sha = str(item.get("sha", "unknown"))[:7]
+            lines.append(
+                f"- #{item.get('id', 'unknown')} [{item.get('status', 'unknown')}] "
+                f"ref={item.get('ref', 'unknown')} ({sha})\n  "
+                f"Updated: {item.get('updated_at', 'unknown')}\n  {item.get('web_url', '')}"
+            )
+        return "\n".join(lines) if lines else "No pipelines found."
+
     def register_tools(self, registry: ToolRegistry) -> None:
         registry.register(
             {
@@ -172,4 +222,24 @@ class GitLabProjects(GitLabService):
                 },
             },
             self.read_file,
+        )
+        registry.register(
+            {
+                "name": "gitlab_list_pipelines",
+                "description": (
+                    "List recent CI/CD pipelines in a GitLab project, optionally filtered by "
+                    "branch ref or status."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "project": {"type": "string"},
+                        "ref": {"type": "string"},
+                        "status": {"type": "string"},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": _PROJECT_LIMIT},
+                    },
+                    "required": ["project"],
+                },
+            },
+            self.list_pipelines,
         )

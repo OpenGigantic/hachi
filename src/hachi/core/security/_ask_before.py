@@ -54,7 +54,9 @@ _TOOLS_THAT_ASK = _words(
     "google_delete_event google_delete_task google_delete_contact "
     "github_create_issue github_update_issue github_comment_on_issue "
     "github_create_pull_request github_merge_pull_request github_comment_on_pull_request "
-    "github_create_branch github_create_or_update_file"
+    "github_create_branch github_create_or_update_file "
+    "gitlab_create_merge_request gitlab_comment_on_merge_request gitlab_merge_merge_request "
+    "gitlab_create_issue gitlab_comment_on_issue"
 )
 _DELETES_BY_NAME = re.compile(
     r"delete|remove|trash|unlink|purge|erase|wipe|(^|[_-])rm(dir)?([_-]|$)", re.IGNORECASE
