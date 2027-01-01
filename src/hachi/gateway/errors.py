@@ -184,13 +184,21 @@ def _failed_turn_response(*, status_code: int, code: str, message: str) -> JSONR
     return error_response(status_code=status_code, code=code, message=shown)
 
 
+def _unwrap_error_body(body: object) -> dict[str, Any] | None:
+    """Return the first dict entry when an upstream provider wraps errors in a JSON list."""
+    if isinstance(body, list) and body and isinstance(body[0], dict):
+        return body[0]
+    return body if isinstance(body, dict) else None
+
+
 def _extract_httpx_error_message(response: httpx.Response) -> str:
     """Pull a human-readable error message from an upstream provider HTTP response."""
     try:
-        body: Any = response.json()
+        raw_body: Any = response.json()
     except (ValueError, httpx.StreamError):  # Not JSON, or a stream that nobody has read.
-        body = None
-    if isinstance(body, dict):
+        raw_body = None
+    body = _unwrap_error_body(raw_body)
+    if body is not None:
         err = body.get("error")
         if isinstance(err, dict) and isinstance(err.get("message"), str) and err["message"].strip():
             return read_error(err)
@@ -214,8 +222,8 @@ def _status_alone(response: httpx.Response) -> str:
 
 def _find_reason(exc: BaseException, response: httpx.Response) -> str:
     """Return the provider's own words, which the Anthropic SDK keeps in the error's body."""
-    body = getattr(exc, "body", None)
-    err = body.get("error") if isinstance(body, dict) else None
+    body = _unwrap_error_body(getattr(exc, "body", None))
+    err = body.get("error") if body is not None else None
     message = err.get("message") if isinstance(err, dict) else None
     if isinstance(message, str) and message:
         return message

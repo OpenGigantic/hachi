@@ -11980,6 +11980,14 @@ The agent pays far more attention to a comment beside the function than to a doc
 - Avoid: Always bound captured stdout and stderr from subprocesses before returning them to the agent loop.
 - Locked by: `tests/test_sandbox_backend.py::TestContainerSandboxExecutor::test_large_stdout_and_stderr_are_capped`.
 
+### BB-1522: List-wrapped provider JSON errors dumped truncated raw JSON instead of the error message
+
+- Symptom: On HTTP 429 quota failures from Google Gemini's OpenAI-compatible endpoint (`[{"error": {"code": 429, "message": "..."}}]`), the gateway showed raw JSON truncated at 300 characters, hiding the failing model name and quota limit (`limit: 0`).
+- Root cause: `_extract_httpx_error_message` and `_find_reason` in `src/hachi/gateway/errors.py` only checked `isinstance(body, dict)`, so JSON-array error responses skipped JSON extraction and fell back to `response.text[:300]`.
+- Fix: Unwrap single-element or leading-dict JSON arrays via `_unwrap_error_body` before reading `error.message` (and `read_error`).
+- Avoid: Don't assume upstream provider JSON error bodies are always top-level objects; Gemini's OpenAI-compatible API wraps them in a JSON array.
+- Locked by: `tests/unit/gateway/test_provider_reply_errors.py::test_list_wrapped_429_error_preserves_model_and_quota_details`.
+
 <!--
 When you fix a bug: add BB-N here with a one-line Avoid rule, link the locking test, and (if the constraint is subtle) drop a comment next to the code itself.
 The agent pays far more attention to a comment beside the function than to a doc three directories away.
