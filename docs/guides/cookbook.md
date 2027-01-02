@@ -107,8 +107,8 @@ The exit status says whether the task was finished:
 | Exit status | Meaning |
 |:--|:--|
 | 0 | The task is finished. |
-| 1 | The task failed: Hachi couldn't start, the model sent an error, a web page, or an empty reply, the model declined the task, or the reply broke off. |
-| 2 | The command was used the wrong way, for example without a prompt. |
+| 1 | The task failed: Hachi couldn't start, the conversation is open in another Hachi or can't be read, the model sent an error, a web page, or an empty reply, the model declined the task, or the reply broke off. |
+| 2 | The command was used the wrong way, for example without a prompt or with the id of an unknown or closed conversation. |
 | 3 | Hachi stopped before the task was finished: at a spending, step, or time limit, or at a limit of the model for its output or its context window. |
 | 130 | You pressed Ctrl+C, or another program stopped Hachi. The conversation keeps the part that arrived. |
 
@@ -117,6 +117,15 @@ if ! hachi run --once "Update the changelog" > reply.txt; then
   echo "The task isn't finished" >&2
 fi
 ```
+
+Each run starts a new conversation, and prints its id as `Conversation: ID` on stderr when it has an answer.
+To ask about that answer, run the next task in the same conversation:
+
+```bash
+hachi run --once "Shorten that to one sentence" --session 6f1c2d3e4a5b6c7d
+```
+
+If another Hachi has the conversation open, such as `hachi serve` or the terminal app, stop that one first.
 
 ## Work with files and tables
 

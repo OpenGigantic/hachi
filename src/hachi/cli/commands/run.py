@@ -10,9 +10,10 @@ from rich.console import Console
 from hachi.cli.launch import _launch_assistant, _run_once, _run_repl
 
 console = Console()
+errors = Console(stderr=True)
 
 
-def run(
+def run(  # noqa: PLR0913 - Typer exposes CLI flags as flat parameters
     prompt: str | None = typer.Argument(
         None,
         help="One-shot task text. With this (or --once) Hachi runs a single turn, "
@@ -41,12 +42,18 @@ def run(
         "-c",
         help="Resume the most recent session.",
     ),
+    session_id: str | None = typer.Option(
+        None,
+        "--session",
+        help="Run the task in this conversation. `hachi session list` shows the full ids.",
+    ),
 ) -> None:
     """Start Hachi.
 
     Default: Textual TUI.
     One-shot: ``hachi run --once "your task"`` (or pipe a prompt via stdin) runs a
     single turn, prints the reply, and exits without the TUI. Useful in scripts and CI.
+    It starts a new conversation, unless --session names an earlier one.
     Fallback: pass --repl for the legacy terminal REPL.
 
     Exit status of a one-shot run: 0 when the task is finished, 1 when it failed, 2 for
@@ -64,6 +71,13 @@ def run(
         )
         raise typer.Exit(2)
 
+    if session_id is not None and (resume or continue_latest or not (once or prompt)):
+        errors.print(
+            "[bold red]Error:[/] --session needs a task, and it doesn't go with --resume or "
+            '--continue. Run `hachi run --once "your task" --session ID`.'
+        )
+        raise typer.Exit(2)
+
     # One-shot: an explicit --once, or any positional prompt, means "single turn,
     # no TUI". --once with no argument reads the prompt from stdin when piped.
     if once or prompt is not None:
@@ -76,7 +90,7 @@ def run(
                 'argument (hachi run --once "your task") or pipe it via stdin.'
             )
             raise typer.Exit(2)
-        _run_once(text)
+        _run_once(text, session_id)
         return
 
     _launch_assistant(repl=repl, resume=resume, continue_latest=continue_latest)

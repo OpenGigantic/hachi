@@ -18,6 +18,7 @@ from hachi.core.storage import LiveMarks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from contextlib import AbstractContextManager
 
     from hachi.core.sessions._open import ConnectionLock
 
@@ -235,6 +236,14 @@ class SessionLinks:
         held.enter_context(self._open.hold(saved_id, run))
         self._held.callback(held.close)
         return held.close
+
+    def hold_alone(self, saved_id: str) -> AbstractContextManager[None]:
+        """Keep a conversation for this process, for as long as the block runs.
+
+        Raises:
+            BlockingIOError: On entering the block, if another process has it open.
+        """
+        return self._open.hold(saved_id, rank=1, alone=True)  # As a gateway session.
 
     def release(self) -> None:
         """End what :meth:`hold` began."""
