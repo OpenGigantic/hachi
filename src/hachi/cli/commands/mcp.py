@@ -206,3 +206,121 @@ def mcp_remove(
         f"[green]Removed[/green] {name} from {' and '.join(places)}\n"
         "[dim]Chats that are open keep it until you restart Hachi.[/dim]"
     )
+
+
+_DEFAULT_OAUTH_REDIRECT_URI = "http://127.0.0.1:8789/callback"
+
+
+@mcp_app.command("auth")
+def mcp_auth(
+    name: str = typer.Argument(..., help="Configured remote MCP server name."),
+    server_url: str | None = typer.Option(
+        None, "--url", help="Remote MCP server URL (defaults to configured server URL)."
+    ),
+    client_id: str | None = typer.Option(
+        None, "--client-id", help="Pre-registered OAuth client ID (skips dynamic registration)."
+    ),
+    code: str | None = typer.Option(
+        None,
+        "--code",
+        help="Authorization code to exchange immediately (non-interactive flow).",
+    ),
+    code_verifier: str | None = typer.Option(
+        None,
+        "--code-verifier",
+        help="PKCE code_verifier matching --code.",
+    ),
+) -> None:
+    """Authenticate against a remote MCP server with OAuth 2.1 and PKCE S256."""
+    import secrets as _secrets
+
+    from hachi.core.mcp import (
+        MCPOAuthError,
+        MCPOAuthTokenStore,
+        OAuthAuthorizationRequest,
+        OAuthCodeExchangeRequest,
+        build_authorization_url,
+        discover_oauth_metadata,
+        exchange_authorization_code,
+        generate_pkce_challenge,
+        register_dynamic_client,
+    )
+
+    redirect_uri = _DEFAULT_OAUTH_REDIRECT_URI
+    resolved_url = server_url or str(
+        _load_usable_settings(errors).mcp_servers.get(name, {}).get("url", "")
+    )
+    if not resolved_url:
+        console.print(
+            f"[red]No URL configured for MCP server {escape(name)!r}.[/red] "
+            "Pass --url or configure it in settings.toml."
+        )
+        raise typer.Exit(2)
+
+    try:
+        prm, as_meta = discover_oauth_metadata(resolved_url)
+        resolved_client_id = client_id
+        client_secret: str | None = None
+        if not resolved_client_id:
+            if not as_meta.registration_endpoint:
+                raise MCPOAuthError(
+                    "Server does not advertise dynamic registration; pass --client-id."
+                )
+            resolved_client_id, client_secret = register_dynamic_client(
+                as_meta.registration_endpoint, redirect_uri
+            )
+
+        resource = prm.resource if prm is not None else resolved_url
+        if code:
+            if not code_verifier:
+                raise MCPOAuthError("--code-verifier is required when passing --code.")
+            token = exchange_authorization_code(
+                OAuthCodeExchangeRequest(
+                    token_endpoint=as_meta.token_endpoint,
+                    client_id=resolved_client_id,
+                    code=code,
+                    redirect_uri=redirect_uri,
+                    code_verifier=code_verifier,
+                    client_secret=client_secret,
+                    resource=resource,
+                )
+            )
+            MCPOAuthTokenStore().save(name, token)
+            console.print(f"[green]Stored OAuth 2.1 token for MCP server {escape(name)}.[/green]")
+            return
+
+        pkce = generate_pkce_challenge()
+        state = _secrets.token_urlsafe(24)
+        auth_url = build_authorization_url(
+            OAuthAuthorizationRequest(
+                authorization_endpoint=as_meta.authorization_endpoint,
+                client_id=resolved_client_id,
+                redirect_uri=redirect_uri,
+                pkce=pkce,
+                state=state,
+                resource=resource,
+            )
+        )
+    except MCPOAuthError as exc:
+        console.print(f"[red]OAuth error:[/red] {escape(exc.detail)}")
+        raise typer.Exit(1) from exc
+
+    console.print(f"[bold]Authorize MCP server {escape(name)}[/bold]\n")
+    console.print(f"Open: {auth_url}\n")
+    console.print(
+        "Then finish with:\n"
+        f"  [cyan]hachi mcp auth {escape(name)} --url {escape(resolved_url)} "
+        f"--client-id {escape(resolved_client_id)} --code <CODE> "
+        f"--code-verifier {pkce.code_verifier}[/cyan]"
+    )
+
+
+@mcp_app.command("auth-logout")
+def mcp_auth_logout(
+    name: str = typer.Argument(..., help="MCP server name whose OAuth token should be removed."),
+) -> None:
+    """Remove a stored OAuth 2.1 token for a remote MCP server."""
+    from hachi.core.mcp import MCPOAuthTokenStore
+
+    MCPOAuthTokenStore().delete(name)
+    console.print(f"[green]Removed stored OAuth token for MCP server {escape(name)}.[/green]")
