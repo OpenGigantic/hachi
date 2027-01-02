@@ -1,0 +1,12 @@
+{
+  "case": "negative_missing_report",
+  "observations": {
+    "contact_report_written": {
+      "report_exists": false,
+      "contact_count": 0
+    },
+    "report_summary_present": {
+      "text": ""
+    }
+  }
+}

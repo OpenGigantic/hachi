@@ -1,0 +1,12 @@
+{
+  "case": "positive_verified_brief",
+  "observations": {
+    "citations_resolved": {
+      "citations_resolved": true,
+      "unresolved_count": 0
+    },
+    "source_url_live": {
+      "status_code": 200
+    }
+  }
+}

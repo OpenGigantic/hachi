@@ -1,3 +1,4 @@
+manifest_version = 2
 id = "finance-agent"
 semver = "1.0.0"
 min_agent_version = "0.1.0"
@@ -11,6 +12,71 @@ scopes = [
 
 fs_paths = []
 
-[schedule_budget]
+[budgets]
 max_runs_per_day = 12
 max_cost_per_run = 0.10
+max_tool_calls_per_run = 20
+max_side_effects_per_run = 0
+
+[provenance]
+publisher = "OpenGigantic"
+license = "Apache-2.0"
+source_url = "https://github.com/OpenGigantic/hachi"
+created_at = "2026-12-24"
+
+[[inputs]]
+id = "sheet_id"
+type = "string"
+required = true
+description = "Spreadsheet identifier containing transactions to categorize."
+
+[[outputs]]
+id = "expense_report"
+type = "report"
+required = true
+description = "Categorized transaction report with verified receipt totals."
+
+[[verification]]
+id = "receipt_amount_matches"
+description = "Confirm categorized receipt amount matches source ledger."
+kind = "fixture_assert"
+required = true
+max_attempts = 1
+timeout_seconds = 15
+
+[verification.expectation]
+amount_matches = true
+
+[[verification]]
+id = "category_summary_present"
+description = "Confirm categorized expense summary is present."
+kind = "content_contains"
+required = true
+max_attempts = 1
+timeout_seconds = 15
+
+[verification.expectation]
+contains = ["Categorized expense"]
+
+[[tests]]
+id = "categorized_receipt_passes"
+description = "Matching receipt amount passes verification."
+fixture = "fixtures/positive_categorized_receipt.json"
+
+[tests.expect]
+receipt_amount_matches = "passed"
+category_summary_present = "passed"
+
+[[tests]]
+id = "mismatched_receipt_amount_fails"
+description = "Negative case: mismatched receipt amount fails verification."
+fixture = "fixtures/negative_mismatched_amount.json"
+
+[tests.expect]
+receipt_amount_matches = "failed"
+category_summary_present = "passed"
+
+[sha256s]
+"finance_agent.og" = "89882cd20d4e507dbc7df634f019677d8ab38ef7c78ecfbb3d1cb289643eefd4"
+"fixtures/negative_mismatched_amount.json" = "8991c903ae5b10ad04549b51c294be34d7f17f5866233f14a0bace40b5384c5e"
+"fixtures/positive_categorized_receipt.json" = "1547ad17cca8d2c8cd6ae548013335fd083fd2a38770c2c6e663555c8e50b527"

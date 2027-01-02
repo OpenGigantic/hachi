@@ -1,0 +1,12 @@
+{
+  "case": "positive_categorized_receipt",
+  "observations": {
+    "receipt_amount_matches": {
+      "amount_matches": true,
+      "currency": "USD"
+    },
+    "category_summary_present": {
+      "text": "Categorized expense: Cloud Hosting ($42.00 USD)."
+    }
+  }
+}

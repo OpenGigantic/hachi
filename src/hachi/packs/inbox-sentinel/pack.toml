@@ -1,3 +1,4 @@
+manifest_version = 2
 id = "inbox-sentinel"
 semver = "1.0.0"
 min_agent_version = "0.1.0"
@@ -12,6 +13,73 @@ scopes = [
 
 fs_paths = []
 
-[schedule_budget]
-max_runs_per_day = 96   # up to every 15 min for focus sessions
+[budgets]
+max_runs_per_day = 96
 max_cost_per_run = 0.05
+max_tool_calls_per_run = 15
+max_side_effects_per_run = 10
+
+[provenance]
+publisher = "OpenGigantic"
+license = "Apache-2.0"
+source_url = "https://github.com/OpenGigantic/hachi"
+created_at = "2026-12-24"
+
+[[inputs]]
+id = "mailbox_query"
+type = "string"
+required = false
+default = "is:unread"
+description = "Gmail query selecting messages to triage."
+
+[[outputs]]
+id = "triage_summary"
+type = "message"
+required = true
+description = "Summary of applied labels and escalated messages."
+
+[[verification]]
+id = "triage_label_applied"
+description = "Confirm the expected urgency label was applied to the email thread."
+kind = "remote_readback"
+required = true
+max_attempts = 2
+timeout_seconds = 20
+
+[verification.expectation]
+label = "Urgent"
+applied = true
+
+[[verification]]
+id = "triage_summary_present"
+description = "Confirm the triage summary describes the applied label."
+kind = "content_contains"
+required = true
+max_attempts = 1
+timeout_seconds = 15
+
+[verification.expectation]
+contains = ["Triaged message"]
+
+[[tests]]
+id = "triaged_email_passes"
+description = "Urgent email receives the Urgent label and summary."
+fixture = "fixtures/positive_triaged_email.json"
+
+[tests.expect]
+triage_label_applied = "passed"
+triage_summary_present = "passed"
+
+[[tests]]
+id = "wrong_label_fails"
+description = "Negative case: wrong Gmail label fails verification."
+fixture = "fixtures/negative_wrong_label.json"
+
+[tests.expect]
+triage_label_applied = "failed"
+triage_summary_present = "passed"
+
+[sha256s]
+"fixtures/negative_wrong_label.json" = "4258e3ede8377d788900aa6480f82486b15ed16d3dec7540dddfe2dccbd60040"
+"fixtures/positive_triaged_email.json" = "fd5d9c07cf7a46dd9b8637f23196da6b29806008866e789e441535dd96307c9b"
+"inbox_sentinel.og" = "9e0f59768f606fe97d65e221742266561328de8ba1d61bb8a948842c2a5c02b9"

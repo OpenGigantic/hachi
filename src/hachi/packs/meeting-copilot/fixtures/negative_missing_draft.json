@@ -1,0 +1,12 @@
+{
+  "case": "negative_missing_draft",
+  "observations": {
+    "minutes_draft_saved": {
+      "draft_exists": false,
+      "has_action_items": false
+    },
+    "minutes_content_present": {
+      "text": ""
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "case": "positive_triaged_email",
+  "observations": {
+    "triage_label_applied": {
+      "label": "Urgent",
+      "applied": true
+    },
+    "triage_summary_present": {
+      "text": "Triaged message: Urgent label applied and escalation drafted."
+    }
+  }
+}

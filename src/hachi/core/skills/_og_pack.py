@@ -24,6 +24,14 @@ from typing import Any
 import tomlkit
 
 from hachi.core.security import safe_extract
+from hachi.core.skills._pack_v2 import (
+    MANIFEST_VERSION_V1,
+    MANIFEST_VERSION_V2,
+    PackManifestV2Extras,
+    parse_v2_manifest_extras,
+    validate_signature_format,
+)
+from hachi.core.skills._pack_v2_runner import render_v2_consent_lines, stage_pack_fixtures
 
 # ---------------------------------------------------------------------------
 # Scope vocabulary
@@ -48,6 +56,10 @@ SCOPE_DESCRIPTIONS: dict[str, str] = {
     "fs.read": "Read local files",
     "fs.write": "Write local files",
     "web.browse": "Fetch web pages",
+    "browse_web.read": "Search and read web pages",
+    "contacts.read": "Read contacts",
+    "memory.write": "Save facts and notes to Hachi memory",
+    "sheets.read": "Read Google Sheets spreadsheets",
     "schedule.add": "Create scheduled tasks",
 }
 
@@ -105,6 +117,8 @@ class OgPackManifest:
     signature: str = ""
     description: str = ""
     author: str = ""
+    manifest_version: int = MANIFEST_VERSION_V1
+    v2: PackManifestV2Extras | None = None
 
     def scope_ids(self) -> frozenset[str]:
         return frozenset(s.id for s in self.scopes)
@@ -150,18 +164,35 @@ def parse_pack_toml(data: bytes | str) -> OgPackManifest:
         raise ValueError("pack.toml must have an 'id' field")
     pack_id = _validate_pack_id(pack_id)
 
+    raw_version = raw.get("manifest_version", MANIFEST_VERSION_V1)
+    if isinstance(raw_version, bool) or raw_version not in (
+        MANIFEST_VERSION_V1,
+        MANIFEST_VERSION_V2,
+    ):
+        raise ValueError(f"Unsupported pack manifest_version: {raw_version!r}")
+    manifest_version = int(raw_version)
+
+    v2_extras: PackManifestV2Extras | None = None
+    if manifest_version == MANIFEST_VERSION_V2:
+        v2_extras = parse_v2_manifest_extras(raw, SCOPE_DESCRIPTIONS)
+        budget = ScheduleBudget(
+            max_runs_per_day=v2_extras.budgets.max_runs_per_day,
+            max_cost_per_run=v2_extras.budgets.max_cost_per_run,
+        )
+    else:
+        validate_signature_format(str(raw.get("signature", "")))
+        sb_raw = raw.get("schedule_budget")
+        budget_raw = sb_raw if isinstance(sb_raw, dict) else {}
+        budget = ScheduleBudget(
+            max_runs_per_day=int(budget_raw.get("max_runs_per_day", 0)),
+            max_cost_per_run=float(budget_raw.get("max_cost_per_run", 0.0)),
+        )
+
     scope_raw = raw.get("scopes", [])
     scopes = tuple(
         PackScope(id=str(s), description=describe_scope(str(s)))
         for s in scope_raw
         if isinstance(s, str)
-    )
-
-    sb_raw = raw.get("schedule_budget")
-    budget_raw = sb_raw if isinstance(sb_raw, dict) else {}
-    budget = ScheduleBudget(
-        max_runs_per_day=int(budget_raw.get("max_runs_per_day", 0)),
-        max_cost_per_run=float(budget_raw.get("max_cost_per_run", 0.0)),
     )
 
     sha256s_raw = raw.get("sha256s", {}) if isinstance(raw.get("sha256s"), dict) else {}
@@ -181,6 +212,8 @@ def parse_pack_toml(data: bytes | str) -> OgPackManifest:
         signature=str(raw.get("signature", "")),
         description=str(raw.get("description", "")),
         author=str(raw.get("author", "")),
+        manifest_version=manifest_version,
+        v2=v2_extras,
     )
 
 
@@ -226,6 +259,7 @@ def render_consent_sheet(manifest: OgPackManifest, *, update: bool = False) -> s
         if budget.max_cost_per_run:
             lines.append(f"    ·  max ${budget.max_cost_per_run:.4f} per run")
 
+    lines.extend(render_v2_consent_lines(manifest))
     lines.append("\n  Skills are data: no install-time code execution.")
     lines.append(f"{'─' * 60}\n")
     return "\n".join(lines)
@@ -439,6 +473,7 @@ def install_ogpack_from_dir(
             shutil.copy2(og_file, dst)
             installed.append(str(rel))
 
+        stage_pack_fixtures(source_root, stage_root, manifest)
         shutil.copy2(toml_path, stage_dir / _PACK_META_FILE)
 
         failures = verify_pack_checksums(stage_dir, manifest)

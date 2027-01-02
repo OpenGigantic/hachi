@@ -1,0 +1,12 @@
+{
+  "case": "negative_wrong_label",
+  "observations": {
+    "triage_label_applied": {
+      "label": "Newsletter",
+      "applied": true
+    },
+    "triage_summary_present": {
+      "text": "Triaged message: Urgent label applied and escalation drafted."
+    }
+  }
+}

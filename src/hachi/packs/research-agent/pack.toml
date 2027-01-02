@@ -1,3 +1,4 @@
+manifest_version = 2
 id = "research-agent"
 semver = "1.0.0"
 min_agent_version = "0.1.0"
@@ -11,6 +12,72 @@ scopes = [
 
 fs_paths = []
 
-[schedule_budget]
+[budgets]
 max_runs_per_day = 24
 max_cost_per_run = 0.25
+max_tool_calls_per_run = 30
+max_side_effects_per_run = 10
+
+[provenance]
+publisher = "OpenGigantic"
+license = "Apache-2.0"
+source_url = "https://github.com/OpenGigantic/hachi"
+created_at = "2026-12-24"
+
+[[inputs]]
+id = "topic"
+type = "string"
+required = true
+description = "Research question or topic to investigate."
+
+[[outputs]]
+id = "research_brief"
+type = "report"
+required = true
+description = "Evidence-backed research report with resolved citations."
+
+[[verification]]
+id = "citations_resolved"
+description = "Confirm every citation in the research brief resolves cleanly."
+kind = "fixture_assert"
+required = true
+max_attempts = 1
+timeout_seconds = 15
+
+[verification.expectation]
+citations_resolved = true
+unresolved_count = 0
+
+[[verification]]
+id = "source_url_live"
+description = "Confirm cited source URLs returned a reachable HTTP status."
+kind = "url_reachable"
+required = true
+max_attempts = 2
+timeout_seconds = 20
+
+[verification.expectation]
+status_code = 200
+
+[[tests]]
+id = "verified_brief_passes"
+description = "Resolved citations and reachable source URLs pass verification."
+fixture = "fixtures/positive_verified_brief.json"
+
+[tests.expect]
+citations_resolved = "passed"
+source_url_live = "passed"
+
+[[tests]]
+id = "unresolved_citation_fails"
+description = "Negative case: unresolved citation fails verification."
+fixture = "fixtures/negative_unresolved_citation.json"
+
+[tests.expect]
+citations_resolved = "failed"
+source_url_live = "failed"
+
+[sha256s]
+"fixtures/negative_unresolved_citation.json" = "98ab1a84337ceb73d09bb3fc0c355116ab8c33c57e95e6a37449d1a06f8827ed"
+"fixtures/positive_verified_brief.json" = "e295e5f6d7373edb6bb4272767c2957de3f18fe0f4f04a311ab5ce143de3ddc5"
+"research_agent.og" = "6454030d82676fc950b83cf413b73bcd2831231c2ecc3292a55cfa81484b8fe6"
