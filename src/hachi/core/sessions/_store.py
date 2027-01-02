@@ -27,6 +27,7 @@ from hachi.core.security import redact_secrets
 from hachi.core.sessions import (
     _modality_spend,
     _open,
+    _receipts,
     _saved_costs,
     _session_links,
     _turn_search,
@@ -174,6 +175,7 @@ class SessionStore(TranscriptRewindMixin):
         _saved_costs.repair_saved_costs(self._conn)
         self.turns = _turn_search.TurnStore(self._conn, self._lock)
         self.links = _session_links.SessionLinks(self._conn, self._lock)
+        self.receipts = _receipts.ReceiptStore(self._conn, self._lock)
 
     def _migrate_schema(self) -> None:
         """Apply additive migrations to databases created by older versions.
