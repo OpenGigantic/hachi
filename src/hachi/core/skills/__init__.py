@@ -33,6 +33,25 @@ if TYPE_CHECKING:
         render_scope_diff,
     )
     from hachi.core.skills._pack_index import DEFAULT_INDEX_URL, fetch_pack_index, load_cached_index
+    from hachi.core.skills._pack_v2 import (
+        MANIFEST_VERSION_V1,
+        MANIFEST_VERSION_V2,
+        PackBudgets,
+        PackInput,
+        PackManifestV2Extras,
+        PackOutput,
+        PackProvenance,
+        PackTestCase,
+        PackVerification,
+    )
+    from hachi.core.skills._pack_v2_runner import (
+        PackTestReport,
+        PackTestResult,
+        PackValidationReport,
+        compute_pack_sha256s,
+        run_pack_tests,
+        validate_pack_dir,
+    )
     from hachi.core.skills._skill_packs import install_core_skill_packs, install_skill_pack
 
 _EXPORTS = {
@@ -58,17 +77,45 @@ _EXPORTS = {
     "render_consent_sheet": "_og_pack",
     "render_scope_diff": "_og_pack",
     "DEFAULT_INDEX_URL": "_pack_index",
+    "MANIFEST_VERSION_V1": "_pack_v2",
+    "MANIFEST_VERSION_V2": "_pack_v2",
+    "PackBudgets": "_pack_v2",
+    "PackInput": "_pack_v2",
+    "PackManifestV2Extras": "_pack_v2",
+    "PackOutput": "_pack_v2",
+    "PackProvenance": "_pack_v2",
+    "PackTestCase": "_pack_v2",
+    "PackTestReport": "_pack_v2_runner",
+    "PackTestResult": "_pack_v2_runner",
+    "PackValidationReport": "_pack_v2_runner",
+    "PackVerification": "_pack_v2",
+    "compute_pack_sha256s": "_pack_v2_runner",
     "fetch_pack_index": "_pack_index",
     "load_cached_index": "_pack_index",
+    "run_pack_tests": "_pack_v2_runner",
+    "validate_pack_dir": "_pack_v2_runner",
     "install_core_skill_packs": "_skill_packs",
     "install_skill_pack": "_skill_packs",
 }
 
 __all__ = [
     "DEFAULT_INDEX_URL",
+    "MANIFEST_VERSION_V1",
+    "MANIFEST_VERSION_V2",
     "OgPackManifest",
+    "PackBudgets",
+    "PackInput",
+    "PackManifestV2Extras",
+    "PackOutput",
+    "PackProvenance",
     "PackScope",
+    "PackTestCase",
+    "PackTestReport",
+    "PackTestResult",
+    "PackValidationReport",
+    "PackVerification",
     "ScheduleBudget",
+    "compute_pack_sha256s",
     "evaluate_assertions",
     "fetch_pack_index",
     "get_installed_manifest",
@@ -91,6 +138,8 @@ __all__ = [
     "remove_pack",
     "render_consent_sheet",
     "render_scope_diff",
+    "run_pack_tests",
+    "validate_pack_dir",
 ]
 
 if not TYPE_CHECKING:

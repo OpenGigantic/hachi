@@ -320,3 +320,51 @@ def pack_index_show() -> None:
     for entry in index.packs:
         description = entry.description or EMPTY_VALUE
         console.print(f"[bold]{entry.id}[/bold] v{entry.semver}  {description}")
+
+
+@ogpack_app.command("validate")
+def ogpack_validate(
+    source: str = typer.Argument(..., help="Path to an unpacked worker pack directory."),
+) -> None:
+    """Validate a pack manifest, checksums, and fixtures with no side effects."""
+    from hachi.core.skills import validate_pack_dir
+
+    source_path = Path(source).resolve()
+    report = validate_pack_dir(source_path)
+    if not report.valid:
+        console.print(f"[red]Pack validation failed[/red] ({source_path}):")
+        for error in report.errors:
+            console.print(f"  - {error}")
+        raise typer.Exit(1)
+
+    console.print(
+        f"[green]Valid pack[/green]: [bold]{report.pack_id}[/bold] "
+        f"(manifest v{report.manifest_version})"
+    )
+
+
+@ogpack_app.command("test")
+def ogpack_test(
+    source: str = typer.Argument(..., help="Path to an unpacked v2 worker pack directory."),
+) -> None:
+    """Run a worker pack's declarative offline fixture tests with no network or live writes."""
+    from hachi.core.skills import run_pack_tests
+
+    source_path = Path(source).resolve()
+    try:
+        report = run_pack_tests(source_path)
+    except ValueError as exc:
+        console.print(f"[red]Pack tests failed to run:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    for item in report.results:
+        badge = "[green]PASS[/green]" if item.passed else "[red]FAIL[/red]"
+        console.print(f"  {badge} {item.test_id} ({item.fixture})")
+        for mismatch in item.mismatches:
+            console.print(f"    - {mismatch}")
+
+    if not report.passed:
+        raise typer.Exit(1)
+    console.print(
+        f"[green]All {len(report.results)} pack test(s) passed[/green] for {report.pack_id}."
+    )

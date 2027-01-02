@@ -1,3 +1,4 @@
+manifest_version = 2
 id = "meeting-copilot"
 semver = "1.0.0"
 min_agent_version = "0.1.0"
@@ -12,6 +13,72 @@ scopes = [
 
 fs_paths = []
 
-[schedule_budget]
-max_runs_per_day = 0   # on-demand only, no scheduled runs
+[budgets]
+max_runs_per_day = 0
 max_cost_per_run = 0.10
+max_tool_calls_per_run = 20
+max_side_effects_per_run = 5
+
+[provenance]
+publisher = "OpenGigantic"
+license = "Apache-2.0"
+source_url = "https://github.com/OpenGigantic/hachi"
+created_at = "2026-12-24"
+
+[[inputs]]
+id = "event_id"
+type = "string"
+required = true
+description = "Calendar event identifier for the meeting."
+
+[[outputs]]
+id = "meeting_minutes"
+type = "file"
+required = true
+description = "Structured meeting minutes document saved to Drive."
+
+[[verification]]
+id = "minutes_draft_saved"
+description = "Confirm the meeting minutes draft was saved with action items."
+kind = "remote_readback"
+required = true
+max_attempts = 2
+timeout_seconds = 20
+
+[verification.expectation]
+draft_exists = true
+has_action_items = true
+
+[[verification]]
+id = "minutes_content_present"
+description = "Confirm the minutes body includes action items."
+kind = "content_contains"
+required = true
+max_attempts = 1
+timeout_seconds = 15
+
+[verification.expectation]
+contains = ["Meeting minutes"]
+
+[[tests]]
+id = "minutes_draft_passes"
+description = "Saved meeting minutes draft passes verification."
+fixture = "fixtures/positive_minutes_draft.json"
+
+[tests.expect]
+minutes_draft_saved = "passed"
+minutes_content_present = "passed"
+
+[[tests]]
+id = "missing_draft_fails"
+description = "Negative case: missing minutes draft fails verification."
+fixture = "fixtures/negative_missing_draft.json"
+
+[tests.expect]
+minutes_draft_saved = "failed"
+minutes_content_present = "failed"
+
+[sha256s]
+"fixtures/negative_missing_draft.json" = "097c978e35b6b833f53fae05311835ec6d24fafd0cd9c7f33316fd571d7bcca0"
+"fixtures/positive_minutes_draft.json" = "d5bd286c027dcc8649e6d1e6dbf41794ec206a9d88fa586ab048b9b03e91b9c6"
+"meeting_copilot.og" = "f4daa24cf74ddf27b929a1406a3df709f8112acea17088136b123dfb420a95bd"

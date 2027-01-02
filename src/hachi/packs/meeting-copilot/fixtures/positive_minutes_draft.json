@@ -1,0 +1,12 @@
+{
+  "case": "positive_minutes_draft",
+  "observations": {
+    "minutes_draft_saved": {
+      "draft_exists": true,
+      "has_action_items": true
+    },
+    "minutes_content_present": {
+      "text": "Meeting minutes: Action items assigned with owners and due dates."
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "case": "positive_contact_sync",
+  "observations": {
+    "contact_report_written": {
+      "report_exists": true,
+      "contact_count": 3
+    },
+    "report_summary_present": {
+      "text": "CRM brief: 3 contacts updated with latest Gmail touchpoints."
+    }
+  }
+}

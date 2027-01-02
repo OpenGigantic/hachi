@@ -1,3 +1,4 @@
+manifest_version = 2
 id = "crm-agent"
 semver = "1.0.0"
 min_agent_version = "0.1.0"
@@ -12,6 +13,71 @@ scopes = [
 
 fs_paths = []
 
-[schedule_budget]
+[budgets]
 max_runs_per_day = 48
 max_cost_per_run = 0.05
+max_tool_calls_per_run = 20
+max_side_effects_per_run = 10
+
+[provenance]
+publisher = "OpenGigantic"
+license = "Apache-2.0"
+source_url = "https://github.com/OpenGigantic/hachi"
+created_at = "2026-12-24"
+
+[[inputs]]
+id = "contact_query"
+type = "string"
+required = true
+description = "Contact name or email address to summarize."
+
+[[outputs]]
+id = "crm_brief"
+type = "report"
+required = true
+description = "Structured relationship summary with latest interactions."
+
+[[verification]]
+id = "contact_report_written"
+description = "Confirm a CRM brief report was produced for the contact."
+kind = "fixture_assert"
+required = true
+max_attempts = 1
+timeout_seconds = 15
+
+[verification.expectation]
+report_exists = true
+
+[[verification]]
+id = "report_summary_present"
+description = "Confirm the generated CRM brief contains a summary."
+kind = "content_contains"
+required = true
+max_attempts = 1
+timeout_seconds = 15
+
+[verification.expectation]
+contains = ["CRM brief"]
+
+[[tests]]
+id = "contact_sync_passes"
+description = "Valid contact sync produces a complete CRM brief."
+fixture = "fixtures/positive_contact_sync.json"
+
+[tests.expect]
+contact_report_written = "passed"
+report_summary_present = "passed"
+
+[[tests]]
+id = "missing_report_fails"
+description = "Negative case: missing CRM report fails verification."
+fixture = "fixtures/negative_missing_report.json"
+
+[tests.expect]
+contact_report_written = "failed"
+report_summary_present = "failed"
+
+[sha256s]
+"crm_agent.og" = "bdfbdf714f74508fe17ac1abaddc59383e4716fb61450a03eaaa91eafc7b92e5"
+"fixtures/negative_missing_report.json" = "271d6db6411ef61e3a9304f01303d1b5c431c1294bd821d79994d14f718d7515"
+"fixtures/positive_contact_sync.json" = "23787f4bcecfd916f120a74602421ffc78fbc01b155f88b9d74ee86d6fb65d02"

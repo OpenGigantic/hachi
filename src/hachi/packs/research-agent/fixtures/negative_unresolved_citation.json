@@ -1,0 +1,12 @@
+{
+  "case": "negative_unresolved_citation",
+  "observations": {
+    "citations_resolved": {
+      "citations_resolved": false,
+      "unresolved_count": 2
+    },
+    "source_url_live": {
+      "status_code": 404
+    }
+  }
+}
