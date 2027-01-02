@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -18,6 +19,7 @@ from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.text import Text
 
+from hachi.cli.chosen_conversation import ConversationUnavailableError, keep_conversation
 from hachi.cli.damaged_databases import stop_if_database_damaged
 from hachi.cli.first_run import (
     _apply_quick_setup_if_needed,
@@ -48,9 +50,9 @@ from hachi.core.agent import (
     unquote_markers,
 )
 from hachi.core.config import ResolvedConfig, load_effective_config, permissions_in_force
-from hachi.core.events import BUDGET_UNENFORCED
+from hachi.core.events import BUDGET_UNENFORCED, SESSION_RESUMED
 from hachi.core.llm import find_model_mistakes
-from hachi.core.sessions import SessionStore
+from hachi.core.sessions import SavedSession, SessionStore
 from hachi.core.storage import is_damage
 from hachi.gateway.errors import explain_failed_call
 from hachi.gateway.orchestrator import AgentSession, boot_agent
@@ -392,26 +394,45 @@ def _say_what_still_runs(
             return
 
 
-def _run_once(prompt: str) -> None:
+def _run_once(prompt: str, session_id: str | None = None) -> None:
     """Run a single agent turn non-interactively and print the reply.
 
     Powers ``hachi run --once`` (and the bare positional ``hachi run "<task>"``):
     boots an agent, runs one :meth:`AgentSession.chat` turn, writes ONLY the reply
     to stdout so it pipes byte-clean into scripts and CI, then exits with a
     :class:`RunStatus`. What the user must know, errors included, goes to stderr, and
-    Hachi's log records go to its log file.
+    Hachi's log records go to its log file. The turn goes on with the saved conversation
+    *session_id*, or starts a new one.
     """
     _start_log_file()
     for notice in _settings_notices(_load_usable_settings(errors)):
         _say_notice(notice)
     stop_if_database_damaged()
+    if session_id is None:
+        _run_task(prompt, None)
+        return
+    try:
+        with keep_conversation(session_id) as saved:
+            _run_task(prompt, saved)
+    except ConversationUnavailableError as exc:
+        _say_error("Error:", exc.detail)
+        raise typer.Exit(exc.status) from None
+    except sqlite3.Error as exc:
+        _say_error("Error:", f"The saved conversations can't be read: {exc}")
+        raise typer.Exit(RunStatus.FAILED) from None
+
+
+def _run_task(prompt: str, saved: SavedSession | None) -> None:
+    """Run the turn of :func:`_run_once`, in the conversation *saved* or in a new one."""
     with WaitingNotice(_say_notice) as waiting:
-        agent = _boot_for_one_task(waiting)
+        agent = _boot_for_one_task(waiting, saved)
+        agent.surface = "cli"  # Also in a conversation that was started somewhere else.
         try:
             stop_as_with_ctrl_c()
             with finish_turn_first(agent.end_turns):
                 response = agent.chat(prompt)
             tools_ran = bool(agent.loop.last_tool_calls)
+            conversation_id = agent.snapshot_session_state().session_id
         except Exception as exc:  # noqa: BLE001 - a turn failure is a clean exit 1
             _say_error("Error:", explain_failed_call(exc))
             if agent.loop.last_tool_calls:
@@ -425,6 +446,7 @@ def _run_once(prompt: str) -> None:
                 pass
             _say_what_still_runs(threading.enumerate(), _say_notice)
 
+    _say_notice(f"Conversation: {conversation_id}")
     outcome = turn_outcome(response)
     if outcome is not TurnOutcome.EMPTY:
         # Raw echo (not console.print): keep stdout unwrapped and ANSI-free so the
@@ -451,19 +473,27 @@ def _say_notice(line: str) -> None:
     errors.print(Text(line, style="yellow"), soft_wrap=True)
 
 
-def _boot_for_one_task(waiting: WaitingNotice) -> AgentSession:
+def _boot_for_one_task(waiting: WaitingNotice, saved: SavedSession | None) -> AgentSession:
     """Boot the agent for one task, or say why it can't start and exit."""
+    boot_events: set[str] = set()
 
     def _on_event(event_type: str, data: dict[str, Any]) -> None:
+        boot_events.add(event_type)
         if event_type == BUDGET_UNENFORCED:
             _say_notice(data["message"])
         waiting.on_event(event_type, data)
 
     try:
-        return boot_agent(on_event=_on_event)
+        agent = boot_agent(on_event=_on_event, resume_session_id=saved)
     except Exception as exc:  # noqa: BLE001 - any boot failure is a clean exit 1
         if is_damage(exc):
             stop_if_database_damaged(thorough=True)
         _say_error("Failed to boot agent:", str(exc) or type(exc).__name__)
         _say_notice("Run `hachi doctor` to see what is wrong.")
         raise typer.Exit(RunStatus.FAILED) from None
+    if saved is not None and SESSION_RESUMED not in boot_events:
+        # The agent starts without the history then, and would answer as if there were none.
+        agent.shutdown()
+        _say_error("Error:", f"The messages of the conversation {saved.saved_id} can't be read.")
+        raise typer.Exit(RunStatus.FAILED)
+    return agent

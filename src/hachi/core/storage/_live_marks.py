@@ -38,17 +38,23 @@ class LiveMarks:
         self._folder = folder
 
     @contextmanager
-    def hold(self, key: str, rank: int = 0) -> Iterator[None]:
+    def hold(self, key: str, rank: int = 0, *, alone: bool = False) -> Iterator[None]:
         """Mark *key* as held by this process, until the block or the process ends.
 
         Args:
             key: What this process holds, such as the id of a conversation.
             rank: Which holder counts if there are several: the one with the highest rank.
+            alone: Set the mark only if no other process holds *key*.
+
+        Raises:
+            BlockingIOError: If *alone* is set and another process holds *key*.
         """
         path = self._folder / f"{key}.{rank:0{_DIGITS}}.{_THIS_PROCESS}.{uuid.uuid4().hex}"
         with ExitStack() as held:
             with file_lock(self._folder / "all"):  # Nobody may see it before it is locked.
-                self._read_living()
+                living = self._read_living()
+                if alone and any(m.key == key and m.process != _THIS_PROCESS for m in living):
+                    raise BlockingIOError(f"Another process holds {key}")
                 held.callback(_delete, path.with_name(f"{path.name}.lock"))
                 held.enter_context(file_lock(path, blocking=False))
             yield

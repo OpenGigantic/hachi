@@ -136,10 +136,10 @@ from hachi.core.security import (
     create_default_secret_store,
     turn_approvals,
 )
-from hachi.core.sessions import SessionStore, generate_title
+from hachi.core.sessions import SavedSession, SessionStore, generate_title
 from hachi.core.storage import CheckpointManager
 from hachi.gateway._running_turns import report_failure, start_turn
-from hachi.gateway._session_conversation import open_conversation
+from hachi.gateway._session_conversation import open_conversation, read_ids
 from hachi.gateway._turn_log import FinishedTurn, is_kept, log_turn, note_unsaved
 from hachi.gateway._turn_totals import read_totals
 from hachi.gateway._waiting_runs import note_turn
@@ -2404,7 +2404,7 @@ def _set_up_integrations(skill_engine: SkillEngine) -> tuple[IntegrationRuntime,
 def boot_agent(
     on_event: Callable[..., None] | None = None,
     on_permission_request: Callable[[PermissionRequest], PermissionDecision] | None = None,
-    resume_session_id: str | None = None,
+    resume_session_id: str | SavedSession | None = None,
     session_id: str | None = None,
     approval_timeout: float = APPROVAL_TIMEOUT_SECONDS,
 ) -> AgentSession:
@@ -2428,7 +2428,7 @@ def boot_agent(
         resume_session_id: The id of a persisted session whose history the new
             session starts from, or None for a fresh session. When it is the
             conversation of *session_id*, the new session carries it on instead of
-            copying it.
+            copying it. It also does so when this is the saved conversation itself.
         session_id: The gateway session, whose client can answer permission requests
             when *on_permission_request* is None.
         approval_timeout: Seconds a request waits for that answer before it is denied.
@@ -3054,7 +3054,8 @@ def boot_agent(
     )
     session.action_approver = action_approver
     _shared.attach_session(session)
-    open_conversation(session, session_store, gateway_id=session_id, saved_id=resume_session_id)
+    gateway_id, resume_session_id = read_ids(session_id, resume_session_id)
+    open_conversation(session, session_store, gateway_id=gateway_id, saved_id=resume_session_id)
     if session._session_id is not None:
         save_each_call(cost_tracker, session_store, session._session_id)
     # Propagate the daily cap to the session so _daily_cap_exceeded() can enforce it.

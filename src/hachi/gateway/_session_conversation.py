@@ -4,11 +4,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from hachi.core.sessions import SavedSession
 from hachi.gateway.schedule_runs import SCHEDULE_SURFACE
 
 if TYPE_CHECKING:
     from hachi.core.sessions import ReopenedSession, SessionStore
     from hachi.gateway.orchestrator import AgentSession
+
+
+def read_ids(
+    session_id: str | None, resumed: str | SavedSession | None
+) -> tuple[str | None, str | None]:
+    """Return the gateway id to open a conversation for, and the saved id to start from.
+
+    A saved conversation is opened for its own gateway id, so the agent carries it on.
+    """
+    if isinstance(resumed, SavedSession):
+        return resumed.gateway_id, resumed.saved_id
+    return session_id, resumed
 
 
 def open_conversation(
