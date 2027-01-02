@@ -71,6 +71,7 @@ from hachi.gateway.routes.skills import build_skills_router
 from hachi.gateway.routes.spend import build_spend_router
 from hachi.gateway.routes.system import build_system_router
 from hachi.gateway.routes.voice import build_voice_router
+from hachi.gateway.routes.webhooks import register_webhook_routes
 
 _log = logging.getLogger(__name__)
 
@@ -541,6 +542,7 @@ def create_gateway_app(
     app.include_router(voice_router)
     app.include_router(jarvis_router)
     app.include_router(interactions_router)
+    register_webhook_routes(app, control_plane, protected_dependencies)
 
     if _auth_enabled:
         # Inject the bearer security scheme into the exported OpenAPI spec so
