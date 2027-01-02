@@ -59,6 +59,7 @@ NON_SPA_API_PREFIXES: tuple[str, ...] = (
     "spend/",
     "subagents/",
     "voice/",
+    "webhooks/",
 )
 
 

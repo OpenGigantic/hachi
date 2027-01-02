@@ -2147,6 +2147,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List configured inbound webhook triggers */
+        get: operations["list_webhook_triggers_webhooks_triggers_get"];
+        put?: never;
+        /** Create a signed inbound webhook trigger */
+        post: operations["create_webhook_trigger_webhooks_triggers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/triggers/{trigger_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get metadata for one webhook trigger */
+        get: operations["get_webhook_trigger_webhooks_triggers__trigger_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete a webhook trigger and its secret */
+        delete: operations["delete_webhook_trigger_webhooks_triggers__trigger_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/triggers/{trigger_id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate the HMAC signing secret for a webhook trigger */
+        post: operations["rotate_webhook_secret_webhooks_triggers__trigger_id__rotate_secret_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/{trigger_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deliver a signed inbound webhook event */
+        post: operations["receive_webhook_webhooks__trigger_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2331,6 +2401,54 @@ export interface components {
         ConversationSearchResponse: {
             /** Results */
             results: components["schemas"]["ConversationMatch"][];
+        };
+        /**
+         * CreateWebhookTriggerRequest
+         * @description Request body for ``POST /webhooks/triggers``.
+         */
+        CreateWebhookTriggerRequest: {
+            /**
+             * Trigger Id
+             * @description Lowercase slug identifying this webhook trigger.
+             */
+            trigger_id: string;
+            /**
+             * Name
+             * @description Human-readable trigger name.
+             */
+            name: string;
+            /**
+             * Action Kind
+             * @description Target action: run a skill, emit a wake event, or wake a specific run.
+             * @enum {string}
+             */
+            action_kind: "skill" | "wake_event" | "wake_run";
+            /**
+             * Skill Id
+             * @description Skill identifier invoked when action_kind is 'skill'.
+             */
+            skill_id?: string | null;
+            /**
+             * Event Name
+             * @description Event name emitted when action_kind is 'wake_event'.
+             */
+            event_name?: string | null;
+            /**
+             * Run Id
+             * @description Optional fixed run_id for 'wake_run' triggers.
+             */
+            run_id?: string | null;
+            /**
+             * Prompt Template
+             * @description Optional instruction prefix for 'skill' triggers.
+             */
+            prompt_template?: string | null;
+            /**
+             * Enabled
+             * @description Whether inbound deliveries are accepted.
+             * @default true
+             */
+            enabled: boolean;
         };
         /**
          * DailySpendResponse
@@ -3271,6 +3389,102 @@ export interface components {
             format: string;
             /** Provider */
             provider?: ("openai" | "elevenlabs") | null;
+        };
+        /**
+         * WebhookDeliveryResponse
+         * @description Response for ``POST /webhooks/{trigger_id}``.
+         */
+        WebhookDeliveryResponse: {
+            /** Delivery Id */
+            delivery_id: string;
+            /** Trigger Id */
+            trigger_id: string;
+            /**
+             * Action Kind
+             * @enum {string}
+             */
+            action_kind: "skill" | "wake_event" | "wake_run";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "woken" | "no_matching_runs";
+            /** Session Id */
+            session_id?: string | null;
+            /** Reply */
+            reply?: string | null;
+            /** Woken Run Ids */
+            woken_run_ids?: string[];
+        };
+        /**
+         * WebhookSecretRotatedResponse
+         * @description Response for ``POST /webhooks/triggers/{trigger_id}/rotate-secret``.
+         */
+        WebhookSecretRotatedResponse: {
+            /** Trigger Id */
+            trigger_id: string;
+            /**
+             * Signing Secret
+             * @description Replacement HMAC-SHA256 signing secret returned once.
+             */
+            signing_secret: string;
+        };
+        /**
+         * WebhookTriggerCreatedResponse
+         * @description Response for ``POST /webhooks/triggers`` returning the signing secret once.
+         */
+        WebhookTriggerCreatedResponse: {
+            trigger: components["schemas"]["WebhookTriggerResponse"];
+            /**
+             * Signing Secret
+             * @description HMAC-SHA256 signing secret returned once at creation time.
+             */
+            signing_secret: string;
+        };
+        /**
+         * WebhookTriggerDeletedResponse
+         * @description Response for ``DELETE /webhooks/triggers/{trigger_id}``.
+         */
+        WebhookTriggerDeletedResponse: {
+            /** Deleted */
+            deleted: boolean;
+            /** Trigger Id */
+            trigger_id: string;
+        };
+        /**
+         * WebhookTriggerListResponse
+         * @description Response for ``GET /webhooks/triggers``.
+         */
+        WebhookTriggerListResponse: {
+            /** Triggers */
+            triggers: components["schemas"]["WebhookTriggerResponse"][];
+        };
+        /**
+         * WebhookTriggerResponse
+         * @description Public metadata for one registered webhook trigger (no signing secret).
+         */
+        WebhookTriggerResponse: {
+            /** Trigger Id */
+            trigger_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Action Kind
+             * @enum {string}
+             */
+            action_kind: "skill" | "wake_event" | "wake_run";
+            /** Skill Id */
+            skill_id?: string | null;
+            /** Event Name */
+            event_name?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Prompt Template */
+            prompt_template?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Created At */
+            created_at: string;
         };
     };
     responses: never;
@@ -7308,6 +7522,225 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RatingResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_webhook_triggers_webhooks_triggers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerListResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_webhook_trigger_webhooks_triggers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWebhookTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerCreatedResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_webhook_trigger_webhooks_triggers__trigger_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_webhook_trigger_webhooks_triggers__trigger_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerDeletedResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_webhook_secret_webhooks_triggers__trigger_id__rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookSecretRotatedResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_webhook_webhooks__trigger_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryResponse"];
                 };
             };
             /** @description Missing or invalid bearer token */

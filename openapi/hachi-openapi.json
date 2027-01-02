@@ -5345,6 +5345,280 @@
           }
         ]
       }
+    },
+    "/webhooks/triggers": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "List configured inbound webhook triggers",
+        "operationId": "list_webhook_triggers_webhooks_triggers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Create a signed inbound webhook trigger",
+        "operationId": "create_webhook_trigger_webhooks_triggers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebhookTriggerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerCreatedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/webhooks/triggers/{trigger_id}": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Get metadata for one webhook trigger",
+        "operationId": "get_webhook_trigger_webhooks_triggers__trigger_id__get",
+        "parameters": [
+          {
+            "name": "trigger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trigger Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Delete a webhook trigger and its secret",
+        "operationId": "delete_webhook_trigger_webhooks_triggers__trigger_id__delete",
+        "parameters": [
+          {
+            "name": "trigger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trigger Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerDeletedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/webhooks/triggers/{trigger_id}/rotate-secret": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Rotate the HMAC signing secret for a webhook trigger",
+        "operationId": "rotate_webhook_secret_webhooks_triggers__trigger_id__rotate_secret_post",
+        "parameters": [
+          {
+            "name": "trigger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trigger Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSecretRotatedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/webhooks/{trigger_id}": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Deliver a signed inbound webhook event",
+        "operationId": "receive_webhook_webhooks__trigger_id__post",
+        "parameters": [
+          {
+            "name": "trigger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Trigger Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -5708,6 +5982,97 @@
         ],
         "title": "ConversationSearchResponse",
         "description": "The conversations that a search found."
+      },
+      "CreateWebhookTriggerRequest": {
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Trigger Id",
+            "description": "Lowercase slug identifying this webhook trigger."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "description": "Human-readable trigger name."
+          },
+          "action_kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "wake_event",
+              "wake_run"
+            ],
+            "title": "Action Kind",
+            "description": "Target action: run a skill, emit a wake event, or wake a specific run."
+          },
+          "skill_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Id",
+            "description": "Skill identifier invoked when action_kind is 'skill'."
+          },
+          "event_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Name",
+            "description": "Event name emitted when action_kind is 'wake_event'."
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "Optional fixed run_id for 'wake_run' triggers."
+          },
+          "prompt_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Template",
+            "description": "Optional instruction prefix for 'skill' triggers."
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "Whether inbound deliveries are accepted.",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "trigger_id",
+          "name",
+          "action_kind"
+        ],
+        "title": "CreateWebhookTriggerRequest",
+        "description": "Request body for ``POST /webhooks/triggers``."
       },
       "DailySpendResponse": {
         "properties": {
@@ -7767,6 +8132,232 @@
         ],
         "title": "VoiceSpeakBody",
         "description": "Body for POST /voice/speak."
+      },
+      "WebhookDeliveryResponse": {
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "title": "Delivery Id"
+          },
+          "trigger_id": {
+            "type": "string",
+            "title": "Trigger Id"
+          },
+          "action_kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "wake_event",
+              "wake_run"
+            ],
+            "title": "Action Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "woken",
+              "no_matching_runs"
+            ],
+            "title": "Status"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          },
+          "woken_run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Woken Run Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "delivery_id",
+          "trigger_id",
+          "action_kind",
+          "status"
+        ],
+        "title": "WebhookDeliveryResponse",
+        "description": "Response for ``POST /webhooks/{trigger_id}``."
+      },
+      "WebhookSecretRotatedResponse": {
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "title": "Trigger Id"
+          },
+          "signing_secret": {
+            "type": "string",
+            "title": "Signing Secret",
+            "description": "Replacement HMAC-SHA256 signing secret returned once."
+          }
+        },
+        "type": "object",
+        "required": [
+          "trigger_id",
+          "signing_secret"
+        ],
+        "title": "WebhookSecretRotatedResponse",
+        "description": "Response for ``POST /webhooks/triggers/{trigger_id}/rotate-secret``."
+      },
+      "WebhookTriggerCreatedResponse": {
+        "properties": {
+          "trigger": {
+            "$ref": "#/components/schemas/WebhookTriggerResponse"
+          },
+          "signing_secret": {
+            "type": "string",
+            "title": "Signing Secret",
+            "description": "HMAC-SHA256 signing secret returned once at creation time."
+          }
+        },
+        "type": "object",
+        "required": [
+          "trigger",
+          "signing_secret"
+        ],
+        "title": "WebhookTriggerCreatedResponse",
+        "description": "Response for ``POST /webhooks/triggers`` returning the signing secret once."
+      },
+      "WebhookTriggerDeletedResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "trigger_id": {
+            "type": "string",
+            "title": "Trigger Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted",
+          "trigger_id"
+        ],
+        "title": "WebhookTriggerDeletedResponse",
+        "description": "Response for ``DELETE /webhooks/triggers/{trigger_id}``."
+      },
+      "WebhookTriggerListResponse": {
+        "properties": {
+          "triggers": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookTriggerResponse"
+            },
+            "type": "array",
+            "title": "Triggers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "triggers"
+        ],
+        "title": "WebhookTriggerListResponse",
+        "description": "Response for ``GET /webhooks/triggers``."
+      },
+      "WebhookTriggerResponse": {
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "title": "Trigger Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "action_kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "wake_event",
+              "wake_run"
+            ],
+            "title": "Action Kind"
+          },
+          "skill_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Id"
+          },
+          "event_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Name"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "prompt_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Template"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trigger_id",
+          "name",
+          "action_kind",
+          "enabled",
+          "created_at"
+        ],
+        "title": "WebhookTriggerResponse",
+        "description": "Public metadata for one registered webhook trigger (no signing secret)."
       }
     },
     "securitySchemes": {

@@ -23,6 +23,7 @@ from hachi.core.llm import (
     server_of,
 )
 from hachi.core.security import KeyStoreError, redact_secrets
+from hachi.core.webhooks import WebhookError
 from hachi.gateway.schemas.errors import ErrorResponse
 
 if TYPE_CHECKING:
@@ -128,11 +129,17 @@ def _storage_reason(exc: OSError | sqlite3.OperationalError) -> str:
     return str(exc) if primary_code in _DATABASE_STORAGE_ERRORS else ""
 
 
+async def webhook_error_handler(_request: Request, exc: WebhookError) -> JSONResponse:
+    """Turn typed webhook validation, signature, and replay errors into ``ErrorResponse``."""
+    return error_response(status_code=exc.http_status, code=exc.code, message=exc.detail)
+
+
 def register_local_error_handlers(app: FastAPI) -> None:
     """Register the handlers for Hachi's own settings, files, and databases."""
     app.exception_handler(SettingsFileError)(settings_error_handler)
     app.exception_handler(InvalidCostCapError)(cap_error_handler)
     app.exception_handler(KeyStoreError)(key_store_error_handler)
+    app.exception_handler(WebhookError)(webhook_error_handler)
     app.exception_handler(OSError)(storage_error_handler)
     app.exception_handler(sqlite3.OperationalError)(storage_error_handler)
 
