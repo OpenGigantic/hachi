@@ -10,19 +10,39 @@ is fully unit-testable without any network or bot credentials.
 """
 
 from hachi.channels.base import ChannelAdapter, InboundMessage, OutboundMessage, SessionRunner
+from hachi.channels.discord_gateway import (
+    DEFAULT_DISCORD_INTENTS,
+    DiscordGatewayCallbacks,
+    DiscordGatewayClient,
+    DiscordGatewayError,
+)
 from hachi.channels.polling import run_polling
 from hachi.channels.registry import CHANNELS, ChannelSpec
 from hachi.channels.router import ChannelRouter
+from hachi.channels.slack_socket import (
+    SlackSocketCallbacks,
+    SlackSocketClient,
+    SlackSocketEnvelope,
+    SlackSocketError,
+)
 from hachi.channels.turns import ChannelTurns
 
 __all__ = [
     "CHANNELS",
+    "DEFAULT_DISCORD_INTENTS",
     "ChannelAdapter",
     "ChannelRouter",
     "ChannelSpec",
     "ChannelTurns",
+    "DiscordGatewayCallbacks",
+    "DiscordGatewayClient",
+    "DiscordGatewayError",
     "InboundMessage",
     "OutboundMessage",
     "SessionRunner",
+    "SlackSocketCallbacks",
+    "SlackSocketClient",
+    "SlackSocketEnvelope",
+    "SlackSocketError",
     "run_polling",
 ]

@@ -255,3 +255,142 @@ def channel_whatsapp(
         server.server_close()
         turns.stop(runner.interrupt)
         runner.shutdown()
+
+
+def _parse_id_allowlist(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [entry.strip() for entry in raw.split(",") if entry.strip()]
+
+
+@channel_app.command("slack")
+def channel_slack(
+    bot_token: str | None = typer.Option(
+        None, "--bot-token", envvar="SLACK_BOT_TOKEN", help="Slack Bot User OAuth token."
+    ),
+    app_token: str | None = typer.Option(
+        None,
+        "--app-token",
+        envvar="SLACK_APP_TOKEN",
+        help="Slack App-Level token with connections:write scope for Socket Mode.",
+    ),
+    allow: str | None = typer.Option(
+        None, "--allow", help="Comma-separated Slack channel ids allowed to talk to Hachi."
+    ),
+) -> None:
+    """Run a Slack Socket Mode bot for two-way chat without a public webhook URL."""
+    import asyncio
+
+    from hachi.channels import (
+        CHANNELS,
+        ChannelRouter,
+        ChannelTurns,
+        SlackSocketCallbacks,
+        SlackSocketClient,
+    )
+    from hachi.channels.runner import GatewaySessionRunner
+    from hachi.integrations.messaging.inbox import MessageInbox
+    from hachi.integrations.messaging.slack import SlackSender
+
+    if not bot_token or not app_token:
+        console.print(
+            "[red]Missing Slack tokens.[/red] Provide --bot-token (SLACK_BOT_TOKEN) and "
+            "--app-token (SLACK_APP_TOKEN with connections:write)."
+        )
+        raise typer.Exit(2)
+
+    allowlist = _parse_id_allowlist(allow)
+    if not allowlist:
+        console.print(
+            "[yellow]Heads up:[/yellow] no --allow channel list set, so the bot answers nobody."
+        )
+
+    adapter = CHANNELS["slack"].adapter(SlackSender(bot_token=bot_token))
+    runner = GatewaySessionRunner()
+    router = ChannelRouter(runner, allowlist=allowlist or None)
+
+    def report(error: Exception) -> None:
+        console.print(f"[yellow]Slack Socket Mode error:[/yellow] {escape(str(error))}")
+
+    turns = ChannelTurns(adapter, router, MessageInbox("slack:socket"), on_error=report)
+    client = SlackSocketClient(app_token, adapter, turns)
+    console.print("[green]Slack Socket Mode bot running.[/green] Press Ctrl+C to stop.")
+    try:
+        stop_as_with_ctrl_c()
+        turns.start()
+        asyncio.run(
+            client.run_forever(callbacks=SlackSocketCallbacks(on_message=_show, on_error=report))
+        )
+    except KeyboardInterrupt:
+        console.print("\n[dim]Stopping Slack Socket Mode bot...[/dim]")
+    finally:
+        ignore_repeats()
+        turns.stop(runner.interrupt)
+        runner.shutdown()
+
+
+@channel_app.command("discord")
+def channel_discord(
+    bot_token: str | None = typer.Option(
+        None, "--bot-token", envvar="DISCORD_BOT_TOKEN", help="Discord bot token."
+    ),
+    allow: str | None = typer.Option(
+        None, "--allow", help="Comma-separated Discord channel ids allowed to talk to Hachi."
+    ),
+    intents: int = typer.Option(
+        37377,
+        "--intents",
+        help=(
+            "Discord Gateway intent bitmask "
+            "(default: GUILDS|GUILD_MESSAGES|DIRECT_MESSAGES|MESSAGE_CONTENT)."
+        ),
+    ),
+) -> None:
+    """Run a Discord Gateway WebSocket bot for two-way chat without a public webhook URL."""
+    import asyncio
+
+    from hachi.channels import (
+        CHANNELS,
+        ChannelRouter,
+        ChannelTurns,
+        DiscordGatewayCallbacks,
+        DiscordGatewayClient,
+    )
+    from hachi.channels.runner import GatewaySessionRunner
+    from hachi.integrations.messaging.discord import DiscordSender
+    from hachi.integrations.messaging.inbox import MessageInbox
+
+    if not bot_token:
+        console.print(
+            "[red]Missing Discord bot token.[/red] Provide --bot-token or DISCORD_BOT_TOKEN."
+        )
+        raise typer.Exit(2)
+
+    allowlist = _parse_id_allowlist(allow)
+    if not allowlist:
+        console.print(
+            "[yellow]Heads up:[/yellow] no --allow channel list set, so the bot answers nobody."
+        )
+
+    adapter = CHANNELS["discord"].adapter(DiscordSender(bot_token=bot_token))
+    runner = GatewaySessionRunner()
+    router = ChannelRouter(runner, allowlist=allowlist or None)
+
+    def report(error: Exception) -> None:
+        console.print(f"[yellow]Discord Gateway error:[/yellow] {escape(str(error))}")
+
+    turns = ChannelTurns(adapter, router, MessageInbox("discord:gateway"), on_error=report)
+    client = DiscordGatewayClient(bot_token, adapter, turns, intents=intents)
+    console.print("[green]Discord Gateway bot running.[/green] Press Ctrl+C to stop.")
+    try:
+        stop_as_with_ctrl_c()
+        turns.start()
+        asyncio.run(
+            client.run_forever(callbacks=DiscordGatewayCallbacks(on_message=_show, on_error=report))
+        )
+    except KeyboardInterrupt:
+        console.print("\n[dim]Stopping Discord Gateway bot...[/dim]")
+    finally:
+        ignore_repeats()
+        turns.stop(runner.interrupt)
+        runner.shutdown()
