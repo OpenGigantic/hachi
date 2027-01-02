@@ -14,17 +14,24 @@ from hachi.core._lazy_exports import lazy_exports
 if TYPE_CHECKING:
     from hachi.core.mcp._client import MCPManager, MCPServerConfig
     from hachi.core.mcp._configured_servers import ConfiguredServer, configured_servers
+    from hachi.core.mcp._server import MCP_PROTOCOL_VERSION, HachiMCPServer, MCPServerBackend
 
 _EXPORTS = {
-    "MCPManager": "_client",
-    "MCPServerConfig": "_client",
+    "MCP_PROTOCOL_VERSION": "_server",
     "ConfiguredServer": "_configured_servers",
+    "HachiMCPServer": "_server",
+    "MCPManager": "_client",
+    "MCPServerBackend": "_server",
+    "MCPServerConfig": "_client",
     "configured_servers": "_configured_servers",
 }
 
 __all__ = [
+    "MCP_PROTOCOL_VERSION",
     "ConfiguredServer",
+    "HachiMCPServer",
     "MCPManager",
+    "MCPServerBackend",
     "MCPServerConfig",
     "configured_servers",
 ]

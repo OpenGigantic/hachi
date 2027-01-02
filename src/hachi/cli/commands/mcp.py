@@ -206,3 +206,33 @@ def mcp_remove(
         f"[green]Removed[/green] {name} from {' and '.join(places)}\n"
         "[dim]Chats that are open keep it until you restart Hachi.[/dim]"
     )
+
+
+@mcp_app.command("serve")
+def mcp_serve(
+    allow_invoke: bool = typer.Option(
+        False,
+        "--allow-invoke",
+        help="Allow external MCP clients to execute Hachi skills via hachi_invoke_skill.",
+    ),
+    skills_dir: str | None = typer.Option(
+        None,
+        "--skills-dir",
+        help="Override the skills directory exposed over MCP.",
+    ),
+) -> None:
+    """Expose Hachi skills, memory, and durable runs as a stdio MCP server."""
+    import logging
+    from pathlib import Path
+
+    from hachi.cli.mcp_server_backend import LocalHachiMCPBackend
+    from hachi.core.mcp import HachiMCPServer
+
+    # MCP stdio owns stdout strictly for JSON-RPC frames; keep all logs on stderr.
+    logging.basicConfig(level=logging.WARNING, stream=errors.file, force=True)
+    backend = LocalHachiMCPBackend(
+        skills_dir=Path(skills_dir) if skills_dir else None,
+        allow_invoke=allow_invoke,
+    )
+    server = HachiMCPServer(backend, allow_invoke=allow_invoke)
+    server.serve_stdio()
